@@ -244,6 +244,13 @@ pub enum Req {
     /// variants because they carry cache policy and an attempt number, which is
     /// real behaviour rather than a path.
     Json { path: String },
+    /// A picture, as bytes: a contributor's avatar.
+    ///
+    /// Through `gh api` like everything else, which takes a full URL as well
+    /// as a path -- and sends the token only to GitHub's API host, never to
+    /// `avatars.githubusercontent.com` (checked with `--verbose` before this
+    /// was written). The screen asking for one only ever names that host.
+    Image { url: String },
 }
 
 impl Req {
@@ -255,6 +262,7 @@ impl Req {
             Req::Json { path } => format!("json:{path}"),
             Req::Cmd { args } => format!("cmd:{}", args.join(" ")),
             Req::Do { args } => format!("do:{}", args.join(" ")),
+            Req::Image { url } => format!("image:{url}"),
         }
     }
 
@@ -297,6 +305,9 @@ pub enum Got {
     Jobs(Arc<Vec<Job>>),
     Log(Arc<String>),
     Json(Arc<serde_json::Value>),
+    /// An image's bytes, PNG or JPEG as the host served it. Handed to the
+    /// terminal as they are: wezterm decodes either.
+    Bytes(Arc<Vec<u8>>),
     /// Refused for want of a scope, with the command that fixes it.
     ///
     /// Kept apart from `Failed` because the two want different words on screen
@@ -422,6 +433,7 @@ fn parse(req: &Req, bytes: Vec<u8>) -> Got {
         // It worked, which is the whole answer. What `gh run rerun` prints
         // on the way is prose for a terminal and is not read.
         Req::Do { .. } => Got::Json(Arc::new(serde_json::Value::Null)),
+        Req::Image { .. } => Got::Bytes(Arc::new(bytes)),
     }
 }
 
@@ -450,6 +462,7 @@ fn fetch(repo: &str, req: &Req, seen: &Mutex<Granted>) -> Got {
             format!("repos/{repo}/actions/jobs/{job}/logs"),
         ],
         Req::Json { path } => vec![path.clone()],
+        Req::Image { url } => vec![url.clone()],
     };
     let reply = match api(&args) {
         Ok(r) => r,

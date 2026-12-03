@@ -9,7 +9,9 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
 ## Layout
 
-- `src/` — the port. `branches` (the full-width branch table), `prs` (pull
+- `src/` — the port. `about` (github.com's About column: description and
+  topics, editable; license; the counts once; languages as linguist's bar;
+  contributors with the avatar in the pane), `branches` (the full-width branch table), `prs` (pull
   requests: filters in a sidebar, the list beside it), `secrets`, `envs`
   (environments, and the reviewer picker), `rules` (the rulesets that apply to a
   branch, read-only), `menu` (a row's actions — the design's three-dots),
@@ -52,6 +54,14 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
      order is load-bearing and lived in thirteen hand-written copies.
   8. *Failed is not loading and not empty.* `gh::Maybe` carries the third state
      to the pane; a refused list said "no workflow runs here yet".
+
+- **Avatars are cut to circles here and drawn by two protocols.** The pane's
+  goes through tui-core's iTerm2 path, the row's is a kitty placement
+  (`Row::pictured`, tui-core's `image::sync`). The row's PNG is drawn at
+  `tui_core::image::row_pixels()`, because the terminal stretches it to its
+  two cells. Avatars come through `gh api`, which sends the token to the API
+  host only, and `about` asks `avatars.githubusercontent.com` and nothing
+  else, because the URL arrives in a response.
 
 - **A log cannot drive the terminal.** A job's log is whatever a workflow
   printed, and a fork's pull request runs its own. It is fetched with
