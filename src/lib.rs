@@ -8,7 +8,9 @@
 //!     making a second root that could not connect to the first;
 //!   * the ROOT screen — every clone under `~/github`, grouped by where you
 //!     filed it, read from disk with no API call in front of the first frame;
-//!   * one repo as five tabs — BRANCHES (a full-width table, local git
+//!   * one repo as six tabs — ABOUT (description, topics, license, counts,
+//!     languages and contributors, with the description and topics
+//!     editable), BRANCHES (a full-width table, local git
 //!     first), PULL REQUESTS (filters in a sidebar), ACTIONS (workflow runs
 //!     with the failing step's log already in the pane, refreshing itself
 //!     while a run is live), SECRETS (the repo's and each environment's) and
@@ -24,6 +26,7 @@
 //! See `docs/decisions/github-tui.md` for the port's shape and what is
 //! deliberately not being carried over.
 
+pub mod about;
 pub mod branches;
 pub mod envs;
 pub mod gh;

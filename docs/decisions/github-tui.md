@@ -877,7 +877,77 @@ menu item carries what it does and the command it runs, which is the same
 information closer to the thing — but it is a change in kind, not a port, and
 it has no parity row because it was never a verb.
 
+## About, and a picture in the pane (done 2026-12-03)
+
+github.com's right-hand column as a tab: description, topics, license, the
+three counts, languages, contributors. The counts are ONE row — github.com
+draws them twice, in the column and on the Watch/Fork/Star buttons, and there
+are no buttons here to repeat them.
+
+**It is the first tab and not the one a repo opens on.** github.com puts it
+first and so does the strip, but `opening_on(1)` still lands on Branches,
+which draws from local git before any request returns. About waits on the
+network.
+
+**One GraphQL call, because the colours are the bar.** REST's `/languages`
+returns bytes per language and no colours; GraphQL's language nodes carry
+linguist's, so the bar is painted with what github.com paints it with. The
+same call has the description, topics, license, counts and
+`viewerPermission`, which decides whether the edits are offered. GraphQL has
+no contributors field, so those are REST `/contributors`. That list counts
+commit authors GitHub can match to an account, and github.com's sidebar counts
+more: it named `claude` on dotfiles, where the API lists two.
+
+**Edits are `gh repo edit`, and every one asks.** `--description`,
+`--add-topic` (commas for several), `--remove-topic`. gh neither prompts nor
+confirms for any of them, so each is `Item::confirm()`. The description field
+opens on what it says now. Clearing it is `--description=`, because an empty
+argument shows as nothing in the confirm.
+
+**Avatars, on the rows as github.com draws them, with kitty's protocol.** The
+first version put the avatar in the pane only, on the belief that wezterm
+ships kitty graphics off. That was wrong for this machine: wezterm 20260707
+answers kitty's support query `OK` with no `enable_kitty_graphics` in the
+config, and the option's documentation page is gone. So tui-core learned row
+pictures (`Row::pictured`). What wezterm actually does was measured by
+screenshotting an XWayland wezterm window driven by a test script, and the
+findings shape tui-core's `image::sync`; they are written down in tui-core's
+`CLAUDE.md`. The pane keeps the iTerm2 path, which already worked and keeps a
+PNG's transparency.
+
+The circle is cut here: the avatar is decoded (the `image` crate, PNG and
+JPEG only), masked with an anti-aliased edge and encoded again. The pane gets
+a 96px circle, and the row gets one centred in a canvas the shape of its two
+cells, because the terminal stretches a picture to the cells it is given. The
+bytes come through `gh api` (`Req::Image`), which sends the token only to the
+API host. That was checked with `--verbose` against
+`avatars.githubusercontent.com`, and that is the only host `about` will ask.
+
+**The languages bar lights up**, the ideas site's animation in cells: a block
+every 8ms, an 80ms beat before each language, starting when the cursor
+arrives at the languages. Unlit blocks are drawn dim so the bar keeps its
+length, and `tick` redraws only when another block is due.
+
 ## Still open
+
+- **Issues** ([#2](https://github.com/roest1/github-tui/issues/2)). The design doc draws it (`docs/github-tui-design.md`) and it is
+  the PR screen's shape almost exactly: the same sidebar of dropdowns (`Created
+  by`, `Assigned to`, `Labels`, state, sort), ticks kept by NUMBER, bulk actions
+  through the `EACH` loop (`gh issue close|reopen|edit` take one number each,
+  as `gh pr` does), and close-as `completed` / `not planned`. `gh issue list
+  --json` gives it in one call. Most of the work is lifting `prs.rs`' sidebar
+  into something both screens share instead of copying it. Build it after a
+  week of using github.com's issues for something real, the same rule as
+  rulesets.
+- **Security** ([#3](https://github.com/roest1/github-tui/issues/3)). One tab of groups, read-only first: Dependabot alerts
+  (`repos/{r}/dependabot/alerts`), code scanning (`code-scanning/alerts`),
+  secret scanning (`secret-scanning/alerts`) and the repo's advisories
+  (`security-advisories`). Each needs a scope a default `gh` token may lack.
+  That is the case `scopes` already handles: the denial names its own fix, so a
+  group the token cannot read says `gh auth refresh -s …` on its row, which is
+  rule 8. A Dependabot list that is off for the repo answers differently from
+  one that is empty, and the two must not look alike. Dismissing an alert is a
+  write with a required reason, so it comes after the read.
 
 - ~~Filtering.~~ ~~Text input.~~ **Both done (2026-10-23).** `/` narrows any
   list and is framework-owned, so every screen already written gained it

@@ -279,22 +279,28 @@ impl Root {
                 let prs = crate::prs::Prs::open(&slug, &self.me, &repo.path, actions.fetcher());
                 let secrets = crate::secrets::Secrets::open(&slug, actions.fetcher());
                 let envs = crate::envs::Envs::open(&slug, actions.fetcher());
-                Flow::Push(Box::new(tui_core::Host::new(
-                    Some(slug),
-                    // The same glyphs the fzf screens used as border labels,
-                    // so a repo reads the way it always did -- and the same
-                    // order the hub listed them in.
-                    vec![
-                        (
-                            "\u{1f33f} Branches".into(),
-                            Box::new(branches) as Box<dyn Screen>,
-                        ),
-                        ("\u{1f500} Pull Requests".into(), Box::new(prs)),
-                        ("\u{1f680} Actions".into(), Box::new(actions)),
-                        ("\u{1f511} Secrets".into(), Box::new(secrets)),
-                        ("\u{1f30d} Environments".into(), Box::new(envs)),
-                    ],
-                )))
+                let about = crate::about::About::open(&slug, actions.fetcher());
+                Flow::Push(Box::new(
+                    tui_core::Host::new(
+                        Some(slug),
+                        // The same glyphs the fzf screens used as border labels,
+                        // so a repo reads the way it always did -- and the same
+                        // order the hub listed them in.
+                        vec![
+                            // About first, where github.com puts it -- but the
+                            // repo still OPENS on Branches (`opening_on` below),
+                            // which draws from local git before any request
+                            // lands. About waits on the network.
+                            ("\u{1f4d6} About".into(), Box::new(about) as Box<dyn Screen>),
+                            ("\u{1f33f} Branches".into(), Box::new(branches)),
+                            ("\u{1f500} Pull Requests".into(), Box::new(prs)),
+                            ("\u{1f680} Actions".into(), Box::new(actions)),
+                            ("\u{1f511} Secrets".into(), Box::new(secrets)),
+                            ("\u{1f30d} Environments".into(), Box::new(envs)),
+                        ],
+                    )
+                    .opening_on(1),
+                ))
             }
             None => {
                 self.status = match &self.repos[i].remote {
