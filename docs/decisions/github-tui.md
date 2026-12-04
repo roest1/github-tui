@@ -912,8 +912,11 @@ config, and the option's documentation page is gone. So tui-core learned row
 pictures (`Row::pictured`). What wezterm actually does was measured by
 screenshotting an XWayland wezterm window driven by a test script, and the
 findings shape tui-core's `image::sync`; they are written down in tui-core's
-`CLAUDE.md`. The pane keeps the iTerm2 path, which already worked and keeps a
-PNG's transparency.
+`CLAUDE.md`. The pane kept the iTerm2 path at first, which already worked and
+keeps a PNG's transparency. Later the same day the pane moved to kitty too
+(tui-core's `image::pane`), and the iTerm2 path was deleted from tui-core:
+wezterm speaks both, and one protocol is one set of terminal behavior to
+measure. Kitty keeps the transparency as well.
 
 The circle is cut here: the avatar is decoded (the `image` crate, PNG and
 JPEG only), masked with an anti-aliased edge and encoded again. The pane gets

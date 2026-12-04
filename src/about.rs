@@ -20,13 +20,13 @@
 //!
 //! Cut to a circle here, as github.com crops them with CSS: decoded, masked
 //! with an anti-aliased edge and encoded again as PNG, once per avatar when it
-//! lands. The pane's goes through tui-core's iTerm2 path, which keeps the
-//! transparent corners. The row's is a kitty placement (`Row::pictured`),
-//! drawn in the shape of the two cells it is stretched over, and only where
-//! the terminal answered kitty's support query. Elsewhere the rows are text,
-//! as before. The first `EAGER_FACES` are asked for when the list lands, and
-//! the rest as the cursor nears them. Until then a row wears a grey disc, so
-//! the names do not shift as faces arrive.
+//! lands. Both are kitty placements, which keep the transparent corners, and
+//! only where the terminal answered kitty's support query; elsewhere the rows
+//! and the pane are text. The row's (`Row::pictured`) is drawn in the shape of
+//! the two cells it is stretched over. The pane's is square, and tui-core
+//! works its box out from that. The first `EAGER_FACES` are asked for when the
+//! list lands, and the rest as the cursor nears them. Until then a row wears
+//! a grey disc, so the names do not shift as faces arrive.
 //!
 //! ## The languages bar lights up
 //!
@@ -358,7 +358,7 @@ impl About {
         self.people = Maybe::of(self.fetch.get(&contributors_req(&self.repo)), |v| {
             Vec::<Person>::deserialize(v)
         });
-        let rows = tui_core::image::kitty();
+        let rows = tui_core::image::supported();
         let people = match &self.people {
             Maybe::Got(p) => p.clone(),
             _ => Vec::new(),
@@ -863,7 +863,7 @@ impl Screen for About {
         }
         // The faces around the cursor, so scrolling a long list fills them in
         // ahead of it rather than leaving grey discs until each is landed on.
-        if let (At::Person(p), true) = (self.at(sel), tui_core::image::kitty()) {
+        if let (At::Person(p), true) = (self.at(sel), tui_core::image::supported()) {
             let people = self.got_people();
             let near = p.saturating_sub(NEAR_FACES)..(p + NEAR_FACES + 1).min(people.len());
             for req in people[near].iter().filter_map(Person::face) {
@@ -1168,17 +1168,10 @@ impl Screen for About {
                 let person = &self.got_people()[p];
                 if let Some(face) = person.face() {
                     self.fetch.request(face.clone());
-                    // The circle once it is cut; until then, or if the bytes
-                    // would not decode, the picture as GitHub sent it.
-                    let png = match self.faces.get(&person.login) {
-                        Some(f) => Some(f.pane.to_vec()),
-                        None => match self.fetch.get(&face) {
-                            Some(Got::Bytes(b)) => Some(b.to_vec()),
-                            _ => None,
-                        },
-                    };
-                    image = png.map(|png| Image {
-                        png,
+                    // The circle once it is cut. Bytes that would not decode
+                    // show nothing: kitty is sent PNG, and GitHub may send JPEG.
+                    image = self.faces.get(&person.login).map(|f| Image {
+                        png: f.pane.to_vec(),
                         rows: FACE_ROWS,
                     });
                 }
@@ -1534,16 +1527,24 @@ mod tests {
         assert_eq!(elsewhere.face(), None);
     }
 
+    /// Kitty is sent PNG. Bytes that will not decode are not sent as they
+    /// came, square or not a PNG at all; the name is still there.
     #[test]
-    fn a_contributor_pane_carries_their_avatar_once_it_lands() {
+    fn an_avatar_that_will_not_decode_shows_no_picture() {
         let mut a = full();
         let row = a.row_of(At::Person(0));
         assert!(a.pane(row, 60, 30).image.is_none());
         let face = a.got_people()[0].face().unwrap();
         a.fetch
             .seed(face, Got::Bytes(Arc::new(vec![0x89, b'P', b'N', b'G'])));
+        a.sync();
         let pane = a.pane(row, 60, 30);
-        assert_eq!(pane.image.map(|i| i.png.len()), Some(4));
+        assert!(pane.image.is_none());
+        assert!(
+            pane.lines[0].contains(&a.got_people()[0].login),
+            "{:?}",
+            pane.lines
+        );
     }
 
     /// The blocks always fill the bar, and the smallest language still gets

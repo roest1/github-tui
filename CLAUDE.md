@@ -55,11 +55,13 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   8. *Failed is not loading and not empty.* `gh::Maybe` carries the third state
      to the pane; a refused list said "no workflow runs here yet".
 
-- **Avatars are cut to circles here and drawn by two protocols.** The pane's
-  goes through tui-core's iTerm2 path, the row's is a kitty placement
-  (`Row::pictured`, tui-core's `image::sync`). The row's PNG is drawn at
-  `tui_core::image::row_pixels()`, because the terminal stretches it to its
-  two cells. Avatars come through `gh api`, which sends the token to the API
+- **Avatars are cut to circles here and drawn as kitty placements.** The
+  row's goes through `Row::pictured` (tui-core's `image::sync`), the pane's
+  through `Pane::image`, and both only where `tui_core::image::supported()`.
+  The row's PNG is drawn at `tui_core::image::row_pixels()`, because the
+  terminal stretches it to its two cells. An avatar that will not decode
+  shows no picture rather than the bytes as sent: kitty is sent PNG, and
+  GitHub may answer JPEG. Avatars come through `gh api`, which sends the token to the API
   host only, and `about` asks `avatars.githubusercontent.com` and nothing
   else, because the URL arrives in a response.
 
