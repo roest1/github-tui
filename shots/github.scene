@@ -1,0 +1,36 @@
+# The repo list, then every tab of one repo. `ggk` climbs to the tab strip and
+# `j` drops back into the list.
+size 140 40
+run github
+wait lighthouse
+shot 01-repos
+
+keys /lighthouse<cr><cr>
+wait fix/beam-drift
+shot 02-branches
+
+keys ggkh
+wait Keeps the light on
+keys j
+shot 03-about
+
+keys ggkll
+wait Keep the beam level
+keys j
+shot 04-pull-requests
+
+keys ggkl
+wait Fog horn
+keys jjj
+wait exit code 101
+shot 05-actions-failed
+
+keys ggkl
+wait HARBOR_API_KEY
+keys j
+shot 06-secrets
+
+keys ggkl
+wait production
+keys j
+shot 07-environments

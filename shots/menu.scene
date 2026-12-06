@@ -1,0 +1,9 @@
+# A branch's menu.
+size 140 40
+run github
+wait lighthouse
+keys /lighthouse<cr><cr>
+wait fix/beam-drift
+keys jjj<cr>
+wait Delete remote branch
+shot 08-branch-menu

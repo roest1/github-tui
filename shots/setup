@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# The clones the screenshots are of, under $HOME/github. tui-core's shots/run
+# calls this with HOME already a fresh, empty directory.
+set -euo pipefail
+
+clone() { # path slug
+	git init -q -b main "$HOME/github/$1"
+	git -C "$HOME/github/$1" remote add origin "git@github.com:$2.git"
+}
+
+clone public/lighthouse sam-dev/lighthouse
+clone public/dotfiles sam-dev/dotfiles
+clone public/tide-clock sam-dev/tide-clock
+clone public/ripgrep BurntSushi/ripgrep
+clone private/ledger sam-dev/ledger
+clone orgs/harborworks/buoys harborworks/buoys
+clone orgs/harborworks/charts harborworks/charts
+git init -q -b main "$HOME/github/private/scratch"
+
+cd "$HOME/github/public/lighthouse"
+git config user.name "Sam Dev"
+git config user.email sam@example.com
+tree=$(git mktree </dev/null)
+
+# One commit: who, how many hours ago, subject, parents.
+commit() {
+	local who=$1 when=$2 subject=$3
+	shift 3
+	local date email
+	date=$(date -u -d "$when hours ago" +%FT%TZ)
+	email=$(tr 'A-Z ' 'a-z.' <<<"$who")@example.com
+	[ "$who" = "Sam Dev" ] && email=sam@example.com
+	GIT_AUTHOR_NAME=$who GIT_COMMITTER_NAME=$who GIT_AUTHOR_EMAIL=$email GIT_COMMITTER_EMAIL=$email \
+		GIT_AUTHOR_DATE=$date GIT_COMMITTER_DATE=$date git commit-tree "$tree" "${@/#/-p}" -m "$subject"
+}
+
+old=$(commit "Sam Dev" 400 "Light the lamp")
+main=$(commit "Sam Dev" 30 "Merge pull request #207 from sam-dev/lamp-timer" "$old")
+
+branch() { # name who hours subject [base]
+	git update-ref "refs/remotes/origin/$1" "$(commit "$2" "$3" "$4" "${5:-$main}")"
+}
+
+git update-ref refs/remotes/origin/main "$main"
+git update-ref refs/heads/main "$main"
+git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+branch fix/beam-drift "Sam Dev" 2 "Keep the beam level when the wind shifts"
+branch feat/tide-tables "Mika Ito" 5 "Read tide tables from the harbor API"
+branch fix/fog-horn "Jo Park" 26 "One blast every thirty seconds"
+branch feat/keeper-dashboard "Sam Dev" 70 "Sketch a dashboard for the keeper" "$old"
+branch deps/serde dependabot 120 "Bump serde from 1.0.219 to 1.0.228" "$old"
+branch spike/solar "Mika Ito" 300 "Could the lamp run on solar?" "$old"
+git update-ref refs/heads/fix/beam-drift refs/remotes/origin/fix/beam-drift
+git symbolic-ref HEAD refs/heads/fix/beam-drift
