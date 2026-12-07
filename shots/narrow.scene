@@ -1,0 +1,8 @@
+# Eighty columns, where truncation shows.
+size 80 24
+run github
+wait lighthouse
+shot 09-narrow-repos
+keys /lighthouse<cr><cr>
+wait fix/beam-drift
+shot 10-narrow-branches

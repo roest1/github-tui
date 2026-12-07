@@ -25,6 +25,11 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   slicing, log colouring, and scrubbing what a log may send a terminal), `time`
   (ISO 8601 without a date crate), `paint` (the palette), plus the lib/bin
   pair.
+- `shots/` — what tui-core's `shots/run` takes pictures of. `*.scene` are the screens,
+  `setup` makes the clones, and `bin/gh` is a stand-in that answers from an invented account:
+  pictures go in public pull requests, so none may come from a real one. It answers nothing
+  that writes. A screen that asks for something new needs its answer added there; `shots/run`
+  lists what was asked for and not answered.
 
 ## Things not to undo
 

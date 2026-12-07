@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""A `gh` that answers from this file and never reaches GitHub.
+
+First on PATH while the screenshots are taken, so a picture in a public pull
+request shows an invented account, and so the same screen comes out the same
+twice. Times are relative to now, because the screens say "3 hours ago".
+
+Anything not answered here is a 404 and a line in $GH_MISSED: a screen that
+asks for something new shows its error state until it is added. Nothing that
+changes anything is answered at all.
+"""
+import datetime, hashlib, json, os, re, struct, subprocess, sys, zlib
+
+ME, REPO = "sam-dev", "sam-dev/lighthouse"
+HOME = {"id": 1}
+CLONE = os.path.expanduser("~/github/public/lighthouse")
+
+
+def ago(days=0, hours=0, minutes=0, seconds=0):
+    d = datetime.timedelta(days=days, hours=hours, minutes=minutes, seconds=seconds)
+    t = datetime.datetime.now(datetime.timezone.utc) - d
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def sha(ref):
+    r = subprocess.run(["git", "-C", CLONE, "rev-parse", "refs/remotes/origin/" + ref],
+                       capture_output=True, text=True)
+    return r.stdout.strip() or hashlib.sha1(ref.encode()).hexdigest()
+
+
+def face(login):
+    """A 96x96 PNG: five by five blocks, mirrored, colored by the name."""
+    h = hashlib.md5(login.encode()).digest()
+    on, off = bytes(90 + b % 150 for b in h[:3]), bytes([38, 35, 58])
+    rows = b""
+    for y in range(96):
+        cells = [min(x * 5 // 96, 4 - x * 5 // 96) for x in range(96)]
+        rows += b"\0" + b"".join(on if h[3 + c * 4 + y * 5 // 96 % 4] & (1 << y * 5 // 96) or y * 5 // 96 == c + 1 else off for c in cells)
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 96, 96, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+# ─── Pull requests and runs ──────────────────────────────────────────────
+
+def pr(n, title, who, branch, hours, review, checks, add, rem, labels=(), draft=False, assignees=()):
+    return {"number": n, "title": title, "author": {"login": who}, "headRefName": branch,
+            "headRefOid": sha(branch), "baseRefName": "main", "reviewDecision": review,
+            "isDraft": draft, "createdAt": ago(hours=hours * 3), "updatedAt": ago(hours=hours),
+            "additions": add, "deletions": rem, "labels": [{"name": l} for l in labels],
+            "statusCheckRollup": [{"conclusion": c, "state": None} for c in checks],
+            "url": f"https://github.com/{REPO}/pull/{n}", "state": "OPEN",
+            "assignees": [{"login": a} for a in assignees]}
+
+
+def prs():
+    return [
+        pr(214, "Keep the beam level when the wind shifts", ME, "fix/beam-drift", 2, "APPROVED", ["SUCCESS", "SUCCESS"], 48, 12, ["bug"], assignees=[ME]),
+        pr(213, "Read tide tables from the harbor API", "mika-ito", "feat/tide-tables", 5, "REVIEW_REQUIRED", ["SUCCESS", ""], 612, 88, ["feature", "api"], assignees=["mika-ito"]),
+        pr(211, "Fog horn: one blast every thirty seconds, not every three", "jo-park", "fix/fog-horn", 26, "CHANGES_REQUESTED", ["FAILURE", "SUCCESS"], 9, 9, ["bug", "urgent"]),
+        pr(208, "Sketch a dashboard for the keeper on duty", ME, "feat/keeper-dashboard", 70, None, ["SUCCESS"], 1340, 27, ["feature"], draft=True),
+        pr(203, "Bump serde from 1.0.219 to 1.0.228", "dependabot", "deps/serde", 120, "REVIEW_REQUIRED", ["SUCCESS", "SUCCESS"], 6, 6, ["dependencies"]),
+    ]
+
+
+RUNS = [  # id, workflow, title, branch, status, conclusion, minutes ago, seconds long
+    (9007, "ci", "Read tide tables from the harbor API", "feat/tide-tables", "in_progress", None, 3, 0),
+    (9006, "ci", "Keep the beam level when the wind shifts", "fix/beam-drift", "completed", "success", 120, 194),
+    (9005, "ci", "Fog horn: one blast every thirty seconds", "fix/fog-horn", "completed", "failure", 1560, 141),
+    (9004, "release", "Release v2.4.0", "main", "completed", "success", 1800, 402),
+    (9003, "ci", "Merge pull request #207 from sam-dev/lamp-timer", "main", "completed", "success", 1830, 188),
+    (9002, "nightly", "nightly", "main", "completed", "cancelled", 2900, 61),
+    (9001, "ci", "Sketch a dashboard for the keeper on duty", "feat/keeper-dashboard", "completed", "success", 4200, 201),
+]
+
+
+def began(r):
+    """Seconds since a run started. The pane says what TIME an old one did, so
+    those start on the hour and two sets of pictures agree."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    return r[6] * 60 + (now.minute * 60 + now.second if r[6] > 1440 else 0)
+
+
+def run(r):
+    i, name, title, branch, status, end, _, secs = r
+    since = began(r)
+    return {"id": i, "name": name, "display_title": title, "head_branch": branch, "head_sha": sha(branch),
+            "event": {"release": "push", "nightly": "schedule"}.get(name, "pull_request"),
+            "status": status, "conclusion": end, "html_url": f"https://github.com/{REPO}/actions/runs/{i}",
+            "created_at": ago(seconds=since), "run_started_at": ago(seconds=since),
+            "updated_at": ago(seconds=since - secs), "run_number": i - 8600, "run_attempt": 1,
+            "actor": {"login": ME}, "head_repository": HOME, "repository": HOME}
+
+
+def runs(path):
+    want = dict(re.findall(r"[?&](branch|head_sha)=([^&]*)", path))
+    got = [run(r) for r in RUNS]
+    if "branch" in want:
+        got = [r for r in got if r["head_branch"] == want["branch"].replace("%2F", "/")]
+    if "head_sha" in want:
+        got = [r for r in got if r["head_sha"] == want["head_sha"]]
+    return {"total_count": len(got), "workflow_runs": got}
+
+
+STEPS = [("Set up job", 0, 3), ("Run actions/checkout@v5", 3, 5), ("Toolchain", 5, 19), ("Format", 19, 21),
+         ("Clippy", 21, 64), ("Tests", 64, 138), ("Complete job", 138, 139)]
+
+
+def job(i, run_row, name, end):
+    base = began(run_row)
+    live, steps = run_row[4] != "completed", []
+    for n, (step, a, b) in enumerate(STEPS, 1):
+        status, verdict = "completed", "success"
+        if live and n == 5:
+            status, verdict = "in_progress", None
+        elif live and n > 5:
+            status, verdict = "queued", None
+        elif end == "failure" and step == "Tests":
+            verdict = "failure"
+        steps.append({"number": n, "name": step, "status": status, "conclusion": verdict,
+                      "started_at": None if status == "queued" else ago(seconds=base - a),
+                      "completed_at": ago(seconds=base - b) if status == "completed" else None})
+    return {"id": i, "name": name, "status": "in_progress" if live else "completed",
+            "conclusion": None if live else end, "started_at": ago(seconds=base),
+            "completed_at": None if live else ago(seconds=base - 139), "runner_name": "GitHub Actions 4",
+            "html_url": f"https://github.com/{REPO}/actions/runs/{run_row[0]}/job/{i}", "steps": steps}
+
+
+def jobs(run_id):
+    r = next((r for r in RUNS if r[0] == run_id), None)
+    if not r:
+        return None
+    return {"jobs": [job(run_id * 10, r, "rust", r[5]), job(run_id * 10 + 1, r, "docs", "success")]}
+
+
+def log(job_id):
+    r = next((r for r in RUNS if r[0] == job_id // 10), None)
+    if not r:
+        return None
+    base = began(r)
+    at = lambda s: ago(seconds=base - s)[:-1] + ".1000000Z "
+    out = [at(4) + "##[group]Run actions/checkout@v5", at(4) + "##[endgroup]",
+           at(22) + "##[group]Run cargo clippy --all-targets", at(22) + "##[endgroup]",
+           at(63) + "    Finished `dev` profile in 41.20s",
+           at(65) + "##[group]Run cargo test --locked", at(65) + "\x1b[36;1mcargo test --locked\x1b[0m", at(65) + "##[endgroup]",
+           at(100) + "   Compiling lighthouse v2.4.0", at(130) + "running 4 tests",
+           at(131) + "test horn::silent_in_clear_weather ... \x1b[32mok\x1b[0m",
+           at(131) + "test horn::two_horns_never_overlap ... \x1b[32mok\x1b[0m",
+           at(132) + "test lamp::turns_once_a_minute ... \x1b[32mok\x1b[0m",
+           at(133) + "test horn::one_blast_every_thirty_seconds ... \x1b[31mFAILED\x1b[0m", at(133) + "",
+           at(134) + "---- horn::one_blast_every_thirty_seconds stdout ----",
+           at(134) + "thread panicked at src/horn.rs:88:9:", at(134) + "assertion `left == right` failed",
+           at(134) + "  left: 3s", at(134) + " right: 30s", at(135) + "",
+           at(135) + "test result: \x1b[31mFAILED\x1b[0m. 3 passed; 1 failed", at(136) + "##[error]Process completed with exit code 101."]
+    return "\n".join(out) + "\n"
+
+
+# ─── Everything else ─────────────────────────────────────────────────────
+
+ABOUT = {"data": {"repository": {
+    "description": "Keeps the light on: beam, horn and tide control for small harbors",
+    "isFork": False, "isArchived": False, "visibility": "PUBLIC", "viewerPermission": "ADMIN",
+    "stargazerCount": 1284, "forkCount": 97, "watchers": {"totalCount": 31},
+    "licenseInfo": {"name": "MIT License", "spdxId": "MIT"},
+    "repositoryTopics": {"nodes": [{"topic": {"name": t}} for t in ("rust", "embedded", "maritime", "iot")]},
+    "languages": {"totalSize": 1000, "edges": [{"size": s, "node": {"name": n, "color": c}} for n, s, c in (
+        ("Rust", 712, "#dea584"), ("TypeScript", 168, "#3178c6"), ("Shell", 74, "#89e051"), ("Lua", 46, "#000080"))]}}}}
+
+
+def people():
+    return [{"login": l, "avatar_url": f"https://avatars.githubusercontent.com/u/{i}?v=4", "contributions": c, "type": k}
+            for i, (l, c, k) in enumerate(((ME, 412, "User"), ("mika-ito", 268, "User"), ("jo-park", 91, "User"),
+                                           ("dependabot[bot]", 57, "Bot"), ("ana-reyes", 12, "User")), 1)]
+
+
+def user(login):
+    return {"login": login, "name": login.replace("-", " ").title(), "bio": "Lamps, horns and tides", "company": "@harborworks",
+            "location": "Portland, ME", "blog": "", "public_repos": 23, "total_private_repos": 6, "followers": 148, "following": 52,
+            "created_at": ago(days=2600), "html_url": f"https://github.com/{login}", "type": "User"}
+
+
+def env(i, name, rules, branches=None):
+    return {"id": i, "name": name, "html_url": f"https://github.com/{REPO}/deployments", "created_at": ago(days=200),
+            "updated_at": ago(days=9), "can_admins_bypass": True, "protection_rules": rules, "deployment_branch_policy": branches}
+
+
+def envs():
+    sam = {"type": "User", "reviewer": {"id": 1, "login": ME, "type": "User"}}
+    return {"total_count": 2, "environments": [
+        env(1, "production", [{"id": 1, "type": "required_reviewers", "prevent_self_review": False, "reviewers": [sam]},
+                              {"id": 2, "type": "wait_timer", "wait_timer": 10}],
+            {"protected_branches": True, "custom_branch_policies": False}),
+        env(2, "staging", [])]}
+
+
+RULES = [{"type": t, "ruleset_id": 77, "ruleset_source": REPO, "ruleset_source_type": "Repository", "parameters": p} for t, p in (
+    ("deletion", None), ("non_fast_forward", None),
+    ("pull_request", {"required_approving_review_count": 1, "dismiss_stale_reviews_on_push": True, "require_code_owner_review": False,
+                      "require_last_push_approval": False, "required_review_thread_resolution": True}),
+    ("required_status_checks", {"strict_required_status_checks_policy": True, "required_status_checks": [{"context": "ci ok"}]}))]
+
+
+def api(path):
+    """The answer for one `gh api` path: JSON, text or bytes, or None for a 404."""
+    if m := re.match(r"https://avatars\.githubusercontent\.com/u/(\d+)", path):
+        return face("face" + m[1])
+    if m := re.match(r"users/([^/?]+)", path):
+        return user(m[1])
+    if path == "user":
+        return user(ME)
+    if path.startswith("user/orgs"):
+        return [{"login": "harborworks", "description": "Instruments for working harbors"}]
+    if path.startswith(("user/keys", "user/ssh_signing_keys")):
+        return [{"id": 1, "title": "workbench", "key": "ssh-ed25519 AAAAexample0000harbor1"}]
+    if path.startswith("user/gpg_keys"):
+        return []
+    if path.startswith("orgs/harborworks"):
+        rest = path[len("orgs/harborworks"):]
+        if rest.startswith("/repos"):
+            return [{"name": n, "description": d, "private": p, "archived": False, "default_branch": "main", "language": l,
+                     "pushed_at": ago(days=i + 1)} for i, (n, d, p, l) in enumerate((("buoys", "Where the buoys are", False, "Go"),
+                                                                                   ("charts", "Tide and depth charts", True, "Python")))]
+        if rest.startswith("/members"):
+            return [{"login": ME}, {"login": "mika-ito"}]
+        if rest.startswith("/teams"):
+            return [{"name": "Keepers", "slug": "keepers", "description": "On call for the lamp"}]
+        return {"login": "harborworks", "name": "Harborworks", "description": "Instruments for working harbors", "blog": "",
+                "location": "Portland, ME", "public_repos": 11, "owned_private_repos": 4, "plan": {"name": "team", "seats": 8, "filled_seats": 5}}
+    if path.rstrip("/") == f"repos/{REPO}":
+        return {"id": 1, "default_branch": "main"}
+    if not path.startswith(f"repos/{REPO}/"):
+        return None
+    tail = path[len(f"repos/{REPO}/"):]
+    if tail.startswith("branches?"):
+        return [{"name": n, "protected": n == "main"} for n in ["main"] + [p["headRefName"] for p in prs()] + ["spike/solar"]]
+    if tail.startswith("pulls?"):
+        return [{"number": p["number"], "draft": p["isDraft"], "head": {"ref": p["headRefName"], "repo": HOME},
+                 "base": {"ref": "main", "repo": HOME}} for p in prs()]
+    if tail.startswith("actions/runs?"):
+        return runs(tail)
+    if m := re.match(r"actions/runs/(\d+)/jobs", tail):
+        return jobs(int(m[1]))
+    if m := re.match(r"actions/jobs/(\d+)/logs", tail):
+        return log(int(m[1]))
+    if tail.startswith("contributors"):
+        return people()
+    if tail.startswith("environments"):
+        return envs()
+    if tail.startswith("deployments"):
+        return []
+    if tail.startswith("collaborators"):
+        return [{"id": i, "login": l, "type": "User"} for i, l in ((1, ME), (2, "mika-ito"), (3, "jo-park"))]
+    if tail.startswith("rules/branches/"):
+        return RULES if tail.endswith("/main") else []
+    if tail.startswith("rulesets/"):
+        return {"id": 77, "name": "main", "enforcement": "active",
+                "bypass_actors": [{"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "pull_request"}]}
+    return None
+
+
+def main(args):
+    if args[:3] == ["config", "get", "user"]:
+        return ME.encode()
+    if args[:2] == ["pr", "list"]:
+        return json.dumps(prs() if "open" in args else []).encode()
+    if args[:2] == ["secret", "list"]:
+        names = ["DEPLOY_KEY", "LAMP_TOKEN"] if "--env" in args else ["CARGO_TOKEN", "HARBOR_API_KEY", "SLACK_WEBHOOK"]
+        return json.dumps([{"name": n, "updatedAt": ago(days=11 * i + 3)} for i, n in enumerate(names)]).encode()
+    if args[:2] == ["api", "graphql"] and "query=query(" in " ".join(args):
+        return json.dumps(ABOUT).encode()
+    if args[:2] == ["api", "-i"]:
+        got = api(args[-1])
+        if got is not None:
+            body = got if isinstance(got, bytes) else (got if isinstance(got, str) else json.dumps(got)).encode()
+            return b"HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, read:org, workflow, read:public_key, read:gpg_key, read:ssh_signing_key\r\n\r\n" + body
+    return None
+
+
+if __name__ == "__main__":
+    answer = main(sys.argv[1:])
+    if answer is None:
+        if missed := os.environ.get("GH_MISSED"):
+            with open(missed, "a") as f:
+                f.write(" ".join(sys.argv[1:]) + "\n")
+        sys.exit("gh: Not Found (HTTP 404)")
+    sys.stdout.buffer.write(answer)
