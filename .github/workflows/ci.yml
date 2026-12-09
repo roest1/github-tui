@@ -38,6 +38,11 @@ jobs:
           git -C "$RUNNER_TEMP/tui-core" checkout -q "$rev"
           shots/check "$RUNNER_TEMP/tui-core"
 
+      # The stand-in's answers, and the app's requests, held to GitHub's own
+      # description of its REST API, pinned by commit in the script.
+      - name: The invented account has the real API's shape
+        run: shots/schema
+
       - name: No absolute home paths
         run: |
           if git grep -nIE '(/home/|/Users/)[A-Za-z][A-Za-z0-9._-]*' -- . | grep -v '/home/linuxbrew'; then

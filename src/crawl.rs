@@ -115,6 +115,7 @@ impl World {
                 ("HOME".into(), dir.clone()),
                 ("GITHUB_DIR".into(), dir.join("github")),
                 ("GH_MISSED".into(), dir.join("missed")),
+                ("SHOTS_CALLS".into(), dir.join("calls")),
             ],
         );
         Self(dir)
@@ -129,7 +130,29 @@ impl World {
 
     /// What the stand-in was asked for and had no answer to.
     fn missed(&self) -> BTreeSet<String> {
-        std::fs::read_to_string(self.0.join("missed"))
+        self.lines("missed")
+    }
+
+    /// Everything the stand-in was asked for, once each. A commit's hash
+    /// depends on the day the clones were made, so it is written `SHA`.
+    fn asked(&self) -> BTreeSet<String> {
+        let hex = |w: &str| w.len() == 40 && w.bytes().all(|b| b.is_ascii_hexdigit());
+        self.lines("calls")
+            .iter()
+            .map(|line| {
+                line.split_inclusive(['=', '&', ' '])
+                    .map(|w| match w.strip_suffix(['=', '&', ' ']) {
+                        Some(word) if hex(word) => format!("SHA{}", &w[40..]),
+                        _ if hex(w) => "SHA".to_string(),
+                        _ => w.to_string(),
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn lines(&self, file: &str) -> BTreeSet<String> {
+        std::fs::read_to_string(self.0.join(file))
             .unwrap_or_default()
             .lines()
             .map(str::to_string)
@@ -598,6 +621,7 @@ struct Found {
 struct Crawled {
     by: BTreeMap<Net, Found>,
     missed: BTreeSet<String>,
+    asked: BTreeSet<String>,
 }
 
 /// The four crawls, run once for every test here.
@@ -624,6 +648,7 @@ fn crawled() -> &'static Crawled {
         Crawled {
             by,
             missed: world.missed(),
+            asked: world.asked(),
         }
     })
 }
@@ -769,5 +794,32 @@ fn the_stand_in_answers_everything_the_crawl_asks() {
         missed.is_empty(),
         "shots/bin/gh has no answer to:\n{}",
         missed.iter().cloned().collect::<Vec<_>>().join("\n")
+    );
+}
+
+/// Every request the app can be made to send, kept in `shots/crawl.calls`.
+///
+/// The scenes keep what each picture asked for; this is the rest, down every
+/// path a key opens. So a new request, or one that stops, is a line in the
+/// pull request, and `shots/schema` holds each REST one to GitHub's own
+/// description of its API. After a change that is meant:
+/// `CRAWL_UPDATE=1 cargo test crawl`, then read the diff.
+#[test]
+fn the_crawl_asks_for_what_is_written_down() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("shots/crawl.calls");
+    let asked: String = crawled().asked.iter().map(|l| format!("{l}\n")).collect();
+    if std::env::var_os("CRAWL_UPDATE").is_some() {
+        std::fs::write(&file, &asked).expect("shots/crawl.calls is written");
+        return;
+    }
+    let kept = std::fs::read_to_string(&file).unwrap_or_default();
+    let (now, then): (BTreeSet<&str>, BTreeSet<&str>) =
+        (asked.lines().collect(), kept.lines().collect());
+    let new: Vec<&&str> = now.difference(&then).collect();
+    let gone: Vec<&&str> = then.difference(&now).collect();
+    assert!(
+        new.is_empty() && gone.is_empty(),
+        "the app's requests changed. New: {new:#?}\nNo longer asked: {gone:#?}\n\
+         If that is meant: CRAWL_UPDATE=1 cargo test crawl, and commit shots/crawl.calls"
     );
 }

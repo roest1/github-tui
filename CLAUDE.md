@@ -31,6 +31,17 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   that writes. It is about one repository, `sam-dev/lighthouse`; every other one exists and
   is empty, which is how the crawl gets the empty shape of each screen. A screen that asks for something new needs its answer added there; `shots/run`
   lists what was asked for and not answered, and fails.
+- `shots/schema` — holds the stand-in, and the app's requests, to GitHub's published
+  description of its REST API (github/rest-api-description, pinned by commit in the script):
+  every path is one GitHub documents, every query parameter is one the endpoint takes, and
+  every field the stand-in answers with is in GitHub's answer with its type. So a field
+  invented or misspelled in `bin/gh` fails CI rather than passing every other check on a
+  screen the real API would break. It reads the requests from `shots/golden/*.calls` and
+  `shots/crawl.calls`. `gh pr list`, `gh secret list` and the GraphQL query are not REST and
+  are not covered.
+- `shots/crawl.calls` — every request `src/crawl.rs` can make the app send, down every path a
+  key opens. After a change that is meant: `CRAWL_UPDATE=1 cargo test crawl`, read the diff,
+  commit it.
 - `shots/golden/` — what every screen says (`<shot>.txt`) and what each scene asked `gh` for
   on the way to each shot (`<scene>.calls`). `shots/check` plays the scenes and compares; CI
   runs it, so a screen cannot change its words or its requests without the diff being in the

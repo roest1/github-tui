@@ -914,8 +914,8 @@ pub(crate) mod probe {
         STAND_IN.with_borrow(|s| {
             let (program, env) = s.as_ref().expect("a test tried to run gh");
             let mut cmd = Command::new(program);
-            cmd.envs(env.iter().map(|(k, v)| (k, v)));
             cmd.env_remove("SHOTS_CALLS");
+            cmd.envs(env.iter().map(|(k, v)| (k, v)));
             cmd
         })
     }

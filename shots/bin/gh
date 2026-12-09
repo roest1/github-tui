@@ -194,7 +194,7 @@ def user(login):
 
 def env(i, name, rules, branches=None):
     return {"id": i, "name": name, "html_url": f"https://github.com/{REPO}/deployments", "created_at": ago(days=200),
-            "updated_at": ago(days=9), "can_admins_bypass": True, "protection_rules": rules, "deployment_branch_policy": branches}
+            "updated_at": ago(days=9), "protection_rules": rules, "deployment_branch_policy": branches}
 
 
 def envs():
@@ -206,7 +206,8 @@ def envs():
         env(2, "staging", [])]}
 
 
-RULES = [{"type": t, "ruleset_id": 77, "ruleset_source": REPO, "ruleset_source_type": "Repository", "parameters": p} for t, p in (
+# A rule with nothing to set has no `parameters` at all, which is how GitHub sends it.
+RULES = [{"type": t, "ruleset_id": 77, "ruleset_source": REPO, "ruleset_source_type": "Repository", **({"parameters": p} if p else {})} for t, p in (
     ("deletion", None), ("non_fast_forward", None),
     ("pull_request", {"required_approving_review_count": 1, "dismiss_stale_reviews_on_push": True, "require_code_owner_review": False,
                       "require_last_push_approval": False, "required_review_thread_resolution": True}),
