@@ -40,8 +40,10 @@ Out of scope: staging, committing and rebasing. That is lazygit's job.
 the stand-in's answers to them are unchecked inventions.
 
 **What.** `shots/schema` also checks every `api graphql` request in the stored calls against
-GitHub's public GraphQL schema (`schema.docs.graphql`, published with GitHub's docs; pin it
-the way the REST description is pinned):
+GitHub's public GraphQL schema (`schema.docs.graphql`, published with GitHub's docs). It is
+pinned already, as `GRAPHQL_PIN` in `shots/schema`, and every run of that script outside a
+sandbox keeps it at `${XDG_CACHE_HOME:-~/.cache}/github-tui/graphql-<pin>.graphql`, so the
+build reads it from there:
 
 - every field the query selects exists on its type, and every argument on its field;
 - the stand-in's answer has only fields the query selected.

@@ -22,27 +22,39 @@ and are not checked here.
     shots/schema --spec FILE        check against a description already on disk
 
 The description is pinned by commit, so the check does not change under a pull request.
-Move PIN to take a newer one.
+Move PIN to take a newer one. Both pinned files are kept in
+`${XDG_CACHE_HOME:-~/.cache}/github-tui/`, named by their pin.
 """
 import json, os, pathlib, re, subprocess, sys, urllib.parse, urllib.request
 
 PIN = "4cc45d4f2cba0e63c0ac7c129334339ca8fa31d2"  # 2026-12-08
 URL = f"https://raw.githubusercontent.com/github/rest-api-description/{PIN}/descriptions/api.github.com/api.github.com.json"
+# GitHub's GraphQL schema, as its docs publish it (github/docs). Nothing here reads it yet:
+# docs/roadmap.md item 1 does, and is built in a sandbox that cannot fetch, so every run
+# that can fetch keeps it where that build will find it.
+GRAPHQL_PIN = "e1895d327f61625f8496b8039512870047d62cc4"  # 2026-12-07
+GRAPHQL_URL = f"https://raw.githubusercontent.com/github/docs/{GRAPHQL_PIN}/src/graphql/data/fpt/schema.docs.graphql"
 HERE = pathlib.Path(__file__).resolve().parent
+
+
+def kept(name, url):
+    """A pinned file, fetched once: the pin is in its name, so a new pin is a new file."""
+    cache = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or pathlib.Path.home() / ".cache") / "github-tui"
+    at = cache / name
+    if not at.exists():
+        cache.mkdir(parents=True, exist_ok=True)
+        part = at.with_suffix(".part")
+        with urllib.request.urlopen(url, timeout=120) as r:
+            part.write_bytes(r.read())
+        part.rename(at)
+    return at
 
 
 def spec(argv):
     if "--spec" in argv:
         return json.loads(pathlib.Path(argv[argv.index("--spec") + 1]).read_text())
-    cache = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or pathlib.Path.home() / ".cache") / "github-tui"
-    kept = cache / f"rest-api-{PIN}.json"
-    if not kept.exists():
-        cache.mkdir(parents=True, exist_ok=True)
-        part = kept.with_suffix(".part")
-        with urllib.request.urlopen(URL, timeout=120) as r:
-            part.write_bytes(r.read())
-        part.rename(kept)
-    return json.loads(kept.read_text())
+    kept(f"graphql-{GRAPHQL_PIN}.graphql", GRAPHQL_URL)
+    return json.loads(kept(f"rest-api-{PIN}.json", URL).read_text())
 
 
 def asked():
