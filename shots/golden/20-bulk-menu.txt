@@ -1,0 +1,40 @@
+selection · 2 pull requests
+     [ Close all ]   gh pr close ×2               ! │Close all
+       Reopen all     gh pr reopen ×2             ! │2 pull requests
+       Add a label to all     gh pr edit --add-lab… │────────────────────────────────────────────────────────────────────────
+       Add a reviewer to all     gh pr edit --add-… │This cannot be undone.
+                                                    │
+                                                    │Runs gh once for each ticked pull request,
+                                                    │because it takes one number at a time.
+                                                    │
+                                                    │runs:
+                                                    │  sh -c s=0; for n in $0; do "$@" "$n" || s=1; done; exit $s 213 211 gh pr close
+                                                    │  --repo sam-dev/lighthouse
+                                                    │
+                                                    │on the real terminal, so it can prompt and you see
+                                                    │its own output.
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ enter asks, then y · cannot be undone · q back

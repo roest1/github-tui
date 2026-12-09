@@ -1,0 +1,49 @@
+# What sits behind a row: a branch's rules, a pull request's menu, the menu
+# for several at once, a run's steps, an environment's menu and its reviewers.
+size 140 40
+run github
+wait lighthouse
+keys /lighthouse<cr><cr>
+wait fix/beam-drift
+keys j<cr>
+wait Effective rules
+keys j<cr>
+wait can bypass
+shot 18-rules
+
+# `G` is the sidebar's last row, which has nothing to open, so `l` crosses.
+keys qq
+wait fix/beam-drift
+keys ggkl
+wait Keep the beam level
+keys jGlj<cr>
+wait Checkout locally
+shot 19-pull-request-menu
+
+keys q
+wait 0 of 5 ticked
+keys <space>j<space>gg
+wait 2 of 5 ticked
+keys <cr>
+wait Close
+shot 20-bulk-menu
+
+keys q
+wait 2 of 5 ticked
+keys ggkl
+wait Fog horn
+keys jjj<cr>
+wait Complete job
+shot 21-steps
+
+keys q
+wait Fog horn
+keys ggkll
+wait production
+keys j<cr>
+wait Set wait timer
+shot 22-environment-menu
+
+keys jj<cr>
+wait require 1 reviewer
+shot 23-reviewers

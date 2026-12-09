@@ -340,7 +340,8 @@ impl Screen for Root {
 
     fn rows(&mut self) -> Vec<Row> {
         if self.lanes.is_empty() {
-            return vec![Row::leaf("no clones found").detail(self.root.display().to_string())];
+            return vec![Row::leaf("no clones found")
+                .detail(crate::index::shown(&self.root.display().to_string()))];
         }
         let mut rows = Vec::new();
         for (l, (name, ids)) in self.lanes.iter().enumerate() {
@@ -377,7 +378,11 @@ impl Screen for Root {
                 let (name, ids) = &self.lanes[l];
                 lines.push(name.clone());
                 lines.push(String::new());
-                lines.push(format!("{}/{}", self.root.display(), name));
+                lines.push(format!(
+                    "{}/{}",
+                    crate::index::shown(&self.root.display().to_string()),
+                    name
+                ));
                 lines.push(String::new());
                 lines.push(self.lane_detail(l));
                 lines.push(String::new());
@@ -398,7 +403,7 @@ impl Screen for Root {
                 let repo = &self.repos[i];
                 lines.push(repo.slug());
                 lines.push(String::new());
-                lines.push(repo.path.display().to_string());
+                lines.push(crate::index::shown(&repo.path.display().to_string()));
                 lines.push(String::new());
                 if !repo.within.is_empty() {
                     lines.push(format!("filed under  {}/{}", repo.lane, repo.within));

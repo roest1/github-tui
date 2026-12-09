@@ -29,7 +29,15 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   `setup` makes the clones, and `bin/gh` is a stand-in that answers from an invented account:
   pictures go in public pull requests, so none may come from a real one. It answers nothing
   that writes. A screen that asks for something new needs its answer added there; `shots/run`
-  lists what was asked for and not answered.
+  lists what was asked for and not answered, and fails.
+- `shots/golden/` — what every screen says (`<shot>.txt`) and what each scene asked `gh` for
+  on the way to each shot (`<scene>.calls`). `shots/check` plays the scenes and compares; CI
+  runs it, so a screen cannot change its words or its requests without the diff being in the
+  pull request. After a change that is meant: `shots/check --update`, read `git diff
+  shots/golden`, commit it. A new screen needs a scene and a line in `SHOWN` (`src/lib.rs`),
+  which `every_screen_is_in_a_scene` reads off the source. The text is the same on any
+  machine because the clock is `SHOTS_NOW` (`time::now`) and a path under home is drawn as
+  `~` (`index::shown`); a screen that prints anything else that varies breaks that.
 
 ## Things not to undo
 

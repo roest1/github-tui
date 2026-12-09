@@ -1,0 +1,40 @@
+ sam-dev/lighthouse  📖 About  🌿 Branches  [ 🔀 Pull Requests ]  🚀 Actions  🔑 Secrets  🌍 Environments
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     [ ▸ state ]   open                             │       ▸ □ 0 of 5 ticked     space ticks one · a ticks all
+       ▸ sort     newest                            │       □ #214 Keep the beam level when the wind shifts     sam-dev · …  ✅ approved ✅
+       ▸ created by     any                         │       □ #213 Read tide tables from the harbor API     mika-ito · 15h ·…  👀 review ⏳
+       ▸ assigned to     any                        │       □ #211 Fog horn: one blast every thirty seconds, not every three  🔄 changes ❌
+       ▸ involves     any                           │       □ #208 Sketch a dashboard for the keeper on duty     sam-dev · 1w…  📝 draft ✅
+       ▸ labels     any                             │       □ #203 Bump serde from 1.0.219 to 1.0.228     dependabot · 2w · …  👀 review ✅
+       new pull request     gh pr create            │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ j/k move · enter pick · l to the list · k at the top for the tabs · q back

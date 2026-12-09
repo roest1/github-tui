@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # The clones the screenshots are of, under $HOME/github. tui-core's shots/run
-# calls this with HOME already a fresh, empty directory.
+# calls this with HOME already a fresh, empty directory. $GITHUB_DIR instead,
+# when set, as for the app: a recording that keeps the real HOME puts them in
+# a scratch folder that way.
 set -euo pipefail
+root=${GITHUB_DIR:-$HOME/github}
 
 clone() { # path slug
-	git init -q -b main "$HOME/github/$1"
-	git -C "$HOME/github/$1" remote add origin "git@github.com:$2.git"
+	git init -q -b main "$root/$1"
+	git -C "$root/$1" remote add origin "git@github.com:$2.git"
 }
 
 clone public/lighthouse sam-dev/lighthouse
@@ -15,19 +18,22 @@ clone public/ripgrep BurntSushi/ripgrep
 clone private/ledger sam-dev/ledger
 clone orgs/harborworks/buoys harborworks/buoys
 clone orgs/harborworks/charts harborworks/charts
-git init -q -b main "$HOME/github/private/scratch"
+git init -q -b main "$root/private/scratch"
 
-cd "$HOME/github/public/lighthouse"
+cd "$root/public/lighthouse"
 git config user.name "Sam Dev"
 git config user.email sam@example.com
 tree=$(git mktree </dev/null)
+
+# The same clock as the app and shots/bin/gh, so the ages agree on every run.
+now=${SHOTS_NOW:-$(date +%s)}
 
 # One commit: who, how many hours ago, subject, parents.
 commit() {
 	local who=$1 when=$2 subject=$3
 	shift 3
 	local date email
-	date=$(date -u -d "$when hours ago" +%FT%TZ)
+	date=$(date -u -d "@$((now - when * 3600))" +%FT%TZ)
 	email=$(tr 'A-Z ' 'a-z.' <<<"$who")@example.com
 	[ "$who" = "Sam Dev" ] && email=sam@example.com
 	GIT_AUTHOR_NAME=$who GIT_COMMITTER_NAME=$who GIT_AUTHOR_EMAIL=$email GIT_COMMITTER_EMAIL=$email \

@@ -94,6 +94,26 @@ impl Repo {
     }
 }
 
+/// A path as a screen draws it: `~` for the home directory.
+///
+/// For display only. What runs is still the whole path, because nothing here
+/// goes through a shell that would expand `~`. Shorter in a pane that wraps,
+/// and the text of a screen no longer depends on whose machine drew it, which
+/// is what lets `shots/golden` be compared anywhere.
+pub fn shown(path: &str) -> String {
+    tilde(path, &std::env::var("HOME").unwrap_or_default())
+}
+
+fn tilde(path: &str, home: &str) -> String {
+    let home = home.trim_end_matches('/');
+    match path.strip_prefix(home) {
+        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
+            format!("~{rest}")
+        }
+        _ => path.to_string(),
+    }
+}
+
 /// Where the clones live. `GITHUB_DIR` overrides, for the same reason
 /// `DOTFILES_SECTIONS_FILE` does: it is how this is tested, and a machine that
 /// files elsewhere should not be told it has no repos.
@@ -320,6 +340,17 @@ pub fn current(cwd: &Path, root: &Path) -> Option<Repo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_is_drawn_as_a_tilde_and_nothing_else_is() {
+        assert_eq!(tilde("/h/sam/github/x", "/h/sam"), "~/github/x");
+        assert_eq!(tilde("/h/sam", "/h/sam/"), "~");
+        // A sibling that only starts the same way is not under home.
+        assert_eq!(tilde("/h/samuel/x", "/h/sam"), "/h/samuel/x");
+        assert_eq!(tilde("--repo", "/h/sam"), "--repo");
+        // No HOME: every path would match the empty prefix.
+        assert_eq!(tilde("/etc/x", ""), "/etc/x");
+    }
 
     #[test]
     fn it_reads_both_url_shapes_this_machine_actually_uses() {

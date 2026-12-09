@@ -1,0 +1,40 @@
+branch · fix/beam-drift
+     [ Effective rules ]   gh api repos/sam-dev/li… │Effective rules
+       Open PR #214     gh pr view --web            │fix/beam-drift
+       Diff PR #214     gh pr diff | less           │────────────────────────────────────────────────────────────────────────
+       Rename branch     gh api -X POST .../rename  │opens a screen
+       Set as default branch     gh repo edit --de… │
+       Open in browser     gh browse --branch       │
+       Delete remote branch     git push origin…  ! │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ enter runs it · q back

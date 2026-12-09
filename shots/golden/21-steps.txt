@@ -1,0 +1,40 @@
+sam-dev/lighthouse · #405 · Fog horn: one blast every thirty seconds
+       ▾ rust     2m19s                     ❌ fail │ci #405  fix/fog-horn
+         Set up job     3s                    ✅ ok │Fog horn: one blast every thirty seconds
+         Run actions/checkout@v5     2s       ✅ ok │pull request · sam-dev · 1d ago
+         Toolchain     14s                    ✅ ok │────────────────────────────────────────────────────────────────────────
+         Format     2s                        ✅ ok │rust › Tests
+         Clippy     43s                       ✅ ok │❌ failure · 1m14s
+       [ Tests ]   1m14s                    ❌ fail │────────────────────────────────────────────────────────────────────────
+         Complete job     1s                  ✅ ok │▸ Run cargo test --locked
+       ▸ docs     2m19s                       ✅ ok │cargo test --locked
+                                                    │   Compiling lighthouse v2.4.0
+                                                    │running 4 tests
+                                                    │test horn::silent_in_clear_weather ... ok
+                                                    │test horn::two_horns_never_overlap ... ok
+                                                    │test lamp::turns_once_a_minute ... ok
+                                                    │test horn::one_blast_every_thirty_seconds ... FAILED
+                                                    │
+                                                    │---- horn::one_blast_every_thirty_seconds stdout ----
+                                                    │thread panicked at src/horn.rs:88:9:
+                                                    │assertion `left == right` failed
+                                                    │  left: 3s
+                                                    │ right: 30s
+                                                    │
+                                                    │test result: FAILED. 3 passed; 1 failed
+                                                    │✖ Process completed with exit code 101.
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ L this step's log in a pager · o browser · r refresh · q back

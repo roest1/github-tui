@@ -28,6 +28,16 @@ jobs:
       - name: Tests
         run: cargo test --locked
 
+      # Every scene, against a gh that never reaches GitHub. Fails when a
+      # screen asks for something the stand-in cannot answer, or when what a
+      # screen says or asks for differs from shots/golden.
+      - name: Scenes
+        run: |
+          rev=$(grep -oP 'roest1/tui-core\?branch=main#\K[0-9a-f]+' Cargo.lock)
+          git clone -q https://github.com/roest1/tui-core "$RUNNER_TEMP/tui-core"
+          git -C "$RUNNER_TEMP/tui-core" checkout -q "$rev"
+          shots/check "$RUNNER_TEMP/tui-core"
+
       - name: No absolute home paths
         run: |
           if git grep -nIE '(/home/|/Users/)[A-Za-z][A-Za-z0-9._-]*' -- . | grep -v '/home/linuxbrew'; then

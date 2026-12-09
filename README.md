@@ -26,6 +26,8 @@ cargo build --config "patch.'https://github.com/roest1/tui-core'.tui-core.path='
 
 That rewrites `Cargo.lock` to the unpinned path, so run `git checkout Cargo.lock` before committing. CI's `--locked` build fails on a lock left that way.
 
+`shots/check` plays every screen against a stand-in `gh` and compares what each one says and asks for with `shots/golden`; CI runs it. It needs a checkout of tui-core beside this one, or its path as an argument. When a change to a screen is meant, `shots/check --update` rewrites the stored text for you to read and commit.
+
 `docs/decisions/github-tui.md` is the port's history (from a 2,500-line fzf script), and `docs/decisions/github-parity.md` is the table that proved nothing was lost.
 
 ## License
