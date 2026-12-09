@@ -17,7 +17,7 @@ import datetime, hashlib, json, os, re, struct, subprocess, sys, zlib
 
 ME, REPO = "sam-dev", "sam-dev/lighthouse"
 HOME = {"id": 1}
-CLONE = os.path.expanduser("~/github/public/lighthouse")
+CLONE = os.path.join(os.environ.get("GITHUB_DIR") or os.path.expanduser("~/github"), "public/lighthouse")
 
 
 def now():
