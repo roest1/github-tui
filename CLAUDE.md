@@ -51,6 +51,9 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   machine because the clock is `SHOTS_NOW` (`time::now`) and a path under home is drawn as
   `~` (`index::shown`); a screen that prints anything else that varies breaks that.
 
+- `docs/roadmap.md` — what gets built next, in order, each item with its requests, its
+  writes and its scenes, and the checks every item has to pass. `suggest build` works from it.
+
 ## Things not to undo
 
 - **Eight rules every screen follows, because each was broken in most of them.**
