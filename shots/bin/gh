@@ -5,6 +5,9 @@ First on PATH while the screenshots are taken, so a picture in a public pull
 request shows an invented account, and so the same screen comes out the same
 twice. Times are relative to now, because the screens say "3 hours ago".
 
+It is about one repository, sam-dev/lighthouse. Every other one exists and is
+empty, which is the shape a new repository has.
+
 Anything not answered here is a 404 and a line in $GH_MISSED, which fails the
 run: a screen that asks for something new needs its answer added. Nothing that
 changes anything is answered at all.
@@ -210,6 +213,36 @@ RULES = [{"type": t, "ruleset_id": 77, "ruleset_source": REPO, "ruleset_source_t
     ("required_status_checks", {"strict_required_status_checks_policy": True, "required_status_checks": [{"context": "ci ok"}]}))]
 
 
+BARE = {"data": {"repository": {
+    "description": None, "isFork": False, "isArchived": False, "visibility": "PUBLIC", "viewerPermission": "READ",
+    "stargazerCount": 0, "forkCount": 0, "watchers": {"totalCount": 0}, "licenseInfo": None,
+    "repositoryTopics": {"nodes": []}, "languages": {"totalSize": 0, "edges": []}}}}
+
+
+def bare(tail):
+    """Any repository but the one this file is about: it exists, and has nothing in it."""
+    if tail.startswith("actions/runs?"):
+        return {"total_count": 0, "workflow_runs": []}
+    if tail.startswith("environments"):
+        return {"total_count": 0, "environments": []}
+    if tail.startswith("branches?"):
+        return [{"name": "main", "protected": False}]
+    if tail.startswith("rules/branches/"):
+        return []
+    return [] if "?" in tail or "/" not in tail else None
+
+
+def named(args):
+    """The repository a call names: after `--repo`, in the query's fields, or in the path."""
+    said = dict(a.split("=", 1) for a in args if a.startswith(("owner=", "name=")))
+    if "--repo" in args[:-1]:
+        return args[args.index("--repo") + 1]
+    if len(said) == 2:
+        return said["owner"] + "/" + said["name"]
+    m = re.match(r"repos/([^/]+/[^/?]+)", args[-1]) if args else None
+    return m[1] if m else None
+
+
 def api(path):
     """The answer for one `gh api` path: JSON, text or bytes, or None for a 404."""
     if m := re.match(r"https://avatars\.githubusercontent\.com/u/(\d+)", path):
@@ -238,6 +271,8 @@ def api(path):
                 "location": "Portland, ME", "public_repos": 11, "owned_private_repos": 4, "plan": {"name": "team", "seats": 8, "filled_seats": 5}}
     if path.rstrip("/") == f"repos/{REPO}":
         return {"id": 1, "default_branch": "main"}
+    if m := re.match(r"repos/[^/]+/[^/?]+/?(.*)", path) if not path.startswith(f"repos/{REPO}/") else None:
+        return bare(m[1]) if m[1] else {"id": 2, "default_branch": "main"}
     if not path.startswith(f"repos/{REPO}/"):
         return None
     tail = path[len(f"repos/{REPO}/"):]
@@ -271,13 +306,16 @@ def api(path):
 def main(args):
     if args[:3] == ["config", "get", "user"]:
         return ME.encode()
+    here = named(args) in (None, REPO)
     if args[:2] == ["pr", "list"]:
-        return json.dumps(prs() if "open" in args else []).encode()
+        return json.dumps(prs() if here and "open" in args else []).encode()
+    if args[:2] == ["secret", "list"] and not here:
+        return b"[]"
     if args[:2] == ["secret", "list"]:
         names = ["DEPLOY_KEY", "LAMP_TOKEN"] if "--env" in args else ["CARGO_TOKEN", "HARBOR_API_KEY", "SLACK_WEBHOOK"]
         return json.dumps([{"name": n, "updatedAt": ago(days=11 * i + 3)} for i, n in enumerate(names)]).encode()
     if args[:2] == ["api", "graphql"] and "query=query(" in " ".join(args):
-        return json.dumps(ABOUT).encode()
+        return json.dumps(ABOUT if here else BARE).encode()
     if args[:2] == ["api", "-i"]:
         got = api(args[-1])
         if got is not None:

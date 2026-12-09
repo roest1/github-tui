@@ -23,12 +23,13 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   token may do, asked of the token), `model` (the API's types and the one place
   that says what a status MEANS), `render` (the pane bodies), `logs` (step
   slicing, log colouring, and scrubbing what a log may send a terminal), `time`
-  (ISO 8601 without a date crate), `paint` (the palette), plus the lib/bin
-  pair.
+  (ISO 8601 without a date crate), `paint` (the palette), `crawl` (test only: every key on every
+  row of every screen, see the eight rules below), plus the lib/bin pair.
 - `shots/` — what tui-core's `shots/run` takes pictures of. `*.scene` are the screens,
   `setup` makes the clones, and `bin/gh` is a stand-in that answers from an invented account:
   pictures go in public pull requests, so none may come from a real one. It answers nothing
-  that writes. A screen that asks for something new needs its answer added there; `shots/run`
+  that writes. It is about one repository, `sam-dev/lighthouse`; every other one exists and
+  is empty, which is how the crawl gets the empty shape of each screen. A screen that asks for something new needs its answer added there; `shots/run`
   lists what was asked for and not answered, and fails.
 - `shots/golden/` — what every screen says (`<shot>.txt`) and what each scene asked `gh` for
   on the way to each shot (`<scene>.calls`). `shots/check` plays the scenes and compares; CI
@@ -68,6 +69,20 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   8. *Failed is not loading and not empty.* `gh::Maybe` carries the third state
      to the pane; a refused list said "no workflow runs here yet".
 
+  **`src/crawl.rs` holds every screen to 2, 3, 4 and 8 without being told
+  which screens exist.** It builds what `main` builds over the invented clones
+  and presses every key on every row, following every `Flow::Push`, four
+  times: GitHub answering (the stand-in, `shots/bin/gh`), not answering yet,
+  failing, and refusing. A write has to come out of `y` pressed straight after
+  the key that asked; another key or a cursor move has to withdraw it; `l`
+  runs and closes nothing; every command names its repository; and a refused
+  screen has to look different from a waiting one and say why. Four lists in
+  that file are decisions, each with its reason beside it: `ONE_KEY` (what may
+  run unasked), `CONFIRMED` (every kind of write the crawl saw confirmed, so
+  the rule cannot pass by reaching none), `ASKS_NOTHING` and `NOT_REACHED`. A
+  new screen needs nothing added; a new write shows up as a diff to
+  `CONFIRMED`. Rules 1, 5, 6 and 7 are still each screen's own tests.
+
 - **Avatars are cut to circles here and drawn as kitty placements.** The
   row's goes through `Row::pictured` (tui-core's `image::sync`), the pane's
   through `Pane::image`, and both only where `tui_core::image::supported()`.
@@ -88,7 +103,10 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
 - **`cargo test` runs no `gh`.** The fetcher has no workers under `cfg(test)`,
   does not prune and does not read the cache; a request stays in flight and a
-  test puts the answer in with `Fetcher::seed`. Screens ask as they are built,
+  test puts the answer in with `Fetcher::seed`. Under test `gh::gh()` is the
+  stand-in or a panic, never the real one: `gh::probe` is how `crawl.rs` lands
+  answers on fetchers it did not build, and the only program it can start is
+  `shots/bin/gh`. Screens ask as they are built,
   so with a pool behind them one test run was about 118 real calls on whoever's
   token was to hand.
 

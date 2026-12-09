@@ -167,6 +167,18 @@ fn spawn_error(e: std::io::Error) -> String {
     }
 }
 
+/// `gh`, and under test never the real one.
+///
+/// A test has no workers, so nothing here runs unless the test lands the
+/// answers itself (`probe`), and then it is the stand-in that answers: the
+/// invented account in `shots/bin/gh`, which reaches nothing.
+fn gh() -> Command {
+    #[cfg(test)]
+    return probe::stand_in();
+    #[cfg(not(test))]
+    Command::new("gh")
+}
+
 /// One `gh api -i` call.
 ///
 /// `-i` on every call, not just the ones expected to fail. The headers are what
@@ -174,7 +186,7 @@ fn spawn_error(e: std::io::Error) -> String {
 /// exactly when they matter -- asking for them only after a refusal would mean
 /// a second round trip to explain the first one.
 fn api(args: &[String]) -> Result<Reply, String> {
-    let out = Command::new("gh")
+    let out = gh()
         .arg("api")
         .arg("-i")
         .args(args)
@@ -383,6 +395,10 @@ struct State {
     /// then went idle, the app blocked for an hour, and the new list was drawn
     /// on the next keypress: `r` sat on "refreshing…" until you touched a key.
     flying: HashSet<String>,
+    /// The request behind each key in `flying`, which is otherwise only on
+    /// its way to a worker. `probe` answers from it.
+    #[cfg(test)]
+    asked: HashMap<String, Req>,
     /// Jobs answers fetched once their run had FINISHED, so that is what they
     /// are for good. One fetched while the run was live is a snapshot.
     settled: HashSet<String>,
@@ -444,7 +460,7 @@ fn cmd(req: &Req, args: &[String]) -> Got {
         Req::Do { .. } => "gh refused",
         _ => "gh failed",
     };
-    match Command::new("gh").args(args).output() {
+    match gh().args(args).output() {
         Ok(o) if o.status.success() => parse(req, o.stdout),
         Ok(o) => Got::Failed(first_line(&o.stderr, silent)),
         Err(e) => Got::Failed(spawn_error(e)),
@@ -452,9 +468,28 @@ fn cmd(req: &Req, args: &[String]) -> Got {
 }
 
 fn fetch(repo: &str, req: &Req, seen: &Mutex<Granted>) -> Got {
+    let (got, body) = ask(repo, req, seen);
+    // Written only after it parses. A truncated or error-page body cached as if
+    // it were an answer is a failure that survives restarts, which is the worst
+    // kind this file can produce.
+    if let (Some(body), Some(path)) = (body, req.cache_path(repo)) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = path.with_extension("part");
+        if std::fs::write(&tmp, &body).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+    got
+}
+
+/// The answer, and the bytes it was read from when they are an answer worth
+/// keeping: `gh api` said yes and they parsed. Touches no disk.
+fn ask(repo: &str, req: &Req, seen: &Mutex<Granted>) -> (Got, Option<Vec<u8>>) {
     let args: Vec<String> = match req {
         // `gh <subcommand>`, not `gh api`, so they take the other route.
-        Req::Cmd { args } | Req::Do { args } => return cmd(req, args),
+        Req::Cmd { args } | Req::Do { args } => return (cmd(req, args), None),
         Req::Runs { query } => vec![format!("repos/{repo}/actions/runs?{query}")],
         Req::Jobs { run, .. } => vec![format!("repos/{repo}/actions/runs/{run}/jobs?per_page=100")],
         Req::Log { job } => vec![
@@ -466,7 +501,7 @@ fn fetch(repo: &str, req: &Req, seen: &Mutex<Granted>) -> Got {
     };
     let reply = match api(&args) {
         Ok(r) => r,
-        Err(e) => return Got::Failed(e),
+        Err(e) => return (Got::Failed(e), None),
     };
     // The token's scopes ride along on EVERY response, so they cost no call of
     // their own -- there is no startup probe here and does not need to be one.
@@ -476,27 +511,14 @@ fn fetch(repo: &str, req: &Req, seen: &Mutex<Granted>) -> Got {
         }
     }
     if let Some(d) = reply.denied() {
-        return Got::Denied(d);
+        return (Got::Denied(d), None);
     }
     if !reply.ok {
-        return Got::Failed(reply.err);
+        return (Got::Failed(reply.err), None);
     }
-    // Written only after it parses. A truncated or error-page body cached as if
-    // it were an answer is a failure that survives restarts, which is the worst
-    // kind this file can produce.
     let got = parse(req, reply.body.clone());
-    if !matches!(got, Got::Failed(_)) {
-        if let Some(path) = req.cache_path(repo) {
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            let tmp = path.with_extension("part");
-            if std::fs::write(&tmp, &reply.body).is_ok() {
-                let _ = std::fs::rename(&tmp, &path);
-            }
-        }
-    }
-    got
+    let keep = (!matches!(got, Got::Failed(_))).then_some(reply.body);
+    (got, keep)
 }
 
 impl Fetcher {
@@ -514,6 +536,8 @@ impl Fetcher {
         // things as they are built, and with a pool behind them one `cargo
         // test` was a hundred-odd real calls on whoever's token was to hand.
         // A request simply stays in flight; tests put answers in with `seed`.
+        #[cfg(test)]
+        probe::watch(repo, &state, &epoch, &granted);
         let workers = if cfg!(test) { 0 } else { 4 };
         for _ in 0..workers {
             let rx = Arc::clone(&rx);
@@ -657,6 +681,13 @@ impl Fetcher {
             || self.epoch.load(Ordering::Relaxed) != self.read.load(Ordering::Relaxed)
     }
 
+    /// To a worker. Every request leaves through here, with `state` unlocked.
+    fn out(&self, req: Req) {
+        #[cfg(test)]
+        probe::asked(&self.state, &req);
+        let _ = self.tx.send(req);
+    }
+
     /// Ask once. Idempotent, so a screen can request the same thing on every
     /// cursor move -- which is exactly what prefetching around the selection
     /// does -- without re-fetching anything.
@@ -671,7 +702,7 @@ impl Fetcher {
             // yet fetched as final, it is fetched once more.
             if req.is_final() && !guard.settled.contains(&key) && guard.flying.insert(key) {
                 drop(guard);
-                let _ = self.tx.send(req);
+                self.out(req);
             }
             return;
         }
@@ -689,7 +720,7 @@ impl Fetcher {
         guard.flying.insert(key.clone());
         guard.answers.insert(key, Got::Pending);
         drop(guard);
-        let _ = self.tx.send(req);
+        self.out(req);
     }
 
     /// Ask again, ignoring what we already have.
@@ -709,7 +740,7 @@ impl Fetcher {
         }
         guard.answers.entry(key).or_insert(Got::Pending);
         drop(guard);
-        let _ = self.tx.send(req);
+        self.out(req);
     }
 
     /// Send a command, and take down whatever the last one like it answered.
@@ -730,7 +761,7 @@ impl Fetcher {
         }
         guard.answers.insert(key, Got::Pending);
         drop(guard);
-        let _ = self.tx.send(req);
+        self.out(req);
     }
 
     /// Ask for all of these and WAIT, up to `limit`.
@@ -749,6 +780,12 @@ impl Fetcher {
         for r in reqs {
             self.request(r.clone());
         }
+        // Nothing arrives under test, so waiting would only be waiting.
+        let limit = if cfg!(test) {
+            std::time::Duration::ZERO
+        } else {
+            limit
+        };
         let deadline = std::time::Instant::now() + limit;
         loop {
             let settled = reqs
@@ -804,6 +841,129 @@ fn prune(repo: &str) {
         if stale {
             let _ = std::fs::remove_file(e.path());
         }
+    }
+}
+
+/// Every fetcher on this thread, for a test that did not build them.
+///
+/// A screen makes its own fetchers as it opens other screens, so a test that
+/// drives the app from the root holds none of them. This is how it lands what
+/// they asked for (`crawl.rs` answers "failed", "not allowed", and what the
+/// stand-in `gh` says) and reads back what was sent to change something. Per
+/// thread, because each test runs on its own.
+#[cfg(test)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) mod probe {
+    use super::{Got, Granted, Req, Shared};
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+    use std::process::Command;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex, Weak};
+
+    struct Watched {
+        repo: String,
+        state: Weak<Mutex<super::State>>,
+        epoch: Arc<AtomicU64>,
+        granted: Arc<Mutex<Granted>>,
+    }
+
+    /// A program, and what to set in its environment.
+    type StandIn = (PathBuf, Vec<(String, PathBuf)>);
+
+    thread_local! {
+        static ALL: RefCell<Vec<Watched>> = const { RefCell::new(Vec::new()) };
+        static SENT: RefCell<Vec<Vec<String>>> = const { RefCell::new(Vec::new()) };
+        static STAND_IN: RefCell<Option<StandIn>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn watch(
+        repo: &str,
+        state: &Shared,
+        epoch: &Arc<AtomicU64>,
+        granted: &Arc<Mutex<Granted>>,
+    ) {
+        ALL.with_borrow_mut(|all| {
+            all.push(Watched {
+                repo: repo.to_string(),
+                state: Arc::downgrade(state),
+                epoch: Arc::clone(epoch),
+                granted: Arc::clone(granted),
+            })
+        });
+    }
+
+    pub(super) fn asked(state: &Shared, req: &Req) {
+        if let Ok(mut s) = state.lock() {
+            s.asked.insert(req.key(), req.clone());
+        }
+        if let Req::Do { args } = req {
+            SENT.with_borrow_mut(|s| s.push(args.to_vec()));
+        }
+    }
+
+    /// The program that stands in for `gh` on this thread, and what to set in
+    /// its environment.
+    pub(crate) fn stand_in_is(program: PathBuf, env: Vec<(String, PathBuf)>) {
+        STAND_IN.with_borrow_mut(|s| *s = Some((program, env)));
+    }
+
+    /// `cargo test` runs no `gh`: with no stand-in named there is nothing to
+    /// run, and a test that got here was about to reach GitHub.
+    pub(super) fn stand_in() -> Command {
+        STAND_IN.with_borrow(|s| {
+            let (program, env) = s.as_ref().expect("a test tried to run gh");
+            let mut cmd = Command::new(program);
+            cmd.envs(env.iter().map(|(k, v)| (k, v)));
+            cmd.env_remove("SHOTS_CALLS");
+            cmd
+        })
+    }
+
+    /// What the stand-in answers to one request of one repo's fetcher.
+    pub(crate) fn ask(repo: &str, req: &Req, seen: &Mutex<Granted>) -> Got {
+        super::ask(repo, req, seen).0
+    }
+
+    /// Answer everything in flight, as a worker would: the answer goes in, the
+    /// request leaves `flying`, and the epoch moves. How many landed.
+    ///
+    /// `answer` is given the fetcher's repo and the request, and where the
+    /// token's scopes go when a reply carries them.
+    pub(crate) fn land(answer: impl Fn(&str, &Req, &Mutex<Granted>) -> Got) -> usize {
+        ALL.with_borrow_mut(|all| {
+            all.retain(|w| w.state.strong_count() > 0);
+            let mut landed = 0;
+            for w in all.iter() {
+                let Some(state) = w.state.upgrade() else {
+                    continue;
+                };
+                let Ok(mut s) = state.lock() else { continue };
+                let keys: Vec<String> = s.flying.drain().collect();
+                if keys.is_empty() {
+                    continue;
+                }
+                for key in keys {
+                    let Some(req) = s.asked.remove(&key) else {
+                        continue;
+                    };
+                    let got = answer(&w.repo, &req, &w.granted);
+                    if req.is_final() && !matches!(got, Got::Failed(_) | Got::Denied(_)) {
+                        s.settled.insert(key.clone());
+                    }
+                    s.answers.insert(key, got);
+                    landed += 1;
+                }
+                w.epoch.fetch_add(1, Ordering::Relaxed);
+            }
+            landed
+        })
+    }
+
+    /// Every command sent to change something since this was last asked, in
+    /// order: `Req::Do`'s argv.
+    pub(crate) fn commands() -> Vec<Vec<String>> {
+        SENT.take()
     }
 }
 
