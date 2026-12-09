@@ -1,0 +1,40 @@
+ sam-dev/lighthouse  📖 About  🌿 Branches  🔀 Pull Requests  🚀 Actions  🔑 Secrets  [ 🌍 Environments ]
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     [ 🌍 production ]   created 28…  🌿 👤 1 ⏱ 10m │🌍 production
+       🌍 staging     created 28w ago      no gates │created 2025-06-21 · updated 2025-12-29
+                                                    │────────────────────────────────────────────────────────────────────────
+       + new environment     gh api -X PUT          │gates
+                                                    │   ⏱  wait 10 min before deploying
+                                                    │   👤 sam-dev
+                                                    │   🌿 only protected branches may deploy
+                                                    │
+                                                    │secrets
+                                                    │   🔑 DEPLOY_KEY
+                                                    │   🔑 LAMP_TOKEN
+                                                    │
+                                                    │recent deployments
+                                                    │   none
+                                                    │
+                                                    │enter for its gates and secrets
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ enter its menu · o browser · r refresh
+ k at the top row reaches the tabs · q back

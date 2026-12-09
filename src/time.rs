@@ -10,13 +10,25 @@
 //! the same thresholds, so a run that read "3h" in the fzf screens reads "3h"
 //! here.
 
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// The current epoch second, or `SHOTS_NOW` when that is set.
+///
+/// tui-core's `shots/run` sets it, and `shots/setup` and `shots/bin/gh` read
+/// the same value, so a screen that says "3h" says it on every run and the
+/// text in `shots/golden` can be compared. Read once: a clock that could move
+/// backwards mid-run is not one any caller here expects.
 pub fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+    static PINNED: OnceLock<Option<i64>> = OnceLock::new();
+    PINNED
+        .get_or_init(|| std::env::var("SHOTS_NOW").ok()?.parse().ok())
+        .unwrap_or_else(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0)
+        })
 }
 
 /// `2026-08-25T19:30:42Z` or `…42.1234567Z` to an epoch second.

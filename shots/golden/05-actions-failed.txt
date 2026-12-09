@@ -1,0 +1,40 @@
+ sam-dev/lighthouse  📖 About  🌿 Branches  🔀 Pull Requests  [ 🚀 Actions ]  🔑 Secrets  🌍 Environments
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+         Read tide tables from the harbor …  ⏳ run │ci #405  fix/fog-horn
+       ● Keep the beam level when the wind …  ✅ ok │Fog horn: one blast every thirty seconds
+     [   Fog horn: one blast every thirty… ]❌ fail │pull request · sam-dev · 1d ago
+         Release v2.4.0     1d · main         ✅ ok │────────────────────────────────────────────────────────────────────────
+         Merge pull request #207 from sam-d…  ✅ ok │❌ failure · 2m21s · started 10:00 UTC
+         nightly     2d · main            🚫 cancel │
+         Sketch a dashboard for the keeper …  ✅ ok │❌ rust ······································································  2m19s
+                                                    │   ✅ Set up job ·····························································     3s
+                                                    │   ✅ Run actions/checkout@v5 ················································     2s
+                                                    │   ✅ Toolchain ······························································    14s
+                                                    │   ✅ Format ·································································     2s
+                                                    │   ✅ Clippy ·································································    43s
+                                                    │   ❌ Tests ··································································  1m14s
+                                                    │     ┃ ▸ Run cargo test --locked
+                                                    │     ┃ cargo test --locked
+                                                    │     ┃    Compiling lighthouse v2.4.0
+                                                    │     ┃ running 4 tests
+                                                    │     ┃ test horn::silent_in_clear_weather ... ok
+                                                    │     ┃ test horn::two_horns_never_overlap ... ok
+                                                    │     ┃ test lamp::turns_once_a_minute ... ok
+                                                    │     ┃ test horn::one_blast_every_thirty_seconds ... FAILED
+                                                    │     ┃
+                                                    │     ┃ ---- horn::one_blast_every_thirty_seconds stdout ----
+                                                    │     ┃ thread panicked at src/horn.rs:88:9:
+                                                    │     ┃ assertion `left == right` failed
+                                                    │     ┃   left: 3s
+                                                    │     ┃  right: 30s
+                                                    │     ┃
+                                                    │     ┃ test result: FAILED. 3 passed; 1 failed
+                                                    │     ┃ ✖ Process completed with exit code 101.
+                                                    │   ✅ Complete job ···························································     1s
+                                                    │✅ docs ······································································  2m19s
+                                                    │
+                                                    │✅ 1 passed   ❌ 1 failed
+                                                    │
+ enter jobs & steps · o browser · r refresh · b just fix/beam-drift
+ e rerun · x cancel · L whole log
+ k at the top row reaches the tabs · q back

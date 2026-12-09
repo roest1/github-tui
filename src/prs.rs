@@ -697,7 +697,11 @@ impl Prs {
             )
             .in_dir(&self.dir)
             .confirm()
-            .note(&["Fetches its head and switches the clone at", &dir, "to it."]),
+            .note(&[
+                "Fetches its head and switches the clone at",
+                &crate::index::shown(&dir),
+                "to it.",
+            ]),
             Item::new("Diff", "gh pr diff", Act::Run(gh(&["diff", &n]))),
             Item::new(
                 "Changed files",

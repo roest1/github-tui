@@ -1,0 +1,40 @@
+ sam-dev  [ 📂 Repos ]  🏢 Orgs  👤 Account  🔑 Keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     [ ▾ private ]   sam-dev · 2 repos              │private
+         ledger                                     │
+         scratch     local only                     │~/github/private
+                                                    │
+       ▾ public     sam-dev, BurntSushi · 4 repos   │sam-dev · 2 repos
+         dotfiles                                   │
+         lighthouse                  fix/beam-drift │Lanes come from where you filed a repo, not from
+         ripgrep     BurntSushi/ripgrep             │its remote — a clone of someone else's project
+         tide-clock                                 │stays where you put it and still shows whose it
+                                                    │is.
+       ▾ orgs/harborworks     harborworks · 2 repos │
+         buoys                                      │One here has no github remote.
+         charts                                     │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ enter open/close
+ k at the top row reaches the tabs · q quit

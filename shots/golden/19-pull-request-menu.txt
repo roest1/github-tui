@@ -1,0 +1,40 @@
+pull request · #213  Read tide tables from the harbor API
+     [ Checkout locally ]   gh pr checkout          │Checkout locally
+       Diff     gh pr diff                          │#213  Read tide tables from the harbor API
+       Changed files     gh pr diff --name-only     │────────────────────────────────────────────────────────────────────────
+       Comment     gh pr comment                    │Fetches its head and switches the clone at
+       Workflow runs for this commit     head 9c1d… │~/github/public/lighthouse
+       Approve     gh pr review --approve           │to it.
+       Request changes     gh pr review --request-… │
+       Add a label     gh pr edit --add-label       │runs:
+       Add a reviewer     gh pr edit --add-reviewer │  gh pr checkout 213 --repo sam-dev/lighthouse
+       Edit title / body     gh pr edit             │  in ~/github/public/lighthouse
+       Merge     gh pr merge                        │
+       Mark draft     gh pr ready --undo            │on the real terminal, so it can prompt and you see
+       Close     gh pr close                      ! │its own output.
+       Open in browser     gh pr view --web         │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ enter asks, then y · q back

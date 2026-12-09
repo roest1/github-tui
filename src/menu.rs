@@ -214,16 +214,19 @@ impl Item {
 ///
 /// A flag keeps the value after it, because `-F` on one line and
 /// `reviewers[][id]=7` on the next reads as two things.
+///
+/// An argument under the home directory is drawn with `~` (`index::shown`).
+/// The argv that runs is untouched.
 fn wrap_argv(argv: &[String], width: usize) -> Vec<String> {
     let width = width.max(12);
     let mut out: Vec<String> = Vec::new();
     let mut line = String::new();
     let mut i = 0;
     while i < argv.len() {
-        let mut piece = argv[i].clone();
+        let mut piece = crate::index::shown(&argv[i]);
         if piece.starts_with('-') && argv.get(i + 1).is_some_and(|n| !n.starts_with('-')) {
             piece.push(' ');
-            piece.push_str(&argv[i + 1]);
+            piece.push_str(&crate::index::shown(&argv[i + 1]));
             i += 1;
         }
         i += 1;
@@ -350,10 +353,10 @@ impl Screen for Menu {
         };
         let wide = (cols as usize).saturating_sub(4);
         // Where it runs is part of what runs, so it is said with the command.
-        let inside = item
-            .dir
-            .as_ref()
-            .map(|dir| format!("  {GRY}in {}{OFF}", dir.display()));
+        let inside = item.dir.as_ref().map(|dir| {
+            let dir = crate::index::shown(&dir.display().to_string());
+            format!("  {GRY}in {dir}{OFF}")
+        });
         lines.push(format!("{BOLD}{}{OFF}", item.label));
         lines.push(format!("{GRY}{}{OFF}", self.subject));
         lines.push(crate::paint::rule(cols));

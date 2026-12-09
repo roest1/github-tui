@@ -1,0 +1,40 @@
+ sam-dev  📂 Repos  🏢 Orgs  👤 Account  [ 🔑 Keys ]
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+       ▾ 🔑 ssh keys     1                          │🔑 ssh keys
+       [ workbench ]   ssh-ed25519 …0harbor1        │GET /user/keys
+                                                    │────────────────────────────────────────────────────────────────────────
+       ▾ 🔐 gpg keys     none                       │workbench
+         none on this account                       │  ssh-ed25519 …0harbor1
+                                                    │
+       ▾ 📝 signing keys     1                      │
+         workbench     ssh-ed25519 …0harbor1        │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ r refresh
+ k at the top row reaches the tabs · q quit

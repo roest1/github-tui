@@ -5,9 +5,13 @@ First on PATH while the screenshots are taken, so a picture in a public pull
 request shows an invented account, and so the same screen comes out the same
 twice. Times are relative to now, because the screens say "3 hours ago".
 
-Anything not answered here is a 404 and a line in $GH_MISSED: a screen that
-asks for something new shows its error state until it is added. Nothing that
+Anything not answered here is a 404 and a line in $GH_MISSED, which fails the
+run: a screen that asks for something new needs its answer added. Nothing that
 changes anything is answered at all.
+
+Every call is a line in $SHOTS_CALLS, which is how shots/golden/*.calls knows
+what each screen asks for. "Now" is $SHOTS_NOW when that is set, as it is for
+the app, so the same text comes out on every run.
 """
 import datetime, hashlib, json, os, re, struct, subprocess, sys, zlib
 
@@ -16,10 +20,15 @@ HOME = {"id": 1}
 CLONE = os.path.expanduser("~/github/public/lighthouse")
 
 
+def now():
+    if pinned := os.environ.get("SHOTS_NOW"):
+        return datetime.datetime.fromtimestamp(int(pinned), datetime.timezone.utc)
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
 def ago(days=0, hours=0, minutes=0, seconds=0):
     d = datetime.timedelta(days=days, hours=hours, minutes=minutes, seconds=seconds)
-    t = datetime.datetime.now(datetime.timezone.utc) - d
-    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (now() - d).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def sha(ref):
@@ -78,8 +87,8 @@ RUNS = [  # id, workflow, title, branch, status, conclusion, minutes ago, second
 def began(r):
     """Seconds since a run started. The pane says what TIME an old one did, so
     those start on the hour and two sets of pictures agree."""
-    now = datetime.datetime.now(datetime.timezone.utc)
-    return r[6] * 60 + (now.minute * 60 + now.second if r[6] > 1440 else 0)
+    at = now()
+    return r[6] * 60 + (at.minute * 60 + at.second if r[6] > 1440 else 0)
 
 
 def run(r):
@@ -278,6 +287,9 @@ def main(args):
 
 
 if __name__ == "__main__":
+    if calls := os.environ.get("SHOTS_CALLS"):
+        with open(calls, "a") as f:
+            f.write(" ".join(" ".join(sys.argv[1:]).split()) + "\n")
     answer = main(sys.argv[1:])
     if answer is None:
         if missed := os.environ.get("GH_MISSED"):

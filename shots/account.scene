@@ -1,0 +1,38 @@
+# The user level's other tabs, and one org's three.
+size 140 40
+run github
+wait lighthouse
+keys ggkl
+wait Harborworks
+keys j
+shot 11-orgs
+
+keys <cr>
+wait buoys
+shot 12-org-repos
+
+keys ggkl
+wait mika-ito
+keys j
+shot 13-org-members
+
+keys ggkl
+wait Keepers
+keys j
+shot 14-org-teams
+
+keys q
+wait Harborworks
+keys ggkl
+wait token scopes
+keys j
+shot 15-account
+
+keys j
+wait What this token may do
+shot 16-token-scopes
+
+keys ggkl
+wait signing keys
+keys jj
+shot 17-keys

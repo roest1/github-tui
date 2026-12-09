@@ -1,0 +1,40 @@
+ sam-dev  📂 Repos  🏢 Orgs  [ 👤 Account ]  🔑 Keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+       profile     sam-dev                          │What this token may do
+     [ token scopes ]   6 granted                   │────────────────────────────────────────────────────────────────────────
+       not available here     tokens, 2FA           │  ✓ read:gpg_key
+                                                    │  ✓ read:org
+                                                    │  ✓ read:public_key
+                                                    │  ✓ read:ssh_signing_key
+                                                    │  ✓ repo
+                                                    │  ✓ workflow
+                                                    │
+                                                    │Read from the X-OAuth-Scopes header of whatever
+                                                    │call last ran, so it costs no request of its own.
+                                                    │
+                                                    │To widen it:
+                                                    │  gh auth refresh -h github.com -s <scope>
+                                                    │
+                                                    │The Keys tab names the exact scope it needs, so
+                                                    │there is nothing to look up.
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ j/k move
+ k at the top row reaches the tabs · q quit

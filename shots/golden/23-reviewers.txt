@@ -1,0 +1,40 @@
+required reviewers · production
+     [ ▣ require 1 reviewer ]                 apply │production
+         □ jo-park     collaborator                 │who has to approve a deploy
+         □ mika-ito     collaborator                │────────────────────────────────────────────────────────────────────────
+         ▣ sam-dev     required now                 │Only ONE of them has to approve for a job to go
+                                                    │ahead. Up to six, people or teams.
+                                                    │
+                                                    │enter here sends the ticked set. It replaces the
+                                                    │whole list, which is why it starts ticked
+                                                    │with whoever is required now.
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ enter sends the ticked set · j into the list · q back

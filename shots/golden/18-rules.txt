@@ -1,0 +1,40 @@
+sam-dev/lighthouse · rules on main
+     [ ▾ 🛡 main ]   1 can bypass                  4 │main
+         deletion                                   │sam-dev/lighthouse · id 77
+         non fast forward                           │enforcement  active
+         pull request     1 approval · dismiss sta… │
+         required status checks     1 check · stri… │Can bypass:
+                                                    │  RepositoryRole 5  through a pull request
+                                                    │
+                                                    │A bypass turns every rule below into guidance
+                                                    │somebody can push straight past. That is the
+                                                    │difference between "protected" and knowing
+                                                    │what it buys you.
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ enter open/close · o browser · r refresh · q back

@@ -206,6 +206,67 @@ mod tests {
         assert_eq!(streams, "/dev/null\n/dev/null\n/dev/null\n");
     }
 
+    /// Each screen, and the shot in `shots/golden` that shows it.
+    ///
+    /// `shots/check` compares those files with what the screens draw now, so
+    /// a screen named here cannot change what it says or what it asks `gh`
+    /// for without the diff being committed. A screen NOT named here would be
+    /// one nothing drives, which is what the test below refuses.
+    const SHOWN: &[(&str, &str)] = &[
+        ("Root", "01-repos"),
+        ("Branches", "02-branches"),
+        ("About", "03-about"),
+        ("Prs", "04-pull-requests"),
+        ("Actions", "05-actions-failed"),
+        ("Secrets", "06-secrets"),
+        ("Envs", "07-environments"),
+        ("Menu", "08-branch-menu"),
+        ("OrgList", "11-orgs"),
+        ("OrgPane", "12-org-repos"),
+        ("Account", "15-account"),
+        ("Keys", "17-keys"),
+        ("Rules", "18-rules"),
+        ("Steps", "21-steps"),
+        ("EnvMenu", "22-environment-menu"),
+        ("Reviewers", "23-reviewers"),
+    ];
+
+    /// Read off the source, so a screen cannot be added and left out: every
+    /// `impl Screen for X` under `src/` has to be in `SHOWN`, with its shot on
+    /// disk. The list was hand-kept once, in a parity table, and what the
+    /// table could not see is what got lost.
+    #[test]
+    fn every_screen_is_in_a_scene() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut screens = Vec::new();
+        for file in std::fs::read_dir(root.join("src")).expect("src is there") {
+            let text = std::fs::read_to_string(file.expect("a file").path()).unwrap_or_default();
+            for line in text.lines() {
+                if let Some(name) = line.trim().strip_prefix("impl Screen for ") {
+                    screens.push(name.trim_end_matches(" {").to_string());
+                }
+            }
+        }
+        assert!(screens.len() >= SHOWN.len(), "the scan found {screens:?}");
+        for screen in &screens {
+            let shot = SHOWN
+                .iter()
+                .find(|(name, _)| name == screen)
+                .map(|(_, s)| s);
+            let Some(shot) = shot else {
+                panic!("{screen} is in no scene: add one under shots/, run shots/check --update, and name the shot in SHOWN");
+            };
+            let golden = root.join("shots/golden").join(format!("{shot}.txt"));
+            assert!(golden.exists(), "{screen}: {} is missing", golden.display());
+        }
+        for (name, _) in SHOWN {
+            assert!(
+                screens.iter().any(|s| s == name),
+                "{name} is no longer a screen"
+            );
+        }
+    }
+
     /// A missing opener is reported, not swallowed: the caller shows it.
     #[test]
     fn a_command_that_cannot_start_is_an_error() {

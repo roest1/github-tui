@@ -1,0 +1,24 @@
+ sam-dev  [ 📂 Repos ]  🏢 Orgs  👤 Account  🔑 Keys
+────────────────────────────────────────────────────────────────────────────────
+     [ ▾ private ]   sam-dev · 2 repos            │private
+         ledger                                   │
+         scratch     local only                   │~/github/private
+                                                  │
+       ▾ public     sam-dev, BurntSushi · 4 repos │sam-dev · 2 repos
+         dotfiles                                 │
+         lighthouse                fix/beam-drift │Lanes come from where you fi…
+         ripgrep     BurntSushi/ripgrep           │its remote — a clone of some…
+         tide-clock                               │stays where you put it and s…
+                                                  │is.
+       ▾ orgs/harborworks     harborworks · 2 re… │
+         buoys                                    │One here has no github remot…
+         charts                                   │
+                                                  │
+                                                  │
+                                                  │
+                                                  │
+                                                  │
+                                                  │
+                                                  │
+ enter open/close
+ k at the top row reaches the tabs · q quit
