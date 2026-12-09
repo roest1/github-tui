@@ -28,6 +28,8 @@ That rewrites `Cargo.lock` to the unpinned path, so run `git checkout Cargo.lock
 
 `shots/check` plays every screen against a stand-in `gh` and compares what each one says and asks for with `shots/golden`; CI runs it. It needs a checkout of tui-core beside this one, or its path as an argument. When a change to a screen is meant, `shots/check --update` rewrites the stored text for you to read and commit.
 
+`cargo test` also presses every key on every row of every screen (`src/crawl.rs`), with GitHub answering, not answering, failing and refusing, and fails if a command that changes something runs without being asked about. It reaches nothing: the only program it starts is the same stand-in `gh`. Linux only, and about ten seconds. Every request it causes is kept in `shots/crawl.calls` (`CRAWL_UPDATE=1 cargo test crawl` after a change that is meant), and `shots/schema` checks those requests, and the stand-in's answers to them, against GitHub's published description of its REST API.
+
 `docs/decisions/github-tui.md` is the port's history (from a 2,500-line fzf script), and `docs/decisions/github-parity.md` is the table that proved nothing was lost.
 
 ## License

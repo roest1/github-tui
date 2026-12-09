@@ -5,6 +5,9 @@ First on PATH while the screenshots are taken, so a picture in a public pull
 request shows an invented account, and so the same screen comes out the same
 twice. Times are relative to now, because the screens say "3 hours ago".
 
+It is about one repository, sam-dev/lighthouse. Every other one exists and is
+empty, which is the shape a new repository has.
+
 Anything not answered here is a 404 and a line in $GH_MISSED, which fails the
 run: a screen that asks for something new needs its answer added. Nothing that
 changes anything is answered at all.
@@ -191,7 +194,7 @@ def user(login):
 
 def env(i, name, rules, branches=None):
     return {"id": i, "name": name, "html_url": f"https://github.com/{REPO}/deployments", "created_at": ago(days=200),
-            "updated_at": ago(days=9), "can_admins_bypass": True, "protection_rules": rules, "deployment_branch_policy": branches}
+            "updated_at": ago(days=9), "protection_rules": rules, "deployment_branch_policy": branches}
 
 
 def envs():
@@ -203,11 +206,42 @@ def envs():
         env(2, "staging", [])]}
 
 
-RULES = [{"type": t, "ruleset_id": 77, "ruleset_source": REPO, "ruleset_source_type": "Repository", "parameters": p} for t, p in (
+# A rule with nothing to set has no `parameters` at all, which is how GitHub sends it.
+RULES = [{"type": t, "ruleset_id": 77, "ruleset_source": REPO, "ruleset_source_type": "Repository", **({"parameters": p} if p else {})} for t, p in (
     ("deletion", None), ("non_fast_forward", None),
     ("pull_request", {"required_approving_review_count": 1, "dismiss_stale_reviews_on_push": True, "require_code_owner_review": False,
                       "require_last_push_approval": False, "required_review_thread_resolution": True}),
     ("required_status_checks", {"strict_required_status_checks_policy": True, "required_status_checks": [{"context": "ci ok"}]}))]
+
+
+BARE = {"data": {"repository": {
+    "description": None, "isFork": False, "isArchived": False, "visibility": "PUBLIC", "viewerPermission": "READ",
+    "stargazerCount": 0, "forkCount": 0, "watchers": {"totalCount": 0}, "licenseInfo": None,
+    "repositoryTopics": {"nodes": []}, "languages": {"totalSize": 0, "edges": []}}}}
+
+
+def bare(tail):
+    """Any repository but the one this file is about: it exists, and has nothing in it."""
+    if tail.startswith("actions/runs?"):
+        return {"total_count": 0, "workflow_runs": []}
+    if tail.startswith("environments"):
+        return {"total_count": 0, "environments": []}
+    if tail.startswith("branches?"):
+        return [{"name": "main", "protected": False}]
+    if tail.startswith("rules/branches/"):
+        return []
+    return [] if "?" in tail or "/" not in tail else None
+
+
+def named(args):
+    """The repository a call names: after `--repo`, in the query's fields, or in the path."""
+    said = dict(a.split("=", 1) for a in args if a.startswith(("owner=", "name=")))
+    if "--repo" in args[:-1]:
+        return args[args.index("--repo") + 1]
+    if len(said) == 2:
+        return said["owner"] + "/" + said["name"]
+    m = re.match(r"repos/([^/]+/[^/?]+)", args[-1]) if args else None
+    return m[1] if m else None
 
 
 def api(path):
@@ -238,6 +272,8 @@ def api(path):
                 "location": "Portland, ME", "public_repos": 11, "owned_private_repos": 4, "plan": {"name": "team", "seats": 8, "filled_seats": 5}}
     if path.rstrip("/") == f"repos/{REPO}":
         return {"id": 1, "default_branch": "main"}
+    if m := re.match(r"repos/[^/]+/[^/?]+/?(.*)", path) if not path.startswith(f"repos/{REPO}/") else None:
+        return bare(m[1]) if m[1] else {"id": 2, "default_branch": "main"}
     if not path.startswith(f"repos/{REPO}/"):
         return None
     tail = path[len(f"repos/{REPO}/"):]
@@ -271,13 +307,16 @@ def api(path):
 def main(args):
     if args[:3] == ["config", "get", "user"]:
         return ME.encode()
+    here = named(args) in (None, REPO)
     if args[:2] == ["pr", "list"]:
-        return json.dumps(prs() if "open" in args else []).encode()
+        return json.dumps(prs() if here and "open" in args else []).encode()
+    if args[:2] == ["secret", "list"] and not here:
+        return b"[]"
     if args[:2] == ["secret", "list"]:
         names = ["DEPLOY_KEY", "LAMP_TOKEN"] if "--env" in args else ["CARGO_TOKEN", "HARBOR_API_KEY", "SLACK_WEBHOOK"]
         return json.dumps([{"name": n, "updatedAt": ago(days=11 * i + 3)} for i, n in enumerate(names)]).encode()
     if args[:2] == ["api", "graphql"] and "query=query(" in " ".join(args):
-        return json.dumps(ABOUT).encode()
+        return json.dumps(ABOUT if here else BARE).encode()
     if args[:2] == ["api", "-i"]:
         got = api(args[-1])
         if got is not None:

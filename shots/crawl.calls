@@ -1,0 +1,107 @@
+api -i --allow-escape-sequences repos/sam-dev/lighthouse/actions/jobs/90010/logs
+api -i --allow-escape-sequences repos/sam-dev/lighthouse/actions/jobs/90011/logs
+api -i --allow-escape-sequences repos/sam-dev/lighthouse/actions/jobs/90050/logs
+api -i --allow-escape-sequences repos/sam-dev/lighthouse/actions/jobs/90051/logs
+api -i --allow-escape-sequences repos/sam-dev/lighthouse/actions/jobs/90060/logs
+api -i --allow-escape-sequences repos/sam-dev/lighthouse/actions/jobs/90061/logs
+api -i orgs/harborworks
+api -i orgs/harborworks/members?per_page=100
+api -i orgs/harborworks/repos?per_page=100&sort=pushed
+api -i orgs/harborworks/teams?per_page=100
+api -i repos/BurntSushi/ripgrep
+api -i repos/BurntSushi/ripgrep/actions/runs?per_page=100
+api -i repos/BurntSushi/ripgrep/actions/runs?per_page=40
+api -i repos/BurntSushi/ripgrep/actions/runs?per_page=40&branch=main
+api -i repos/BurntSushi/ripgrep/branches?per_page=100
+api -i repos/BurntSushi/ripgrep/contributors?per_page=100
+api -i repos/BurntSushi/ripgrep/environments?per_page=100
+api -i repos/BurntSushi/ripgrep/pulls?state=open&per_page=100
+api -i repos/BurntSushi/ripgrep/rules/branches/main
+api -i repos/harborworks/buoys
+api -i repos/harborworks/buoys/actions/runs?per_page=100
+api -i repos/harborworks/buoys/actions/runs?per_page=40
+api -i repos/harborworks/buoys/actions/runs?per_page=40&branch=main
+api -i repos/harborworks/buoys/branches?per_page=100
+api -i repos/harborworks/buoys/contributors?per_page=100
+api -i repos/harborworks/buoys/environments?per_page=100
+api -i repos/harborworks/buoys/pulls?state=open&per_page=100
+api -i repos/harborworks/buoys/rules/branches/main
+api -i repos/sam-dev/dotfiles
+api -i repos/sam-dev/dotfiles/actions/runs?per_page=100
+api -i repos/sam-dev/dotfiles/actions/runs?per_page=40
+api -i repos/sam-dev/dotfiles/actions/runs?per_page=40&branch=main
+api -i repos/sam-dev/dotfiles/branches?per_page=100
+api -i repos/sam-dev/dotfiles/contributors?per_page=100
+api -i repos/sam-dev/dotfiles/environments?per_page=100
+api -i repos/sam-dev/dotfiles/pulls?state=open&per_page=100
+api -i repos/sam-dev/dotfiles/rules/branches/main
+api -i repos/sam-dev/ledger
+api -i repos/sam-dev/ledger/actions/runs?per_page=100
+api -i repos/sam-dev/ledger/actions/runs?per_page=40
+api -i repos/sam-dev/ledger/actions/runs?per_page=40&branch=main
+api -i repos/sam-dev/ledger/branches?per_page=100
+api -i repos/sam-dev/ledger/contributors?per_page=100
+api -i repos/sam-dev/ledger/environments?per_page=100
+api -i repos/sam-dev/ledger/pulls?state=open&per_page=100
+api -i repos/sam-dev/ledger/rules/branches/main
+api -i repos/sam-dev/lighthouse
+api -i repos/sam-dev/lighthouse/actions/runs/9001/jobs?per_page=100
+api -i repos/sam-dev/lighthouse/actions/runs/9002/jobs?per_page=100
+api -i repos/sam-dev/lighthouse/actions/runs/9003/jobs?per_page=100
+api -i repos/sam-dev/lighthouse/actions/runs/9004/jobs?per_page=100
+api -i repos/sam-dev/lighthouse/actions/runs/9005/jobs?per_page=100
+api -i repos/sam-dev/lighthouse/actions/runs/9006/jobs?per_page=100
+api -i repos/sam-dev/lighthouse/actions/runs/9007/jobs?per_page=100
+api -i repos/sam-dev/lighthouse/actions/runs?per_page=100
+api -i repos/sam-dev/lighthouse/actions/runs?per_page=40
+api -i repos/sam-dev/lighthouse/actions/runs?per_page=40&branch=deps%2Fserde
+api -i repos/sam-dev/lighthouse/actions/runs?per_page=40&branch=feat%2Fkeeper-dashboard
+api -i repos/sam-dev/lighthouse/actions/runs?per_page=40&branch=feat%2Ftide-tables
+api -i repos/sam-dev/lighthouse/actions/runs?per_page=40&branch=fix%2Fbeam-drift
+api -i repos/sam-dev/lighthouse/actions/runs?per_page=40&branch=fix%2Ffog-horn
+api -i repos/sam-dev/lighthouse/actions/runs?per_page=40&head_sha=SHA
+api -i repos/sam-dev/lighthouse/branches?per_page=100
+api -i repos/sam-dev/lighthouse/collaborators?per_page=100
+api -i repos/sam-dev/lighthouse/contributors?per_page=100
+api -i repos/sam-dev/lighthouse/deployments?environment=production&per_page=5
+api -i repos/sam-dev/lighthouse/deployments?environment=staging&per_page=5
+api -i repos/sam-dev/lighthouse/environments?per_page=100
+api -i repos/sam-dev/lighthouse/pulls?state=open&per_page=100
+api -i repos/sam-dev/lighthouse/rules/branches/feat/keeper-dashboard
+api -i repos/sam-dev/lighthouse/rules/branches/fix/beam-drift
+api -i repos/sam-dev/lighthouse/rules/branches/main
+api -i repos/sam-dev/lighthouse/rulesets/77
+api -i repos/sam-dev/tide-clock
+api -i repos/sam-dev/tide-clock/actions/runs?per_page=100
+api -i repos/sam-dev/tide-clock/actions/runs?per_page=40
+api -i repos/sam-dev/tide-clock/actions/runs?per_page=40&branch=main
+api -i repos/sam-dev/tide-clock/branches?per_page=100
+api -i repos/sam-dev/tide-clock/contributors?per_page=100
+api -i repos/sam-dev/tide-clock/environments?per_page=100
+api -i repos/sam-dev/tide-clock/pulls?state=open&per_page=100
+api -i repos/sam-dev/tide-clock/rules/branches/main
+api -i user
+api -i user/gpg_keys?per_page=100
+api -i user/keys?per_page=100
+api -i user/orgs?per_page=100
+api -i user/ssh_signing_keys?per_page=100
+api graphql -f owner=BurntSushi -f name=ripgrep -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{name spdxId} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
+api graphql -f owner=harborworks -f name=buoys -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{name spdxId} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
+api graphql -f owner=sam-dev -f name=dotfiles -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{name spdxId} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
+api graphql -f owner=sam-dev -f name=ledger -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{name spdxId} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
+api graphql -f owner=sam-dev -f name=lighthouse -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{name spdxId} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
+api graphql -f owner=sam-dev -f name=tide-clock -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{name spdxId} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
+pr list --repo BurntSushi/ripgrep --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
+pr list --repo harborworks/buoys --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
+pr list --repo sam-dev/dotfiles --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
+pr list --repo sam-dev/ledger --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
+pr list --repo sam-dev/lighthouse --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
+pr list --repo sam-dev/tide-clock --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
+secret list --repo BurntSushi/ripgrep --json name,updatedAt
+secret list --repo harborworks/buoys --json name,updatedAt
+secret list --repo sam-dev/dotfiles --json name,updatedAt
+secret list --repo sam-dev/ledger --json name,updatedAt
+secret list --repo sam-dev/lighthouse --env production --json name,updatedAt
+secret list --repo sam-dev/lighthouse --env staging --json name,updatedAt
+secret list --repo sam-dev/lighthouse --json name,updatedAt
+secret list --repo sam-dev/tide-clock --json name,updatedAt

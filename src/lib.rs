@@ -47,6 +47,9 @@ pub mod steps;
 pub mod time;
 pub mod user;
 
+#[cfg(all(test, target_os = "linux"))]
+mod crawl;
+
 /// Hand a URL to the desktop's browser, and say what happened.
 ///
 /// `xdg-open` on Linux, `open` on macOS -- the same pair `_open_url` in
@@ -60,6 +63,25 @@ pub mod user;
 /// same thing with it -- shows it. "opened" means the opener was started, which
 /// is all that can be known without waiting for it.
 pub fn browse(url: &str) -> String {
+    // A test that presses `o` on every row must not open a browser for each.
+    #[cfg(test)]
+    {
+        OPENED.with_borrow_mut(|o| o.push(url.to_string()));
+        format!("opened {url}")
+    }
+    #[cfg(not(test))]
+    browse_for_real(url)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What `browse` was asked to open on this thread, under test.
+    pub(crate) static OPENED: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg_attr(test, allow(dead_code))]
+fn browse_for_real(url: &str) -> String {
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else {
@@ -212,7 +234,7 @@ mod tests {
     /// a screen named here cannot change what it says or what it asks `gh`
     /// for without the diff being committed. A screen NOT named here would be
     /// one nothing drives, which is what the test below refuses.
-    const SHOWN: &[(&str, &str)] = &[
+    pub(crate) const SHOWN: &[(&str, &str)] = &[
         ("Root", "01-repos"),
         ("Branches", "02-branches"),
         ("About", "03-about"),

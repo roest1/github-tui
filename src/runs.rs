@@ -575,16 +575,10 @@ impl Actions {
         let Some(run) = self.run(sel) else {
             return Flow::Continue;
         };
-        let url = run.html_url.clone();
-        let opener = if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        };
-        match std::process::Command::new(opener).arg(&url).spawn() {
-            Ok(_) => self.status = format!("opened {url}"),
-            Err(e) => self.status = format!("could not run {opener}: {e}"),
-        }
+        // Through the one opener: started apart from this terminal and
+        // waited for. The copy that lived here did neither, so the browser's
+        // own output landed on the screen and every `o` left a zombie.
+        self.status = crate::browse(&run.html_url);
         Flow::Dirty
     }
 

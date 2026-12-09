@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Hold the stand-in `gh`, and the app's requests, to GitHub's own description of its API.
+
+The screens are drawn, played and crawled against `shots/bin/gh`, which answers from an
+invented account. Nothing says those answers have the shape GitHub's do: a field spelled
+wrong there, or a string where GitHub sends a number, and every check passes on a screen
+that fails against the real thing.
+
+GitHub publishes its REST API as an OpenAPI description (github/rest-api-description,
+MIT). For every REST request in `shots/golden/*.calls` and `shots/crawl.calls`, which is
+every request the scenes make and every one a key can cause, this checks three things:
+
+- the path is one GitHub documents;
+- every query parameter the app sends is one that endpoint takes;
+- every field the stand-in answers with is in GitHub's answer, with its type.
+
+It does not ask for the fields GitHub marks required: the stand-in sends what the app
+reads and no more. `gh pr list`, `gh secret list` and the one GraphQL query are not REST
+and are not checked here.
+
+    shots/schema                    check, fetching the description if it is not cached
+    shots/schema --spec FILE        check against a description already on disk
+
+The description is pinned by commit, so the check does not change under a pull request.
+Move PIN to take a newer one.
+"""
+import json, os, pathlib, re, subprocess, sys, urllib.parse, urllib.request
+
+PIN = "4cc45d4f2cba0e63c0ac7c129334339ca8fa31d2"  # 2026-12-08
+URL = f"https://raw.githubusercontent.com/github/rest-api-description/{PIN}/descriptions/api.github.com/api.github.com.json"
+HERE = pathlib.Path(__file__).resolve().parent
+
+
+def spec(argv):
+    if "--spec" in argv:
+        return json.loads(pathlib.Path(argv[argv.index("--spec") + 1]).read_text())
+    cache = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or pathlib.Path.home() / ".cache") / "github-tui"
+    kept = cache / f"rest-api-{PIN}.json"
+    if not kept.exists():
+        cache.mkdir(parents=True, exist_ok=True)
+        part = kept.with_suffix(".part")
+        with urllib.request.urlopen(URL, timeout=120) as r:
+            part.write_bytes(r.read())
+        part.rename(kept)
+    return json.loads(kept.read_text())
+
+
+def asked():
+    """Every REST request the scenes make: `api -i [flags] PATH`, once each."""
+    out = set()
+    for calls in sorted((HERE / "golden").glob("*.calls")) + [HERE / "crawl.calls"]:
+        for line in calls.read_text().splitlines():
+            words = line.split()
+            if words[:2] == ["api", "-i"] and not words[-1].startswith("https://"):
+                out.add(words[-1])
+    return sorted(out)
+
+
+class Checker:
+    def __init__(self, doc):
+        self.doc = doc
+
+    def ref(self, node):
+        while isinstance(node, dict) and "$ref" in node:
+            at = self.doc
+            for part in node["$ref"].lstrip("#/").split("/"):
+                at = at[part]
+            node = at
+        return node
+
+    def operation(self, path):
+        """The documented GET this path is, and what it bound: the template with the most fixed words wins."""
+        got = path.split("/")
+        best = None
+        for template, item in self.doc["paths"].items():
+            want = template.strip("/").split("/")
+            # A branch name has slashes in it, so the last placeholder takes the rest.
+            if len(want) > len(got) or (len(want) < len(got) and not want[-1].startswith("{")):
+                continue
+            if all(w == g or w.startswith("{") for w, g in zip(want, got)) and "get" in item:
+                fixed = sum(not w.startswith("{") for w in want)
+                if best is None or fixed > best[0]:
+                    best = (fixed, template, item["get"])
+        return best and best[1:]
+
+    def problems(self, value, schema, at="answer"):
+        """What in `value` GitHub's `schema` has no place for. Missing fields are not a problem."""
+        schema = self.ref(schema)
+        if value is None:
+            return [] if self.nullable(schema) else [f"{at} is null, and GitHub's is never null"]
+        for many in ("oneOf", "anyOf"):
+            if many in schema:
+                tries = [self.problems(value, s, at) for s in schema[many]]
+                return min(tries, key=len)
+        out = []
+        # The parts of an `allOf` describe one object between them, so its fields are
+        # looked up in all of them at once (`fields`), not part by part.
+        if not isinstance(value, dict):
+            for part in schema.get("allOf", []):
+                out += self.problems(value, part, at)
+        kind = schema.get("type")
+        if kind is None and ("properties" in schema or "additionalProperties" in schema):
+            kind = "object"
+        is_kind = {
+            "object": lambda v: isinstance(v, dict),
+            "array": lambda v: isinstance(v, list),
+            "string": lambda v: isinstance(v, str),
+            "boolean": lambda v: isinstance(v, bool),
+            "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+            "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+        }
+        if kind in is_kind and not is_kind[kind](value):
+            return out + [f"{at} is {type(value).__name__} {json.dumps(value)[:40]}, and GitHub's is {kind}"]
+        if "enum" in schema and value not in schema["enum"]:
+            out.append(f"{at} is {json.dumps(value)}, and GitHub's is one of {json.dumps(schema['enum'])[:120]}")
+        if schema.get("format") == "date-time" and isinstance(value, str):
+            if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)", value):
+                out.append(f"{at} is {value!r}, and GitHub's is a date-time")
+        if isinstance(value, dict):
+            known = self.fields(schema)
+            for key, inner in value.items():
+                if key in known:
+                    out += self.problems(inner, known[key], f"{at}.{key}")
+                elif not self.open(schema):
+                    out.append(f"{at}.{key} is not a field of GitHub's answer")
+                elif isinstance(self.open(schema), dict):
+                    out += self.problems(inner, self.open(schema), f"{at}.{key}")
+        if isinstance(value, list) and "items" in schema:
+            for i, inner in enumerate(value):
+                out += self.problems(inner, schema["items"], f"{at}[{i}]")
+        return out
+
+    def nullable(self, schema):
+        schema = self.ref(schema)
+        if schema.get("nullable") or schema.get("type") == "null":
+            return True
+        return any(self.nullable(s) for many in ("oneOf", "anyOf", "allOf") for s in schema.get(many, []))
+
+    def fields(self, schema):
+        schema = self.ref(schema)
+        out = dict(schema.get("properties", {}))
+        for part in schema.get("allOf", []):
+            out.update(self.fields(part))
+        return out
+
+    def open(self, schema):
+        """Whether fields the description does not name are allowed, and as what.
+
+        OpenAPI allows them unless told otherwise. A description that lists properties and
+        says nothing more is read here as closed, because the fault being looked for is a
+        field somebody made up.
+        """
+        schema = self.ref(schema)
+        more = schema.get("additionalProperties")
+        if more is None:
+            parts = [self.open(part) for part in schema.get("allOf", [])]
+            return next((p for p in parts if p), False) if parts else not self.fields(schema)
+        return more
+
+
+def answer(path):
+    env = {**os.environ, "GITHUB_DIR": "/nonexistent"}
+    env.pop("SHOTS_CALLS", None)
+    env.pop("GH_MISSED", None)
+    got = subprocess.run([str(HERE / "bin/gh"), "api", "-i", path], capture_output=True, env=env)
+    if got.returncode:
+        return None
+    return json.loads(got.stdout.split(b"\r\n\r\n", 1)[1])
+
+
+def main(argv):
+    check = Checker(spec(argv))
+    wrong, seen = [], 0
+    for request in asked():
+        path, _, query = request.partition("?")
+        found = check.operation(path)
+        if not found:
+            wrong.append((request, ["GitHub documents no such path"]))
+            continue
+        template, op = found
+        said = []
+        takes = {check.ref(p)["name"] for p in op.get("parameters", []) if check.ref(p).get("in") == "query"}
+        for name in urllib.parse.parse_qs(query, keep_blank_values=True):
+            if name not in takes:
+                said.append(f"?{name}= is not a parameter of GET {template}")
+        ok = op["responses"].get("200", {})
+        schema = check.ref(ok).get("content", {}).get("application/json", {}).get("schema")
+        if schema is None:
+            # A log, which is text behind a redirect. Nothing to hold it to.
+            if said:
+                wrong.append((request, said))
+            continue
+        body = answer(request)
+        if body is None:
+            said.append("the stand-in has no answer")
+        else:
+            seen += 1
+            said += check.problems(body, schema)
+        if said:
+            wrong.append((request, sorted(set(said))))
+    for request, said in wrong:
+        print(f"{request}", file=sys.stderr)
+        for line in said:
+            print(f"    {line}", file=sys.stderr)
+    if wrong:
+        print(f"\n{len(wrong)} of the app's requests do not match GitHub's description of its API "
+              f"(github/rest-api-description at {PIN[:7]}).", file=sys.stderr)
+        return 1
+    print(f"{seen} answers match GitHub's description of its API ({PIN[:7]})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
