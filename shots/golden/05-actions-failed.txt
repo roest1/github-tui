@@ -1,4 +1,4 @@
- sam-dev/lighthouse  📖 About  🌿 Branches  🔀 Pull Requests  [ 🚀 Actions ]  🔑 Secrets  🌍 Environments
+ sam-dev/lighthouse  📖 About  🌿 Branches  🔀 Pull Requests  [ 🚀 Actions ]  🔑 Secrets  🎯 Environments
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
          Read tide tables from the harbor …  ⏳ run │ci #405  fix/fog-horn
        ● Keep the beam level when the wind …  ✅ ok │Fog horn: one blast every thirty seconds

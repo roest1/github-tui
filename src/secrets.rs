@@ -84,7 +84,7 @@ impl Lane {
     fn title(&self) -> String {
         match &self.env {
             None => "\u{1f511} repository".into(),
-            Some(e) => format!("\u{1f30d} {e}"),
+            Some(e) => format!("\u{1f3af} {e}"),
         }
     }
 }
@@ -526,7 +526,7 @@ impl Screen for Secrets {
         match self.at(sel) {
             At::Nothing => {}
             At::Environments => {
-                lines.push(format!("{BOLD}\u{1f30d} environments{OFF}"));
+                lines.push(format!("{BOLD}\u{1f3af} environments{OFF}"));
                 lines.push(crate::paint::rule(cols));
                 match &self.envs_error {
                     Some(e) => {
