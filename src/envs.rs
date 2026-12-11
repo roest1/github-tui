@@ -681,7 +681,7 @@ impl Screen for Envs {
                 .and_then(time::epoch)
                 .map(|t| format!("created {} ago", time::age((time::now() - t).max(0))))
                 .unwrap_or_default();
-            let mut r = Row::leaf(format!("\u{1f30d} {}", e.name)).detail(detail);
+            let mut r = Row::leaf(format!("\u{1f3af} {}", e.name)).detail(detail);
             // Rightmost first, so these read left to right as timer, people,
             // branches -- loosest gate last.
             if e.policy != Policy::Any {
@@ -770,7 +770,7 @@ impl Screen for Envs {
             }
             At::Env(i) => {
                 let e = &self.envs[i];
-                lines.push(format!("{BOLD}\u{1f30d} {}{OFF}", e.name));
+                lines.push(format!("{BOLD}\u{1f3af} {}{OFF}", e.name));
                 let stamp = |s: &Option<String>| {
                     s.as_deref()
                         .map(|t| t.chars().take(10).collect::<String>())
@@ -1252,7 +1252,7 @@ impl Screen for EnvMenu {
             return self.menu.pane(sel, cols, rows);
         }
         let mut lines = vec![
-            format!("{BOLD}\u{1f30d} {}{OFF}", self.name),
+            format!("{BOLD}\u{1f3af} {}{OFF}", self.name),
             crate::paint::rule(cols),
         ];
         match &self.lost {

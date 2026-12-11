@@ -296,7 +296,7 @@ impl Root {
                             ("\u{1f500} Pull Requests".into(), Box::new(prs)),
                             ("\u{1f680} Actions".into(), Box::new(actions)),
                             ("\u{1f511} Secrets".into(), Box::new(secrets)),
-                            ("\u{1f30d} Environments".into(), Box::new(envs)),
+                            ("\u{1f3af} Environments".into(), Box::new(envs)),
                         ],
                     )
                     .opening_on(1),
