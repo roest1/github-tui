@@ -26,3 +26,11 @@ serde_json = "1"
 # Avatars arrive as PNG or JPEG and are drawn as circles, which means decoding
 # them, masking and encoding a PNG again. Only those two codecs.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# A README beside the About list. Parsed, not pattern-matched: a README is whatever
+# somebody typed, and GitHub reads it as CommonMark with tables and alerts.
+pulldown-cmark = { version = "0.13", default-features = false }
+# The README arrives as base64. The version tui-core already brings.
+base64 = "0.23"
+# What `nvim --embed` speaks. Values, not typed messages: a screen event is a
+# name and whatever that name is followed by.
+rmpv = "1.3"

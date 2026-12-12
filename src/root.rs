@@ -279,7 +279,7 @@ impl Root {
                 let prs = crate::prs::Prs::open(&slug, &self.me, &repo.path, actions.fetcher());
                 let secrets = crate::secrets::Secrets::open(&slug, actions.fetcher());
                 let envs = crate::envs::Envs::open(&slug, actions.fetcher());
-                let about = crate::about::About::open(&slug, actions.fetcher());
+                let about = crate::about::About::open(&slug, &repo.path, actions.fetcher());
                 Flow::Push(Box::new(
                     tui_core::Host::new(
                         Some(slug),

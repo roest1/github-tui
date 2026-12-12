@@ -13,7 +13,7 @@ api -i repos/sam-dev/lighthouse/branches?per_page=100
 api -i repos/sam-dev/lighthouse/contributors?per_page=100
 api -i repos/sam-dev/lighthouse/environments?per_page=100
 api -i repos/sam-dev/lighthouse/pulls?state=open&per_page=100
-api graphql -f owner=sam-dev -f name=lighthouse -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{name spdxId} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
+api graphql -f owner=sam-dev -f name=lighthouse -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
 pr list --repo sam-dev/lighthouse --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
 secret list --repo sam-dev/lighthouse --json name,updatedAt
 # 03-about
@@ -22,6 +22,7 @@ api -i https://avatars.githubusercontent.com/u/2?v=4&s=96
 api -i https://avatars.githubusercontent.com/u/3?v=4&s=96
 api -i https://avatars.githubusercontent.com/u/4?v=4&s=96
 api -i https://avatars.githubusercontent.com/u/5?v=4&s=96
+api -i repos/sam-dev/lighthouse/readme
 # 04-pull-requests
 # 05-actions-failed
 api -i repos/sam-dev/lighthouse/actions/runs/9007/jobs?per_page=100

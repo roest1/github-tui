@@ -3,7 +3,8 @@
 `github`: GitHub for the machine you are on, as a terminal UI. Run it anywhere for every clone under `~/github`, grouped by where you filed them. Run it inside a repo and it opens on that one.
 
 - **The repo list reads the disk, not the API**, so it opens instantly and works offline. Set `GITHUB_DIR` if your clones live elsewhere.
-- **Enter on a repo opens five tabs:** branches, pull requests, workflow runs, secrets and environments. A failing run opens with the failing step's log in the pane, and a run still going refreshes until it stops.
+- **Enter on a repo opens six tabs:** about, branches, pull requests, workflow runs, secrets and environments. A failing run opens with the failing step's log in the pane, and a run still going refreshes until it stops.
+- **About has the README beside the facts**, drawn close to how github.com shows it: headings in their sizes, and pictures from the clone. That takes Neovim 0.12 or later and a terminal with sixel or kitty graphics, such as WezTerm. Your own Neovim is used if it has [scaled_markdown.nvim](https://github.com/roest1/scaled_markdown.nvim). If not, the plugin is downloaded once, to a folder of its own, and your settings are left alone. Without Neovim the README is plain text. `v` opens it full screen.
 - **`hjkl` everywhere**, `/` to filter any list, and `enter` on a row for its actions.
 
 Built on [roest1/tui-core](https://github.com/roest1/tui-core). [roest1/dotfiles](https://github.com/roest1/dotfiles) pins it as a submodule at `tui/github` and installs it with `make install tui`.

@@ -9,9 +9,11 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
 ## Layout
 
-- `src/` — the port. `about` (github.com's About column: description and
-  topics, editable; license; the counts once; languages as linguist's bar;
-  contributors with the avatar in the pane), `branches` (the full-width branch table), `prs` (pull
+- `src/` — the port. `about` (the README beside github.com's About column:
+  description and topics, editable; license; the counts once; languages as
+  linguist's bar; contributors, with the avatar in the pane), `markdown` (a README
+  as pane lines), `nvim` (a README as Neovim draws it, with `nvim.lua`, the settings of
+  the one that is ours), `branches` (the full-width branch table), `prs` (pull
   requests: filters in a sidebar, the list beside it), `secrets`, `envs`
   (environments, and the reviewer picker), `rules` (the rulesets that apply to a
   branch, read-only), `menu` (a row's actions — the design's three-dots),
@@ -106,6 +108,52 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   GitHub may answer JPEG. Avatars come through `gh api`, which sends the token to the API
   host only, and `about` asks `avatars.githubusercontent.com` and nothing
   else, because the URL arrives in a response.
+
+- **About is the README beside the facts, and the pane never repeats a row.**
+  Riley's pick on the design board (2026-12-11), over a list whose pane said
+  the selected row again and was otherwise empty. So everything the list has is in
+  view without moving: the description whole, the topics on a line, the bar
+  always drawn. Only the languages and a contributor put something else in the
+  pane, because they have something more to say. What makes it work: `LIST` is
+  the width the rows are laid out to, and a test holds them to it; a line a row
+  runs on to is an `At::More`, drawn and never landed on; and linguist's colours
+  are lightened (`on_dark`), since Lua's navy was not there on a dark terminal.
+
+- **Neovim draws the README, in the pane, and `markdown` stands in for it.**
+  Riley wants a README as close to github.com's as it gets (2026-12-11), which means type
+  in several sizes and pictures, and scaled_markdown.nvim draws those. So `nvim` runs
+  `nvim --embed`, attaches as a graphical Neovim would, and puts what it draws in
+  tui-core's `Canvas`. The text shows until that is ready, about a second, and stays where
+  there is no Neovim 0.12. What has to stay true:
+
+  *The user's own Neovim first.* With the plugin in their settings, it is theirs that
+  draws, so nothing is installed twice. Otherwise `NVIM_APPNAME=github-tui` and
+  `src/nvim.lua`, which fetches the plugin at one commit into its own folder. Never their
+  settings changed, never a plugin added to them.
+
+  *No key reaches it.* Six scrolls, as commands. A README is a stranger's: `-R`, modelines
+  off, and nothing typed at the pane can get to a command line.
+
+  *The terminal is not handed over.* A plugin writes to a terminal it thinks is all its
+  own. `Screen::sent` takes the pictures out, answers its questions from tui-core's
+  `probe`, and drops the rest. A question passed on would be answered as keystrokes.
+
+  *Pictures are remembered here.* The plugin sends one once. After a clear the pane has to
+  draw it again itself, so `Screen` keeps each until text goes over it.
+
+  The clone's own file is opened when it says exactly what GitHub's does, because a
+  picture beside it can be drawn only from there. A picture on the web is not drawn. In
+  kitty the plugin draws headings and not pictures (its `:checkhealth` says so).
+
+- **No test and no scene starts a Neovim.** `Reader::open` answers `None` under test, and
+  `shots/bin/nvim` exits at once, so the goldens are the text. What it draws is checked by
+  eye, in a real terminal: its picture depends on fonts and versions, and the plugin would
+  come off the network.
+
+- **No README is a 404, and the stand-in says so on purpose.** `ABSENT` in
+  `shots/bin/gh` is an answer; `None` is a request nobody wrote an answer for,
+  and still fails the run. The app reads the 404 as "no README" only while the
+  repository itself can be read.
 
 - **A log cannot drive the terminal.** A job's log is whatever a workflow
   printed, and a fork's pull request runs its own. It is fetched with
