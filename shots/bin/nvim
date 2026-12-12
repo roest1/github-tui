@@ -1,0 +1,5 @@
+#!/bin/sh
+# No Neovim here. The README pane is text until one has drawn it, and a picture
+# of what one draws depends on its version, its fonts and the plugin, which the
+# app would fetch from the network. So the scenes show the text.
+exit 1

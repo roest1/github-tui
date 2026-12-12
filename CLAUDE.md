@@ -9,13 +9,16 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
 ## Layout
 
-- `src/` — the port. `about` (github.com's About column: description and
-  topics, editable; license; the counts once; languages as linguist's bar;
-  contributors with the avatar in the pane), `branches` (the full-width branch table), `prs` (pull
+- `src/` — the port. `about` (the README beside github.com's About column:
+  description and topics, editable; license; the counts once; languages as
+  linguist's bar; contributors, with the avatar in the pane), `markdown` (a README
+  as pane lines), `nvim` (a README as Neovim draws it, with `nvim.lua`, the settings of
+  the one that is ours), `branches` (the full-width branch table), `prs` (pull
   requests: filters in a sidebar, the list beside it), `secrets`, `envs`
   (environments, and the reviewer picker), `rules` (the rulesets that apply to a
   branch, read-only), `menu` (a row's actions — the design's three-dots),
-  `user` (the user level — the root, and its Account and Keys tabs), `orgs`
+  `user` (the user level — the root, and its Account and Keys tabs), `readme` (a
+  README in a pane, About's and the profile's), `orgs`
   (the org list and one org's three tabs), `index` (every clone under
   `~/github`, read from disk), `root` (the repo tree — the user level's Repos
   tab), `runs` (the Actions screen), `steps` (one run as a tree), `gh` (the
@@ -90,10 +93,11 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   failing, and refusing. A write has to come out of `y` pressed straight after
   the key that asked; another key or a cursor move has to withdraw it; `l`
   runs and closes nothing; every command names its repository; and a refused
-  screen has to look different from a waiting one and say why. Four lists in
+  screen has to look different from a waiting one and say why. Five lists in
   that file are decisions, each with its reason beside it: `ONE_KEY` (what may
-  run unasked), `CONFIRMED` (every kind of write the crawl saw confirmed, so
-  the rule cannot pass by reaching none), `ASKS_NOTHING` and `NOT_REACHED`. A
+  run unasked), `OPENS_ELSEWHERE` (what `o` may open off github.com),
+  `CONFIRMED` (every kind of write the crawl saw confirmed, so the rule cannot
+  pass by reaching none), `ASKS_NOTHING` and `NOT_REACHED`. A
   new screen needs nothing added; a new write shows up as a diff to
   `CONFIRMED`. Rules 1, 5, 6 and 7 are still each screen's own tests.
 
@@ -106,6 +110,69 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   GitHub may answer JPEG. Avatars come through `gh api`, which sends the token to the API
   host only, and `about` asks `avatars.githubusercontent.com` and nothing
   else, because the URL arrives in a response.
+
+- **About is the README beside the facts, and the pane never repeats a row.**
+  Riley's pick on the design board (2026-12-11), over a list whose pane said
+  the selected row again and was otherwise empty. So everything the list has is in
+  view without moving: the description whole, the topics on a line, the bar
+  always drawn. Only the languages and a contributor put something else in the
+  pane, because they have something more to say. What makes it work: `LIST` is
+  the width the rows are laid out to, and a test holds them to it; a line a row
+  runs on to is an `At::More`, drawn and never landed on; and linguist's colours
+  are lightened (`on_dark`), since Lua's navy was not there on a dark terminal.
+
+- **Neovim draws the README, in the pane, and `markdown` stands in for it.**
+  Riley wants a README as close to github.com's as it gets (2026-12-11), which means type
+  in several sizes and pictures, and scaled_markdown.nvim draws those. So `nvim` runs
+  `nvim --embed`, attaches as a graphical Neovim would, and puts what it draws in
+  tui-core's `Canvas`. The text shows until that is ready, about a second, and stays where
+  there is no Neovim 0.12. What has to stay true:
+
+  *The user's own Neovim first.* With the plugin in their settings, it is theirs that
+  draws, so nothing is installed twice. Otherwise `NVIM_APPNAME=github-tui` and
+  `src/nvim.lua`, which fetches the plugin at one commit into its own folder. Never their
+  settings changed, never a plugin added to them.
+
+  *No key reaches it.* Six scrolls, as commands. A README is a stranger's: `-R`, modelines
+  off, and nothing typed at the pane can get to a command line.
+
+  *The terminal is not handed over.* A plugin writes to a terminal it thinks is all its
+  own. `Screen::sent` takes the pictures out, answers its questions from tui-core's
+  `probe`, and drops the rest. A question passed on would be answered as keystrokes.
+
+  *Pictures are remembered here.* The plugin sends one once. After a clear the pane has to
+  draw it again itself, so `Screen` keeps each until text goes over it.
+
+  The clone's own file is opened when it says exactly what GitHub's does, because a
+  picture beside it can be drawn only from there. A picture on the web is not drawn. In
+  kitty the plugin draws headings and not pictures (its `:checkhealth` says so).
+
+- **No test and no scene starts a Neovim.** `Reader::open` answers `None` under test, and
+  `shots/bin/nvim` exits at once, so the goldens are the text. What it draws is checked by
+  eye, in a real terminal: its picture depends on fonts and versions, and the plugin would
+  come off the network.
+
+- **Account is your profile page turned the way About is**, Riley's pick on the
+  design board (2026-12-11): name, bio, links and achievements are the list, the
+  profile README (`login/login`) is the pane, and the token rows stay underneath.
+
+  *Achievements are in no API*, REST or GraphQL, at any scope (checked). They are
+  read off the public profile page (`Req::Page`), so a change to GitHub's markup
+  empties the list: the pane then says the page showed none and that it may have
+  changed, never that there are none. `gh api` sends the token to github.com too,
+  so the page is asked with `-H "Authorization: none"`, which replaces it
+  (checked with `--verbose`). A badge's picture is fetched only from
+  `github.githubassets.com`. The page and the links are asked for when the tab is
+  first drawn, not at startup.
+
+  *`o` on a link opens it off github.com*, the one screen allowed to
+  (`OPENS_ELSEWHERE` in `crawl.rs`): the user typed those links into their own
+  profile. Only http and https (`Link::new`).
+
+- **No README is a 404, and the stand-in says so on purpose.** `ABSENT` in
+  `shots/bin/gh` is an answer; `None` is a request nobody wrote an answer for,
+  and still fails the run. The app reads the 404 as "no README" only while the
+  repository itself can be read.
 
 - **A log cannot drive the terminal.** A job's log is whatever a workflow
   printed, and a fork's pull request runs its own. It is fetched with

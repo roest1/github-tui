@@ -724,13 +724,35 @@ impl Actions {
 /// arguments and deliberately goes nowhere near a shell -- so there is nothing
 /// to pipe into. `less -R` to keep the ANSI the log already carries.
 pub fn pager(name: &str, body: &str) -> Option<Vec<String>> {
-    let path = std::env::temp_dir().join(format!("github-{}-{name}.log", std::process::id()));
-    std::fs::write(&path, body).ok()?;
+    let path = temp(&format!("{name}.log"), body)?;
     Some(vec![
         "less".into(),
         "-R".into(),
         path.to_string_lossy().into_owned(),
     ])
+}
+
+/// `body` in a temp file of this process's own, for a program that reads one.
+pub fn temp(name: &str, body: &str) -> Option<std::path::PathBuf> {
+    let path = temp_path(name);
+    std::fs::write(&path, body).ok()?;
+    Some(path)
+}
+
+pub fn temp_path(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("github-{}-{name}", std::process::id()))
+}
+
+/// Remove `path` if it is one `temp` made. Anything else, the clone's own
+/// README for one, is left alone.
+pub fn untemp(path: &std::path::Path) {
+    let ours = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix(&format!("github-{}-", std::process::id())));
+    if ours.is_some_and(|name| temp_path(name) == path) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 impl Screen for Actions {
@@ -1113,6 +1135,19 @@ mod tests {
             .unwrap_or(false)
             .then(|| Instant::now() + JOBS_EVERY);
         me
+    }
+
+    /// A clone's own README is opened in place, and goes through this too.
+    #[test]
+    fn only_a_file_this_made_is_removed() {
+        let ours = temp("untemp-ours.md", "x").expect("written");
+        let theirs = std::env::temp_dir().join("untemp-theirs.md");
+        std::fs::write(&theirs, "x").expect("written");
+        untemp(&ours);
+        untemp(&theirs);
+        assert!(!ours.exists());
+        assert!(theirs.exists());
+        let _ = std::fs::remove_file(theirs);
     }
 
     /// The property that keeps this screen off the CPU, and the one a live

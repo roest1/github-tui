@@ -16,7 +16,7 @@ Every call is a line in $SHOTS_CALLS, which is how shots/golden/*.calls knows
 what each screen asks for. "Now" is $SHOTS_NOW when that is set, as it is for
 the app, so the same text comes out on every run.
 """
-import datetime, hashlib, json, os, re, struct, subprocess, sys, zlib
+import base64, datetime, hashlib, json, os, re, struct, subprocess, sys, zlib
 
 ME, REPO = "sam-dev", "sam-dev/lighthouse"
 HOME = {"id": 1}
@@ -174,10 +174,47 @@ ABOUT = {"data": {"repository": {
     "description": "Keeps the light on: beam, horn and tide control for small harbors",
     "isFork": False, "isArchived": False, "visibility": "PUBLIC", "viewerPermission": "ADMIN",
     "stargazerCount": 1284, "forkCount": 97, "watchers": {"totalCount": 31},
-    "licenseInfo": {"name": "MIT License", "spdxId": "MIT"},
+    "licenseInfo": {"spdxId": "MIT"},
+    "pushedAt": ago(hours=2), "defaultBranchRef": {"name": "main"}, "latestRelease": {"tagName": "v2.4.0"},
     "repositoryTopics": {"nodes": [{"topic": {"name": t}} for t in ("rust", "embedded", "maritime", "iot")]},
     "languages": {"totalSize": 1000, "edges": [{"size": s, "node": {"name": n, "color": c}} for n, s, c in (
         ("Rust", 712, "#dea584"), ("TypeScript", 168, "#3178c6"), ("Shell", 74, "#89e051"), ("Lua", 46, "#000080"))]}}}}
+
+
+README = """# Lighthouse
+
+Keeps the light on for small harbors. One board drives the beam, the fog horn and the tide gauge, and keeps going when the network does not.
+
+![build](https://img.shields.io/badge/build-passing-green)
+
+## Quick start
+
+```sh
+cargo install lighthouse
+lighthouse run --harbor portland
+```
+
+> [!TIP]
+> Add `--dry-run` to see what the lamp would do without turning it.
+
+## What it does
+
+- Turns the lamp once a minute, and says so when it is late
+- Sounds the horn every thirty seconds in fog
+- Reads tide tables from the [harbor API](https://example.com) and keeps a day of them on disk
+
+| Pin | Drives | Idle |
+| --- | --- | --- |
+| 4 | the lamp motor | low |
+| 7 | the horn relay | low |
+"""
+
+# A 404 that is the answer, so not a request this file is missing.
+ABSENT = object()
+
+
+def readme():
+    return readme_of(README)
 
 
 def people():
@@ -188,8 +225,50 @@ def people():
 
 def user(login):
     return {"login": login, "name": login.replace("-", " ").title(), "bio": "Lamps, horns and tides", "company": "@harborworks",
-            "location": "Portland, ME", "blog": "", "public_repos": 23, "total_private_repos": 6, "followers": 148, "following": 52,
-            "created_at": ago(days=2600), "html_url": f"https://github.com/{login}", "type": "User"}
+            "location": "Portland, ME", "blog": "lighthouse.example" if login == ME else "", "public_repos": 23,
+            "total_private_repos": 6, "followers": 148, "following": 52, "created_at": ago(days=2600),
+            "avatar_url": "https://avatars.githubusercontent.com/u/90?v=4", "html_url": f"https://github.com/{login}",
+            "type": "User"}
+
+
+# The links on the profile, and its README: the repository named for the account.
+SOCIAL = [{"provider": "linkedin", "url": "https://www.linkedin.com/in/sam-dev-example"},
+          {"provider": "mastodon", "url": "https://harbor.example/@sam"}]
+
+PROFILE = """# Sam Dev | Harbor engineer
+
+### Currently [@harborworks](https://github.com/harborworks)
+
+I keep [lighthouse](https://github.com/sam-dev/lighthouse) running for small harbors.
+
+- Rust on the boards, TypeScript on the keeper's dashboard
+- Ask me about tide tables
+"""
+
+# The achievements, as github.com's profile page marks them up: twice, for wide and narrow windows. The names
+# are GitHub's; the account and the pictures are invented.
+BADGES = (("pair-extraordinaire", "Pair Extraordinaire", "gold", 4), ("pull-shark", "Pull Shark", "silver", 3),
+          ("quickdraw", "Quickdraw", None, None), ("yolo", "YOLO", None, None))
+
+
+def badge_link(slug, name, tier, times):
+    label = (f'<span class="Label achievement-tier-label achievement-tier-label--{tier} text-small">x{times}</span>'
+             if tier else "")
+    return (f'<a href="/{ME}?achievement={slug}&amp;tab=achievements" class="position-relative">'
+            f'<img src="https://github.githubassets.com/assets/{slug}-default-0000.png" width="64" '
+            f'alt="Achievement: {name}" class="achievement-badge-sidebar" />{label}</a>')
+
+
+def profile_page():
+    links = "".join(badge_link(*b) for b in BADGES)
+    return f'<html><body><h2>Achievements</h2><div>{links}</div><div class="d-md-none">{links}</div></body></html>'
+
+
+def readme_of(text):
+    data = text.encode()
+    return {"type": "file", "name": "README.md", "path": "README.md", "encoding": "base64", "size": len(data),
+            "sha": hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest(),
+            "content": base64.encodebytes(data).decode()}
 
 
 def env(i, name, rules, branches=None):
@@ -217,6 +296,7 @@ RULES = [{"type": t, "ruleset_id": 77, "ruleset_source": REPO, "ruleset_source_t
 BARE = {"data": {"repository": {
     "description": None, "isFork": False, "isArchived": False, "visibility": "PUBLIC", "viewerPermission": "READ",
     "stargazerCount": 0, "forkCount": 0, "watchers": {"totalCount": 0}, "licenseInfo": None,
+    "pushedAt": None, "defaultBranchRef": None, "latestRelease": None,
     "repositoryTopics": {"nodes": []}, "languages": {"totalSize": 0, "edges": []}}}}
 
 
@@ -230,6 +310,8 @@ def bare(tail):
         return [{"name": "main", "protected": False}]
     if tail.startswith("rules/branches/"):
         return []
+    if tail == "readme":
+        return ABSENT
     return [] if "?" in tail or "/" not in tail else None
 
 
@@ -248,6 +330,14 @@ def api(path):
     """The answer for one `gh api` path: JSON, text or bytes, or None for a 404."""
     if m := re.match(r"https://avatars\.githubusercontent\.com/u/(\d+)", path):
         return face("face" + m[1])
+    if m := re.match(r"https://github\.githubassets\.com/assets/([a-z-]+)-default-0000\.png$", path):
+        return face("badge" + m[1])
+    if path == f"https://github.com/{ME}?tab=achievements":
+        return profile_page()
+    if path == f"users/{ME}/social_accounts":
+        return SOCIAL
+    if path == f"repos/{ME}/{ME}/readme":
+        return readme_of(PROFILE)
     if m := re.match(r"users/([^/?]+)", path):
         return user(m[1])
     if path == "user":
@@ -288,6 +378,8 @@ def api(path):
         return jobs(int(m[1]))
     if m := re.match(r"actions/jobs/(\d+)/logs", tail):
         return log(int(m[1]))
+    if tail == "readme":
+        return readme()
     if tail.startswith("contributors"):
         return people()
     if tail.startswith("environments"):
@@ -319,6 +411,8 @@ def main(args):
         return json.dumps(ABOUT if here else BARE).encode()
     if args[:2] == ["api", "-i"]:
         got = api(args[-1])
+        if got is ABSENT:
+            return ABSENT
         if got is not None:
             body = got if isinstance(got, bytes) else (got if isinstance(got, str) else json.dumps(got)).encode()
             return b"HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, read:org, workflow, read:public_key, read:gpg_key, read:ssh_signing_key\r\n\r\n" + body
@@ -334,5 +428,7 @@ if __name__ == "__main__":
         if missed := os.environ.get("GH_MISSED"):
             with open(missed, "a") as f:
                 f.write(" ".join(sys.argv[1:]) + "\n")
+        sys.exit("gh: Not Found (HTTP 404)")
+    if answer is ABSENT:
         sys.exit("gh: Not Found (HTTP 404)")
     sys.stdout.buffer.write(answer)

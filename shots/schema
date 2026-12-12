@@ -25,7 +25,7 @@ The description is pinned by commit, so the check does not change under a pull r
 Move PIN to take a newer one. Both pinned files are kept in
 `${XDG_CACHE_HOME:-~/.cache}/github-tui/`, named by their pin.
 """
-import json, os, pathlib, re, subprocess, sys, urllib.parse, urllib.request
+import json, os, pathlib, re, subprocess, sys, tempfile, urllib.parse, urllib.request
 
 PIN = "4cc45d4f2cba0e63c0ac7c129334339ca8fa31d2"  # 2026-12-08
 URL = f"https://raw.githubusercontent.com/github/rest-api-description/{PIN}/descriptions/api.github.com/api.github.com.json"
@@ -170,13 +170,18 @@ class Checker:
         return more
 
 
+# The stand-in says 404 on purpose: a repository with no README.
+ABSENT = object()
+
+
 def answer(path):
     env = {**os.environ, "GITHUB_DIR": "/nonexistent"}
     env.pop("SHOTS_CALLS", None)
-    env.pop("GH_MISSED", None)
-    got = subprocess.run([str(HERE / "bin/gh"), "api", "-i", path], capture_output=True, env=env)
-    if got.returncode:
-        return None
+    with tempfile.NamedTemporaryFile() as missed:
+        env["GH_MISSED"] = missed.name
+        got = subprocess.run([str(HERE / "bin/gh"), "api", "-i", path], capture_output=True, env=env)
+        if got.returncode:
+            return None if missed.read() else ABSENT
     return json.loads(got.stdout.split(b"\r\n\r\n", 1)[1])
 
 
@@ -205,6 +210,9 @@ def main(argv):
         body = answer(request)
         if body is None:
             said.append("the stand-in has no answer")
+        elif body is ABSENT:
+            if "404" not in op["responses"]:
+                said.append("the stand-in says 404, and GitHub's answer is never that")
         else:
             seen += 1
             said += check.problems(body, schema)

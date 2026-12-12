@@ -1,27 +1,25 @@
  sam-dev  📂 Repos  🏢 Orgs  [ 👤 Account ]  🔑 Keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-       profile     sam-dev                          │What this token may do
-     [ token scopes ]   6 granted                   │────────────────────────────────────────────────────────────────────────
-       not available here     tokens, 2FA           │  ✓ read:gpg_key
-                                                    │  ✓ read:org
-                                                    │  ✓ read:public_key
-                                                    │  ✓ read:ssh_signing_key
+          Sam Dev sam-dev                           │What this token may do
+       Lamps, horns and tides                       │────────────────────────────────────────────────────────────────────────
+                                                    │  ✓ read:gpg_key
+       @harborworks · Portland, ME · joined 2018    │  ✓ read:org
+       148 followers · 52 following                 │  ✓ read:public_key
+       23 public repos · 6 private                  │  ✓ read:ssh_signing_key
                                                     │  ✓ repo
-                                                    │  ✓ workflow
+       links                                        │  ✓ workflow
+         website   lighthouse.example               │
+         linkedin  linkedin.com/in/sam-dev-example  │Read from the X-OAuth-Scopes header of whatever
+         mastodon  harbor.example/@sam              │call last ran, so it costs no request of its own.
                                                     │
-                                                    │Read from the X-OAuth-Scopes header of whatever
-                                                    │call last ran, so it costs no request of its own.
+       achievements     4                           │To widen it:
+            Pair Extraordinaire     x4 · gold       │  gh auth refresh -h github.com -s <scope>
+            Pull Shark              x3 · silver     │
+            Quickdraw                               │The Keys tab names the exact scope it needs, so
+            YOLO                                    │there is nothing to look up.
                                                     │
-                                                    │To widen it:
-                                                    │  gh auth refresh -h github.com -s <scope>
-                                                    │
-                                                    │The Keys tab names the exact scope it needs, so
-                                                    │there is nothing to look up.
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
+     [ token scopes ]   6 granted                   │
+       not available here     tokens, 2FA           │
                                                     │
                                                     │
                                                     │
@@ -36,5 +34,7 @@
                                                     │
                                                     │
                                                     │
- j/k move
+                                                    │
+                                                    │
+ r refresh
  k at the top row reaches the tabs · q quit

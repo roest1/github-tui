@@ -263,6 +263,14 @@ pub enum Req {
     /// `avatars.githubusercontent.com` (checked with `--verbose` before this
     /// was written). The screen asking for one only ever names that host.
     Image { url: String },
+    /// A page of github.com, as its bytes: the achievements, which are on a
+    /// profile page and in no API.
+    ///
+    /// `gh api` sends the token to github.com for a full URL, as it does to
+    /// the API, and a public page needs none. So the header is replaced:
+    /// with `Authorization: none` that string is what gh sends (checked with
+    /// `--verbose`), and the page answers as it does a browser signed out.
+    Page { url: String },
 }
 
 impl Req {
@@ -275,6 +283,7 @@ impl Req {
             Req::Cmd { args } => format!("cmd:{}", args.join(" ")),
             Req::Do { args } => format!("do:{}", args.join(" ")),
             Req::Image { url } => format!("image:{url}"),
+            Req::Page { url } => format!("page:{url}"),
         }
     }
 
@@ -449,7 +458,7 @@ fn parse(req: &Req, bytes: Vec<u8>) -> Got {
         // It worked, which is the whole answer. What `gh run rerun` prints
         // on the way is prose for a terminal and is not read.
         Req::Do { .. } => Got::Json(Arc::new(serde_json::Value::Null)),
-        Req::Image { .. } => Got::Bytes(Arc::new(bytes)),
+        Req::Image { .. } | Req::Page { .. } => Got::Bytes(Arc::new(bytes)),
     }
 }
 
@@ -498,6 +507,7 @@ fn ask(repo: &str, req: &Req, seen: &Mutex<Granted>) -> (Got, Option<Vec<u8>>) {
         ],
         Req::Json { path } => vec![path.clone()],
         Req::Image { url } => vec![url.clone()],
+        Req::Page { url } => vec!["-H".into(), "Authorization: none".into(), url.clone()],
     };
     let reply = match api(&args) {
         Ok(r) => r,

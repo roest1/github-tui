@@ -1,16 +1,25 @@
  sam-dev  📂 Repos  🏢 Orgs  [ 👤 Account ]  🔑 Keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-     [ profile ]   sam-dev                          │Sam Dev
-       token scopes     6 granted                   │sam-dev
+     [    Sam Dev sam-dev ]                         │README.md
+       Lamps, horns and tides                       │────────────────────────────────────────────────────────────────────────
+                                                    │Sam Dev | Harbor engineer
+       @harborworks · Portland, ME · joined 2018    │
+       148 followers · 52 following                 │Currently @harborworks
+       23 public repos · 6 private                  │
+                                                    │I keep lighthouse running for small harbors.
+       links                                        │
+         website   lighthouse.example               │• Rust on the boards, TypeScript on the keeper's dashboard
+         linkedin  linkedin.com/in/sam-dev-example  │• Ask me about tide tables
+         mastodon  harbor.example/@sam              │
+                                                    │
+       achievements     4                           │
+            Pair Extraordinaire     x4 · gold       │
+            Pull Shark              x3 · silver     │
+            Quickdraw                               │
+            YOLO                                    │
+                                                    │
+       token scopes     6 granted                   │
        not available here     tokens, 2FA           │
-                                                    │Lamps, horns and tides
-                                                    │
-                                                    │company    @harborworks
-                                                    │location   Portland, ME
-                                                    │joined     2018-11-25
-                                                    │
-                                                    │repos      23 public, 6 private
-                                                    │followers  148 · following 52
                                                     │
                                                     │
                                                     │
@@ -27,14 +36,5 @@
                                                     │
                                                     │
                                                     │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
- j/k move
+ v read the README · o open on github.com · r refresh
  k at the top row reaches the tabs · q quit
