@@ -108,7 +108,7 @@ half was rewritten in the same commit; its `gha` half is unchanged.
 | `screen-actions` | ported | the 🚀 Actions tab |
 | `screen-actions-for` | ported | the PR menu's Workflow runs for this commit, which is bash's `ctrl-a` as a row. `runs::Actions::for_commit` takes a slug and a sha, because a pull request's head commit need not be on this disk at all; `b` there pairs the commit with the branch carrying it rather than widening to everything, so the screen can get back to the question it was opened for |
 | `screen-branches` | ported | the 🌿 Branches tab |
-| `screen-envs` | ported | the 🌍 Environments tab |
+| `screen-envs` | ported | the 🎯 Environments tab |
 | `screen-prs` | ported | the 🔀 Pull Requests tab |
 | `screen-secrets` | ported | the 🔑 Secrets tab |
 | `screen-steps` | ported | pushed by enter on a run |
