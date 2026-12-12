@@ -3,14 +3,12 @@
 -- and its heading sizes, with no icon that needs a Nerd Font.
 --
 -- The version is a commit that has been looked at: this is a program fetched
--- and run on somebody else's machine. It is the fork's daily branch, which is
--- rebuilt as its pull requests change; the tag github-tui-2026-12-11 keeps the
--- commit fetchable after that. A commit rather than the tag, because a tag can
--- be moved.
+-- and run on somebody else's machine. It is a merge on ETieppo's master, which
+-- holds everything this file sets (link_color among it).
 vim.pack.add({
   {
-    src = 'https://github.com/roest1/scaled_markdown.nvim',
-    version = 'e09930d19835fc7f0cfa13899018b1caf9905adc',
+    src = 'https://github.com/ETieppo/scaled_markdown.nvim',
+    version = '17e46a9b3e732efd5cee5f4b0ca0ce17633a0455',
   },
 }, { confirm = false })
 
