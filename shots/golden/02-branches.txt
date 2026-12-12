@@ -1,4 +1,4 @@
- sam-dev/lighthouse  📖 About  [ 🌿 Branches ]  🔀 Pull Requests  🚀 Actions  🔑 Secrets  🌍 Environments
+ sam-dev/lighthouse  📖 About  [ 🌿 Branches ]  🔀 Pull Requests  🚀 Actions  🔑 Secrets  🎯 Environments
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
      [ ▾ ⭐ default ]   1
          ○⭐ main     Merge pull request #207 from sam-dev/lamp-timer                        Sam Dev          1d               ✅ ok
