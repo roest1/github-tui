@@ -7,14 +7,14 @@
 //! workflow run to the repo list to here. No jump key, because a jump key would
 //! be a second way to express what the stack already says.
 //!
-//! ## Why the Account tab leads with scopes
+//! ## The Account tab is your profile, and then the token
 //!
-//! Most of what GitHub calls "user settings" is not in the API, and the parts
-//! that are need scopes a `repo`-and-`read:org` token does not have. A screen
-//! that just showed empty lists would be lying about an account that has keys.
-//! So the first thing this says is what the token can do, read off the headers
-//! of whatever call last ran -- see `crate::scopes` -- and every denial carries
-//! the one command that fixes it.
+//! Laid out as About is (Riley's pick on the design board, 2026-12-11): what
+//! your profile page says is the list -- name, bio, links, achievements -- and
+//! your profile README is the pane. Under that, what the token can do, read
+//! off the headers of whatever call last ran -- see `crate::scopes` -- because
+//! most of what GitHub calls "user settings" is not in the API, and a screen
+//! that showed empty lists would be lying about an account that has keys.
 //!
 //! ## What is deliberately absent
 //!
@@ -23,14 +23,18 @@
 //! one line instead, because "this screen cannot show you that" is information
 //! and a blank list is not.
 
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::Deserialize;
-use tui_core::{nav::Action, Flow, Host, Pane, Row, Screen, Tick};
+use tui_core::{nav::Action, width::width, Canvas, Flow, Host, Image, Pane, Row, Screen, Tick};
 
-use crate::gh::{Fetcher, Got, Req, PAGE};
+use crate::about::{avatar_req, Face, FACE_PX, FACE_ROWS, LIST};
+use crate::gh::{Fetcher, Got, Maybe, Req, PAGE};
 use crate::orgs::{cut_row, OrgList};
-use crate::paint::{idx, BOLD, DIM, GRN, GRY, OFF, ORG, PUR, RED, YEL};
+use crate::paint::{idx, BLU, BOLD, DIM, GRN, GRY, OFF, ORG, PUR, RED, YEL};
+use crate::readme::ReadmePane;
 use crate::root::Root;
 
 /// Build the user-level screen.
@@ -44,6 +48,7 @@ use crate::root::Root;
 /// than inventing one: a made-up name sits exactly where a real one would and
 /// reads as whose account this is.
 pub fn screen(fetch: Arc<Fetcher>, root: Root, login: Option<&str>) -> Host {
+    let clones = root.clones();
     Host::new(
         login.map(str::to_string),
         // Glyphs on the tabs, which is where they earn the most: the strip is
@@ -58,7 +63,7 @@ pub fn screen(fetch: Arc<Fetcher>, root: Root, login: Option<&str>) -> Host {
             ),
             (
                 "\u{1f464} Account".into(),
-                Box::new(Account::new(Arc::clone(&fetch))),
+                Box::new(Account::new(Arc::clone(&fetch), clones)),
             ),
             ("\u{1f511} Keys".into(), Box::new(Keys::new(fetch))),
         ],
@@ -120,6 +125,11 @@ struct Profile {
     bio: Option<String>,
     company: Option<String>,
     location: Option<String>,
+    /// The website, as typed: often without a scheme.
+    #[serde(default)]
+    blog: Option<String>,
+    #[serde(default)]
+    avatar_url: String,
     #[serde(default)]
     public_repos: u64,
     #[serde(default)]
@@ -131,20 +141,272 @@ struct Profile {
     created_at: Option<String>,
 }
 
+impl Profile {
+    fn bio_lines(&self) -> Vec<String> {
+        match self.bio.as_deref().map(str::trim) {
+            Some(b) if !b.is_empty() => crate::about::wrap(b, LIST),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Company, location and the year they joined: what the profile page
+    /// puts under the name, on one line.
+    fn whereabouts(&self) -> Option<String> {
+        let joined = self
+            .created_at
+            .as_deref()
+            .and_then(|c| c.get(..4))
+            .map(|y| format!("{GRY}joined {y}{OFF}"));
+        let parts: Vec<String> = [self.company.clone(), self.location.clone()]
+            .into_iter()
+            .flatten()
+            .filter(|p| !p.trim().is_empty())
+            .chain(joined)
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(&format!(" {GRY}\u{b7}{OFF} ")))
+    }
+}
+
+/// One of the profile's links.
+#[derive(Debug, Clone, Deserialize)]
+struct Social {
+    provider: String,
+    url: String,
+}
+
+/// A link as a row draws it, and where `o` goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Link {
+    kind: String,
+    shown: String,
+    url: String,
+}
+
+impl Link {
+    /// Only a web address is opened. A profile's website is typed by hand and
+    /// is usually without its scheme, as github.com shows it.
+    fn new(kind: &str, url: &str) -> Option<Self> {
+        let url = url.trim();
+        if url.is_empty() || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return None;
+        }
+        let url = if url.starts_with("https://") || url.starts_with("http://") {
+            url.to_string()
+        } else if url.contains("://") {
+            return None;
+        } else {
+            format!("https://{url}")
+        };
+        let shown = url
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .trim_start_matches("www.")
+            .trim_end_matches('/')
+            .to_string();
+        Some(Self {
+            kind: kind.to_lowercase(),
+            shown,
+            url,
+        })
+    }
+}
+
+/// An achievement, as the profile page shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Achievement {
+    /// GitHub's name for it in its own links: `pull-shark`.
+    slug: String,
+    name: String,
+    /// `bronze`, `silver` or `gold`, for one earned more than once.
+    tier: Option<String>,
+    /// How many times, from the label on the badge: `x4`.
+    times: Option<u32>,
+    picture: String,
+}
+
+impl Achievement {
+    fn tally(&self) -> String {
+        match (&self.times, &self.tier) {
+            (Some(n), Some(t)) => format!("x{n} \u{b7} {t}"),
+            (Some(n), None) => format!("x{n}"),
+            (None, _) => String::new(),
+        }
+    }
+}
+
+/// The one host a badge is fetched from. The URL comes from the page.
+const BADGES: &str = "https://github.githubassets.com/assets/";
+
+/// Where the achievements are, since no API has them.
+fn page_req(login: &str) -> Req {
+    Req::Page {
+        url: format!("https://github.com/{login}?tab=achievements"),
+    }
+}
+
+fn social_req(login: &str) -> Req {
+    Req::Json {
+        path: format!("users/{login}/social_accounts"),
+    }
+}
+
+/// The achievements on a profile page.
+///
+/// Read off the page's markup, which GitHub may change at any time: each
+/// badge is a link to `?achievement=<slug>` with the picture and its name
+/// inside it, and a tier label when it was earned more than once. The page
+/// draws the list twice, for wide and narrow windows, so each is kept once.
+/// A badge whose picture is not on GitHub's asset host is not kept.
+fn parse_achievements(html: &str) -> Vec<Achievement> {
+    const KEY: &str = "?achievement=";
+    let mut out: Vec<Achievement> = Vec::new();
+    let mut rest = html;
+    while let Some(i) = rest.find(KEY) {
+        rest = &rest[i + KEY.len()..];
+        let slug: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect();
+        let link = &rest[..rest.find("</a>").unwrap_or(rest.len())];
+        let after = |mark: &str| link.find(mark).map(|j| &link[j + mark.len()..]);
+        let quoted =
+            |mark: &str| after(mark).map(|v| v[..v.find('"').unwrap_or(v.len())].to_string());
+        let (Some(name), Some(picture)) = (quoted("alt=\"Achievement: "), quoted("src=\"")) else {
+            continue;
+        };
+        if slug.is_empty() || !picture.starts_with(BADGES) || out.iter().any(|a| a.slug == slug) {
+            continue;
+        }
+        let tier = after("achievement-tier-label--")
+            .map(|v| {
+                v.chars()
+                    .take_while(char::is_ascii_alphabetic)
+                    .collect::<String>()
+            })
+            .filter(|t| !t.is_empty());
+        let times = after("achievement-tier-label").and_then(|v| {
+            let label = &v[v.find('>')? + 1..];
+            let label = &label[..label.find('<')?];
+            label.trim().strip_prefix('x')?.parse().ok()
+        });
+        out.push(Achievement {
+            slug,
+            name: unescape(&name),
+            tier,
+            times,
+            picture,
+        });
+    }
+    out
+}
+
+/// The five entities a name in an attribute can carry.
+fn unescape(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+/// A badge's picture, for the pane and for a row.
+struct Badge {
+    pane: Arc<Vec<u8>>,
+    row: Option<Arc<Vec<u8>>>,
+}
+
+impl Badge {
+    fn cut(bytes: &[u8], rows: bool) -> Option<Self> {
+        let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+        let pane = fit(&img, FACE_PX, FACE_PX)?;
+        let row = if rows {
+            let (w, h) = tui_core::image::row_pixels();
+            fit(&img, w, h).map(Arc::new)
+        } else {
+            None
+        };
+        Some(Self {
+            pane: Arc::new(pane),
+            row,
+        })
+    }
+}
+
+/// `img` scaled to fit `w` x `h`, centred on transparency, as PNG.
+fn fit(img: &image::RgbaImage, w: u32, h: u32) -> Option<Vec<u8>> {
+    use image::ImageEncoder;
+    let side = w.min(h).max(1);
+    let small = image::imageops::resize(img, side, side, image::imageops::FilterType::Lanczos3);
+    let mut canvas = image::RgbaImage::new(w, h);
+    image::imageops::overlay(
+        &mut canvas,
+        &small,
+        ((w - side) / 2).into(),
+        ((h - side) / 2).into(),
+    );
+    let mut out = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut out)
+        .write_image(canvas.as_raw(), w, h, image::ExtendedColorType::Rgba8)
+        .ok()?;
+    Some(out)
+}
+
+/// A row's picture box with nothing in it, so a name does not move when its
+/// badge lands.
+fn blank_row() -> Option<Arc<Vec<u8>>> {
+    let (w, h) = tui_core::image::row_pixels();
+    fit(&image::RgbaImage::new(1, 1), w, h).map(Arc::new)
+}
+
 // ─── Account ──────────────────────────────────────────────────────
 
+/// The profile as github.com shows it, turned the way About is: what the page
+/// says about you is the list, and your profile README is the pane.
+///
+/// The profile, its links and its README are the API's. The achievements are
+/// in no API, at any scope, so they are read from the public profile page
+/// (`Req::Page`), and asked for only once the tab is on screen.
 pub struct Account {
     fetch: Arc<Fetcher>,
     profile: Option<Profile>,
     epoch_seen: u64,
     error: Option<String>,
+    links: Maybe<Vec<Social>>,
+    achievements: Maybe<Vec<Achievement>>,
+    /// Whether the links and the page have been asked for, which waits for
+    /// the tab to be drawn and the login to be known.
+    asked: bool,
+    /// Every clone on this disk, for the one of `login/login`, whose
+    /// pictures the README can be drawn with.
+    clones: HashMap<String, PathBuf>,
+    /// The profile README, once there is a login to ask for it by.
+    readme: Option<ReadmePane>,
+    face: Option<Face>,
+    badges: HashMap<String, Badge>,
+    no_badge: Option<Arc<Vec<u8>>>,
     sel: usize,
+    status: String,
 }
 
 /// What the rows on this tab are. Resolved once, as everywhere else here, so
 /// `pane` and `at` cannot disagree about which row is which.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AccountRow {
+    Nothing,
+    /// Who you are, or that the profile is on its way or failed.
     Profile,
+    /// A line of the bio, under the name: drawn, never landed on.
+    Bio(usize),
+    Whereabouts,
+    Follows,
+    Repos,
+    Links,
+    Link(usize),
+    /// The links are on their way, failed, or there are none.
+    LinksNote,
+    Achievements,
+    Achievement(usize),
+    AchievementsNote,
     Scopes,
     NoApi,
 }
@@ -170,22 +432,87 @@ impl Account {
         }
     }
 
-    fn new(fetch: Arc<Fetcher>) -> Self {
+    fn new(fetch: Arc<Fetcher>, clones: HashMap<String, PathBuf>) -> Self {
         fetch.request(Self::profile_req());
         Self {
             fetch,
             profile: None,
             epoch_seen: 0,
             error: None,
+            links: Maybe::Waiting,
+            achievements: Maybe::Waiting,
+            asked: false,
+            clones,
+            readme: None,
+            face: None,
+            badges: HashMap::new(),
+            no_badge: None,
             sel: 0,
+            status: String::new(),
         }
     }
 
+    fn login(&self) -> Option<&str> {
+        self.profile.as_ref().map(|p| p.login.as_str())
+    }
+
+    fn layout(&self) -> Vec<AccountRow> {
+        use AccountRow as A;
+        let mut v = vec![A::Profile];
+        if let Some(p) = &self.profile {
+            v.extend((0..p.bio_lines().len()).map(A::Bio));
+            v.push(A::Nothing);
+            if p.whereabouts().is_some() {
+                v.push(A::Whereabouts);
+            }
+            v.extend([A::Follows, A::Repos, A::Nothing, A::Links]);
+            match self.link_list() {
+                l if l.is_empty() => v.push(A::LinksNote),
+                l => {
+                    v.extend((0..l.len()).map(A::Link));
+                    if !matches!(self.links, Maybe::Got(_)) {
+                        v.push(A::LinksNote);
+                    }
+                }
+            }
+            v.extend([A::Nothing, A::Achievements]);
+            match &self.achievements {
+                Maybe::Got(a) if !a.is_empty() => v.extend((0..a.len()).map(A::Achievement)),
+                _ => v.push(A::AchievementsNote),
+            }
+        }
+        v.extend([A::Nothing, A::Scopes, A::NoApi]);
+        v
+    }
+
     fn at(&self, sel: usize) -> AccountRow {
-        match sel {
-            0 => AccountRow::Profile,
-            1 => AccountRow::Scopes,
-            _ => AccountRow::NoApi,
+        self.layout()
+            .get(sel)
+            .copied()
+            .unwrap_or(AccountRow::Nothing)
+    }
+
+    /// The website first, as the profile page has it, then the accounts.
+    fn link_list(&self) -> Vec<Link> {
+        let site = self
+            .profile
+            .as_ref()
+            .and_then(|p| p.blog.as_deref())
+            .and_then(|b| Link::new("website", b));
+        let socials = match &self.links {
+            Maybe::Got(l) => l
+                .iter()
+                .filter_map(|s| Link::new(&s.provider, &s.url))
+                .collect(),
+            _ => Vec::new(),
+        };
+        site.into_iter().chain(socials).collect()
+    }
+
+    fn got_achievements(&self) -> &[Achievement] {
+        match &self.achievements {
+            Maybe::Got(a) => a,
+            _ => &[],
         }
     }
 
@@ -203,6 +530,32 @@ impl Account {
         }
     }
 
+    /// The links and the achievements, the first time the tab is drawn with
+    /// a login to ask by.
+    fn ask(&mut self) {
+        let Some(login) = self.login().map(str::to_string) else {
+            return;
+        };
+        if std::mem::replace(&mut self.asked, true) {
+            return;
+        }
+        self.fetch.request(social_req(&login));
+        self.fetch.request(page_req(&login));
+    }
+
+    fn refresh(&mut self) {
+        self.fetch.refresh(Self::profile_req());
+        if let Some(login) = self.login().map(str::to_string) {
+            if self.asked {
+                self.fetch.refresh(social_req(&login));
+                self.fetch.refresh(page_req(&login));
+            }
+        }
+        if let Some(r) = &self.readme {
+            r.refresh();
+        }
+    }
+
     fn sync(&mut self) {
         match self.fetch.get(&Self::profile_req()) {
             Some(Got::Json(v)) => match Profile::deserialize(v.as_ref()) {
@@ -216,6 +569,97 @@ impl Account {
             Some(Got::Failed(e)) => self.error = Some(e),
             _ => {}
         }
+        let Some(login) = self.login().map(str::to_string) else {
+            return;
+        };
+        if self.readme.is_none() {
+            let repo = format!("{login}/{login}");
+            let clone = self.clones.get(&repo.to_lowercase()).cloned();
+            self.readme = Some(ReadmePane::new(&repo, clone, Arc::clone(&self.fetch)));
+        }
+        if let Some(r) = &mut self.readme {
+            // No repository by that name is no profile README, too.
+            r.sync(true);
+        }
+        self.links = Maybe::of(self.fetch.get(&social_req(&login)), |v| {
+            Vec::<Social>::deserialize(v)
+        });
+        self.achievements = match self.fetch.get(&page_req(&login)) {
+            Some(Got::Bytes(b)) => Maybe::Got(parse_achievements(&String::from_utf8_lossy(&b))),
+            Some(Got::Denied(d)) => Maybe::Cannot(d.fix()),
+            Some(Got::Failed(e)) => Maybe::Cannot(e),
+            _ => Maybe::Waiting,
+        };
+        let rows = tui_core::image::supported();
+        if rows && self.no_badge.is_none() {
+            self.no_badge = blank_row();
+        }
+        if self.face.is_none() {
+            let face = self
+                .profile
+                .as_ref()
+                .and_then(|p| avatar_req(&p.avatar_url));
+            if let Some(req) = face {
+                if let Some(Got::Bytes(bytes)) = self.fetch.get(&req) {
+                    self.face = Face::cut(&bytes, rows);
+                } else {
+                    self.fetch.request(req);
+                }
+            }
+        }
+        let wanted: Vec<(String, String)> = self
+            .got_achievements()
+            .iter()
+            .map(|a| (a.slug.clone(), a.picture.clone()))
+            .collect();
+        for (slug, url) in wanted {
+            if self.badges.contains_key(&slug) {
+                continue;
+            }
+            let req = Req::Image { url };
+            match self.fetch.get(&req) {
+                Some(Got::Bytes(bytes)) => {
+                    if let Some(b) = Badge::cut(&bytes, rows) {
+                        self.badges.insert(slug, b);
+                    }
+                }
+                None => self.fetch.request(req),
+                _ => {}
+            }
+        }
+    }
+
+    /// The browser's answer to `o`: the link or the achievement under the
+    /// cursor, the profile otherwise.
+    fn url(&self, sel: usize) -> Option<String> {
+        let login = self.login()?;
+        let profile = format!("https://github.com/{login}");
+        Some(match self.at(sel) {
+            AccountRow::Link(i) => self.link_list().get(i).map_or(profile, |l| l.url.clone()),
+            AccountRow::Achievement(i) => match self.got_achievements().get(i) {
+                Some(a) => format!("{profile}?achievement={}&tab=achievements", a.slug),
+                None => profile,
+            },
+            AccountRow::Achievements | AccountRow::AchievementsNote => {
+                format!("{profile}?tab=achievements")
+            }
+            _ => profile,
+        })
+    }
+
+    fn readme_pane(&mut self, cols: u16, rows: u16, lines: &mut Vec<String>) {
+        let Some(login) = self.login().map(str::to_string) else {
+            return;
+        };
+        let absent = [
+            "No profile README.".to_string(),
+            String::new(),
+            format!("A public repository named {login} with a README"),
+            "is shown on your GitHub profile.".to_string(),
+        ];
+        if let Some(r) = &mut self.readme {
+            r.draw(cols, rows, &absent, lines);
+        }
     }
 }
 
@@ -228,10 +672,17 @@ impl Screen for Account {
         self.sel = sel;
     }
 
+    fn initial_sel(&self) -> usize {
+        self.sel
+    }
+
     fn tick(&mut self) -> Tick {
         if self.fetch.landed(&mut self.epoch_seen) {
             self.sync();
             return Tick::Changed;
+        }
+        if let Some(t) = self.readme.as_mut().and_then(ReadmePane::tick) {
+            return t;
         }
         // Without this the tab goes idle on "fetching..." with the profile
         // still on its way, and draws it on the next keypress.
@@ -239,70 +690,186 @@ impl Screen for Account {
     }
 
     fn rows(&mut self) -> Vec<Row> {
+        self.ask();
+        let child = |label: String| {
+            let mut r = Row::leaf(label);
+            r.depth = 1;
+            r
+        };
+        let more = |label: String| {
+            let mut r = Row::leaf(label);
+            r.selectable = false;
+            r
+        };
         let scope_detail = match self.scopes() {
             Scopes::Granted(g) => format!("{} granted", g.list().len()),
             Scopes::Asking => "asking\u{2026}".to_string(),
             Scopes::Unreported => "none reported".to_string(),
             Scopes::Unknown => "unknown".to_string(),
         };
-        // A profile that failed is not one still being fetched, and the row
-        // is what you see without selecting it.
-        let profile = match (&self.profile, &self.error) {
-            (Some(p), _) => Row::leaf("profile").detail(p.login.clone()),
-            (None, Some(_)) => Row::leaf("profile").badged("error", idx::RED),
-            (None, None) => Row::leaf("profile").detail("fetching\u{2026}"),
-        };
-        vec![
-            profile,
-            Row::leaf("token scopes").detail(scope_detail),
-            Row::leaf("not available here").detail("tokens, 2FA"),
-        ]
+        let links = self.link_list();
+        let kinds = links.iter().map(|l| width(&l.kind)).max().unwrap_or(0);
+        let names = self
+            .got_achievements()
+            .iter()
+            .map(|a| width(&a.name))
+            .max()
+            .unwrap_or(0)
+            .min(24);
+        let p = self.profile.as_ref();
+        self.layout()
+            .into_iter()
+            .map(|at| match (at, p) {
+                (AccountRow::Nothing, _) => Row::spacer(),
+                // A profile that failed is not one still being fetched, and
+                // the row is what you see without selecting it.
+                (AccountRow::Profile, None) => match &self.error {
+                    Some(_) => Row::leaf("profile").badged("error", idx::RED),
+                    None => Row::leaf("profile").detail("fetching\u{2026}"),
+                },
+                (AccountRow::Profile, Some(p)) => {
+                    let name = p.name.as_deref().filter(|n| !n.trim().is_empty());
+                    let mut r = match name {
+                        Some(n) => Row::leaf(format!("{BOLD}{n}{OFF} {GRY}{}{OFF}", p.login)),
+                        None => Row::leaf(format!("{BOLD}{}{OFF}", p.login)),
+                    };
+                    if let Some(png) = self.face.as_ref().and_then(|f| f.row.clone()) {
+                        r = r.pictured(png);
+                    }
+                    r
+                }
+                (AccountRow::Bio(n), Some(p)) => more(p.bio_lines()[n].clone()),
+                (AccountRow::Whereabouts, Some(p)) => {
+                    Row::leaf(p.whereabouts().unwrap_or_default())
+                }
+                (AccountRow::Follows, Some(p)) => Row::leaf(format!(
+                    "{} followers {GRY}\u{b7}{OFF} {} following",
+                    p.followers, p.following
+                )),
+                (AccountRow::Repos, Some(p)) => Row::leaf(format!(
+                    "{} public repos {GRY}\u{b7}{OFF} {} private",
+                    p.public_repos, p.total_private_repos
+                )),
+                (AccountRow::Links, _) => Row::leaf(format!("{BOLD}links{OFF}")),
+                (AccountRow::Link(i), _) => {
+                    let l = &links[i];
+                    child(format!(
+                        "{GRY}{}{OFF}  {BLU}{}{OFF}",
+                        tui_core::width::pad(&l.kind, kinds),
+                        l.shown
+                    ))
+                }
+                (AccountRow::LinksNote, _) => match &self.links {
+                    Maybe::Cannot(why) => child("could not list the links".into())
+                        .detail(why.clone())
+                        .badged("!", idx::RED),
+                    Maybe::Waiting => child("asking github\u{2026}".into()),
+                    Maybe::Got(_) => child("none on the profile".into()),
+                },
+                (AccountRow::Achievements, _) => {
+                    let r = Row::leaf(format!("{BOLD}achievements{OFF}"));
+                    match &self.achievements {
+                        Maybe::Got(a) if !a.is_empty() => r.detail(a.len().to_string()),
+                        _ => r,
+                    }
+                }
+                (AccountRow::Achievement(i), _) => {
+                    let a = &self.got_achievements()[i];
+                    let mut r = child(tui_core::width::pad(&a.name, names)).detail(a.tally());
+                    let png = self.badges.get(&a.slug).and_then(|b| b.row.clone());
+                    if let Some(png) = png.or_else(|| self.no_badge.clone()) {
+                        r = r.pictured(png);
+                    }
+                    r
+                }
+                (AccountRow::AchievementsNote, _) => match &self.achievements {
+                    Maybe::Cannot(why) => child("could not read the profile page".into())
+                        .detail(why.clone())
+                        .badged("!", idx::RED),
+                    Maybe::Waiting => child("asking github\u{2026}".into()),
+                    Maybe::Got(_) => child("none on the profile page".into()),
+                },
+                (AccountRow::Scopes, _) => Row::leaf("token scopes").detail(scope_detail.clone()),
+                (AccountRow::NoApi, _) => Row::leaf("not available here").detail("tokens, 2FA"),
+                // A row that needs the profile, without one: unreachable,
+                // because `layout` only lists them once it is here.
+                (_, None) => Row::spacer(),
+            })
+            .collect()
     }
 
-    fn pane(&mut self, sel: usize, cols: u16, _rows: u16) -> Pane {
+    fn canvas(&mut self) -> Option<&mut dyn Canvas> {
+        self.readme.as_mut().and_then(ReadmePane::canvas)
+    }
+
+    fn pane(&mut self, sel: usize, cols: u16, rows: u16) -> Pane {
+        if let Some(r) = &mut self.readme {
+            r.leave();
+        }
         let mut lines = Vec::new();
+        let mut image = None;
+        let wide = (cols as usize).saturating_sub(2);
+        let red = |why: &str| {
+            crate::about::wrap(why, wide)
+                .into_iter()
+                .map(|l| format!("{RED}{l}{OFF}"))
+                .collect::<Vec<_>>()
+        };
         match self.at(sel) {
-            AccountRow::Profile => match (&self.profile, &self.error) {
-                (_, Some(e)) => {
-                    lines.push(format!("{RED}{e}{OFF}"));
-                }
-                (None, None) => lines.push(format!("{DIM}fetching your profile\u{2026}{OFF}")),
-                (Some(p), _) => {
-                    lines.push(format!(
-                        "{BOLD}{}{OFF}",
-                        p.name.as_deref().unwrap_or(&p.login)
-                    ));
-                    lines.push(format!("{GRY}{}{OFF}", p.login));
-                    if let Some(bio) = &p.bio {
-                        lines.push(String::new());
-                        lines.push(bio.clone());
-                    }
-                    lines.push(String::new());
-                    for (k, v) in [
-                        ("company", p.company.clone()),
-                        ("location", p.location.clone()),
-                        (
-                            "joined",
-                            p.created_at
-                                .as_ref()
-                                .and_then(|c| c.get(..10).map(str::to_string)),
-                        ),
-                    ] {
-                        if let Some(v) = v {
-                            lines.push(format!("{k:10} {v}"));
-                        }
-                    }
-                    lines.push(String::new());
-                    lines.push(format!(
-                        "{:10} {} public, {} private",
-                        "repos", p.public_repos, p.total_private_repos
-                    ));
-                    lines.push(format!(
-                        "{:10} {} \u{b7} following {}",
-                        "followers", p.followers, p.following
-                    ));
-                }
+            AccountRow::Profile if self.profile.is_none() => match &self.error {
+                Some(e) => lines.extend(red(e)),
+                None => lines.push(format!("{DIM}fetching your profile\u{2026}{OFF}")),
             },
+            AccountRow::LinksNote if matches!(self.links, Maybe::Cannot(_)) => {
+                lines.push(format!("{BOLD}links{OFF}"));
+                lines.push(crate::paint::rule(cols));
+                if let Maybe::Cannot(why) = &self.links {
+                    lines.extend(red(why));
+                }
+            }
+            AccountRow::AchievementsNote if !matches!(self.achievements, Maybe::Waiting) => {
+                lines.push(format!("{BOLD}achievements{OFF}"));
+                lines.push(crate::paint::rule(cols));
+                if let Maybe::Cannot(why) = &self.achievements {
+                    lines.extend(red(why));
+                    lines.push(String::new());
+                } else {
+                    lines.push("The profile page shows none.".into());
+                    lines.push(String::new());
+                    lines.push(format!(
+                        "{DIM}If it does in a browser, GitHub has changed the page{OFF}"
+                    ));
+                    lines.push(format!("{DIM}and this needs to learn it again.{OFF}"));
+                    lines.push(String::new());
+                }
+                lines.push(format!(
+                    "{DIM}GitHub has no API for achievements, at any scope,{OFF}"
+                ));
+                lines.push(format!(
+                    "{DIM}so they are read from your public profile page.{OFF}"
+                ));
+                lines.push(String::new());
+                lines.push(format!("{DIM}o opens it \u{b7} r asks again{OFF}"));
+            }
+            AccountRow::Achievement(i) => {
+                let a = self.got_achievements()[i].clone();
+                image = self.badges.get(&a.slug).map(|b| Image {
+                    png: b.pane.to_vec(),
+                    rows: FACE_ROWS,
+                });
+                lines.push(format!("{BOLD}{}{OFF}", a.name));
+                let tally = a.tally();
+                if !tally.is_empty() {
+                    lines.push(format!("{GRY}{tally}{OFF}"));
+                }
+                lines.push(crate::paint::rule(cols));
+                lines.push(format!(
+                    "{DIM}Read from your public profile page: GitHub has{OFF}"
+                ));
+                lines.push(format!("{DIM}no API for achievements.{OFF}"));
+                lines.push(String::new());
+                lines.push(format!("{DIM}o opens it on github.com{OFF}"));
+            }
             AccountRow::Scopes => {
                 lines.push(format!("{BOLD}What this token may do{OFF}"));
                 lines.push(crate::paint::rule(cols));
@@ -365,18 +932,57 @@ impl Screen for Account {
                 lines.push(String::new());
                 lines.push(format!("{GRY}github.com/settings/tokens{OFF}"));
             }
+            AccountRow::Nothing => {}
+            // Everything else the list already says, so the pane is the
+            // profile README, as About's is the repository's.
+            _ => self.readme_pane(cols, rows, &mut lines),
         }
-        Pane { image: None, lines }
+        Pane { image, lines }
     }
 
-    fn on_action(&mut self, _action: Action, _sel: usize) -> Flow {
-        Flow::Continue
+    fn on_action(&mut self, action: Action, sel: usize) -> Flow {
+        self.status.clear();
+        match action {
+            Action::Key('v') => {
+                let Some(r) = &self.readme else {
+                    return Flow::Continue;
+                };
+                match r.read("you have no profile README") {
+                    Ok(argv) => Flow::Detach(argv),
+                    Err(why) => {
+                        self.status = why;
+                        Flow::Dirty
+                    }
+                }
+            }
+            Action::Key('o') => match self.url(sel) {
+                Some(url) => {
+                    self.status = crate::browse(&url);
+                    Flow::Dirty
+                }
+                None => Flow::Continue,
+            },
+            Action::Key('r') => {
+                self.refresh();
+                Flow::Dirty
+            }
+            _ => Flow::Continue,
+        }
     }
 
     fn footer(&self) -> String {
+        if !self.status.is_empty() {
+            return self.status.clone();
+        }
         match self.at(self.sel) {
-            AccountRow::Scopes => "j/k move".into(),
-            _ => "j/k move".into(),
+            AccountRow::Scopes | AccountRow::NoApi => "r refresh".into(),
+            AccountRow::Link(_) => {
+                "o opens the link \u{b7} v read the README \u{b7} r refresh".into()
+            }
+            AccountRow::Achievement(_) => {
+                "o opens it on github.com \u{b7} v read the README \u{b7} r refresh".into()
+            }
+            _ => "v read the README \u{b7} o open on github.com \u{b7} r refresh".into(),
         }
     }
 }
@@ -1050,7 +1656,7 @@ mod tests {
     fn account(profile: Got) -> Account {
         let fetch = Arc::new(Fetcher::new(""));
         fetch.seed(Account::profile_req(), profile);
-        let mut a = Account::new(fetch);
+        let mut a = Account::new(fetch, HashMap::new());
         a.sync();
         a
     }
@@ -1074,13 +1680,15 @@ mod tests {
     fn a_token_that_reports_no_scopes_is_not_asked_about_forever() {
         let mut a = account(json(r#"{"login":"octocat"}"#));
         let rows = a.rows();
-        assert_eq!(rows[0].detail.as_deref(), Some("octocat"));
-        assert_eq!(rows[1].detail.as_deref(), Some("none reported"));
-        assert!(!a.pane(1, 80, 24).lines.join("\n").contains("waiting"));
+        assert!(rows[0].label.contains("octocat"), "{}", rows[0].label);
+        let scopes = a.row_of(AccountRow::Scopes);
+        assert_eq!(rows[scopes].detail.as_deref(), Some("none reported"));
+        assert!(!a.pane(scopes, 80, 24).lines.join("\n").contains("waiting"));
 
         // Before anything has come back, it IS waiting.
         let mut a = account(Got::Pending);
-        assert_eq!(a.rows()[1].detail.as_deref(), Some("asking\u{2026}"));
+        let scopes = a.row_of(AccountRow::Scopes);
+        assert_eq!(a.rows()[scopes].detail.as_deref(), Some("asking\u{2026}"));
     }
 
     /// A profile that failed is not still being fetched.
@@ -1090,12 +1698,228 @@ mod tests {
         let rows = a.rows();
         assert_ne!(rows[0].detail.as_deref(), Some("fetching\u{2026}"));
         assert_eq!(rows[0].badges[0].0, "error");
-        assert_eq!(rows[1].detail.as_deref(), Some("unknown"));
+        let scopes = a.row_of(AccountRow::Scopes);
+        assert_eq!(rows[scopes].detail.as_deref(), Some("unknown"));
         assert!(a
             .pane(0, 80, 24)
             .lines
             .join("\n")
             .contains("Bad credentials"));
+    }
+
+    impl Account {
+        fn row_of(&self, at: AccountRow) -> usize {
+            self.layout()
+                .iter()
+                .position(|a| *a == at)
+                .expect("on the tab")
+        }
+    }
+
+    fn profile() -> Got {
+        json(
+            r#"{"login":"octocat","name":"Mona","bio":"Builds things","company":"@github",
+                "location":"SF","blog":"octo.example","created_at":"2011-01-25T18:44:36Z",
+                "followers":1,"following":2,"public_repos":3,"total_private_repos":4}"#,
+        )
+    }
+
+    fn page(links: &str) -> Got {
+        Got::Bytes(Arc::new(
+            format!("<html><body>{links}</body></html>").into_bytes(),
+        ))
+    }
+
+    const SHARK: &str = r#"<a href="/octocat?achievement=pull-shark&amp;tab=achievements" class="x"><img src="https://github.githubassets.com/assets/pull-shark-silver-1.png" width="64" alt="Achievement: Pull Shark" class="b" /><span class="Label achievement-tier-label achievement-tier-label--silver text-small">x3</span></a>"#;
+    const YOLO: &str = r#"<a href="/octocat?achievement=yolo&amp;tab=achievements"><img src="https://github.githubassets.com/assets/yolo-default-2.png" alt="Achievement: YOLO" /></a>"#;
+
+    /// The Account tab with the profile in hand and, if given, the links and
+    /// the page.
+    fn full(links: Option<Got>, page: Option<Got>) -> Account {
+        let fetch = Arc::new(Fetcher::new(""));
+        fetch.seed(Account::profile_req(), profile());
+        if let Some(g) = links {
+            fetch.seed(social_req("octocat"), g);
+        }
+        if let Some(g) = page {
+            fetch.seed(page_req("octocat"), g);
+        }
+        let mut a = Account::new(fetch, HashMap::new());
+        a.sync();
+        a.rows();
+        a
+    }
+
+    /// Rule 1: the walk and the rows are one list read twice, in every shape:
+    /// waiting, failed and empty, for the links and the achievements alike.
+    #[test]
+    fn rows_and_at_agree_in_every_shape() {
+        let failed = || Some(Got::Failed("HTTP 502".into()));
+        let shapes = [
+            account(Got::Pending),
+            account(Got::Failed("boom".into())),
+            full(None, None),
+            full(failed(), failed()),
+            full(Some(json("[]")), Some(page(""))),
+            full(
+                Some(json(
+                    r#"[{"provider":"linkedin","url":"https://www.linkedin.com/in/x"}]"#,
+                )),
+                Some(page(&format!("{SHARK}{YOLO}"))),
+            ),
+        ];
+        for mut a in shapes {
+            let rows = a.rows();
+            let layout = a.layout();
+            assert_eq!(rows.len(), layout.len());
+            for (i, (row, at)) in rows.iter().zip(&layout).enumerate() {
+                let lands = !matches!(at, AccountRow::Nothing | AccountRow::Bio(_));
+                assert_eq!(row.selectable, lands, "row {i} ({}) is {at:?}", row.label);
+                assert_eq!(a.at(i), *at);
+            }
+        }
+    }
+
+    #[test]
+    fn the_profile_reads_as_github_shows_it() {
+        let mut a = full(
+            Some(json(
+                r#"[{"provider":"linkedin","url":"https://www.linkedin.com/in/x"}]"#,
+            )),
+            Some(page(&format!("{SHARK}{YOLO}{SHARK}"))),
+        );
+        let text: Vec<String> = a
+            .rows()
+            .iter()
+            .map(|r| {
+                crate::paint::unstyled(&format!(
+                    "{} {}",
+                    r.label,
+                    r.detail.clone().unwrap_or_default()
+                ))
+            })
+            .collect();
+        let all = text.join("\n");
+        for want in [
+            "Mona octocat",
+            "Builds things",
+            "@github \u{b7} SF \u{b7} joined 2011",
+            "1 followers \u{b7} 2 following",
+            "website   octo.example",
+            "linkedin  linkedin.com/in/x",
+            "achievements 2",
+            "x3 \u{b7} silver",
+        ] {
+            assert!(all.contains(want), "{want:?} not in\n{all}");
+        }
+        // The page draws each badge twice; the tab once.
+        assert_eq!(all.matches("Pull Shark").count(), 1);
+    }
+
+    /// Asked for once the tab is drawn, not when it is built: the user level
+    /// builds every tab at startup.
+    #[test]
+    fn the_page_and_the_links_wait_for_the_tab_to_be_drawn() {
+        let fetch = Arc::new(Fetcher::new(""));
+        fetch.seed(Account::profile_req(), profile());
+        let mut a = Account::new(fetch, HashMap::new());
+        a.sync();
+        assert!(a.fetch.get(&page_req("octocat")).is_none());
+        a.rows();
+        assert!(a.fetch.get(&page_req("octocat")).is_some());
+        assert!(a.fetch.get(&social_req("octocat")).is_some());
+    }
+
+    #[test]
+    fn the_page_is_asked_for_without_the_token() {
+        let Req::Page { url } = page_req("octocat") else {
+            panic!("not a page");
+        };
+        assert_eq!(url, "https://github.com/octocat?tab=achievements");
+    }
+
+    #[test]
+    fn achievements_are_read_off_the_page_once_each() {
+        let got = parse_achievements(&format!("{SHARK}{YOLO}{SHARK}"));
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].name, "Pull Shark");
+        assert_eq!(got[0].tier.as_deref(), Some("silver"));
+        assert_eq!(got[0].times, Some(3));
+        assert_eq!((got[1].tier.clone(), got[1].times), (None, None));
+        // A picture from anywhere else is not fetched.
+        let elsewhere = YOLO.replace("https://github.githubassets.com/", "https://evil.example/");
+        assert!(parse_achievements(&elsewhere).is_empty());
+        assert!(parse_achievements("<html>no badges</html>").is_empty());
+        let named = SHARK.replace("Pull Shark", "Tom &amp; Jerry");
+        assert_eq!(parse_achievements(&named)[0].name, "Tom & Jerry");
+    }
+
+    /// Failed is not empty, and empty is said out loud.
+    #[test]
+    fn a_page_that_failed_is_not_a_profile_without_achievements() {
+        let mut a = full(None, Some(Got::Failed("gh: HTTP 404".into())));
+        let note = a.row_of(AccountRow::AchievementsNote);
+        assert_eq!(a.rows()[note].label, "could not read the profile page");
+        assert!(a.pane(note, 80, 24).lines.join("\n").contains("404"));
+        let mut a = full(None, Some(page("")));
+        let note = a.row_of(AccountRow::AchievementsNote);
+        assert_eq!(a.rows()[note].label, "none on the profile page");
+    }
+
+    /// Only a web address is opened, and a website typed without its scheme
+    /// is one.
+    #[test]
+    fn a_link_opens_only_a_web_address() {
+        let site = Link::new("website", "octo.example").expect("a link");
+        assert_eq!(
+            (site.url.as_str(), site.shown.as_str()),
+            ("https://octo.example", "octo.example")
+        );
+        let l = Link::new("linkedin", "https://www.linkedin.com/in/x/").expect("a link");
+        assert_eq!(l.shown, "linkedin.com/in/x");
+        assert_eq!(Link::new("x", "javascript://alert(1)"), None);
+        assert_eq!(Link::new("x", "file:///etc/passwd"), None);
+        assert_eq!(Link::new("x", "a b"), None);
+        assert_eq!(Link::new("x", ""), None);
+
+        let mut a = full(
+            Some(json(
+                r#"[{"provider":"linkedin","url":"https://www.linkedin.com/in/x"}]"#,
+            )),
+            Some(page(SHARK)),
+        );
+        let link = a.row_of(AccountRow::Link(1));
+        a.on_action(Action::Key('o'), link);
+        let badge = a.row_of(AccountRow::Achievement(0));
+        a.on_action(Action::Key('o'), badge);
+        let opened = crate::OPENED.with_borrow(|o| o.clone());
+        assert!(
+            opened.contains(&"https://www.linkedin.com/in/x".to_string()),
+            "{opened:?}"
+        );
+        assert!(opened.contains(
+            &"https://github.com/octocat?achievement=pull-shark&tab=achievements".to_string()
+        ));
+    }
+
+    /// The pane never repeats a row: everything the list already says shows
+    /// the profile README beside it, and an achievement its badge.
+    #[test]
+    fn the_pane_is_the_profile_readme_beside_the_list() {
+        let mut a = full(Some(json("[]")), Some(page(SHARK)));
+        let me = a.row_of(AccountRow::Profile);
+        let pane = crate::paint::unstyled(&a.pane(me, 80, 24).lines.join("\n"));
+        assert!(pane.contains("asking github"), "{pane}");
+        a.fetch.seed(
+            crate::readme::readme_req("octocat/octocat"),
+            Got::Failed("gh: Not Found (HTTP 404)".into()),
+        );
+        a.sync();
+        let pane = crate::paint::unstyled(&a.pane(me, 80, 24).lines.join("\n"));
+        assert!(pane.contains("No profile README"), "{pane}");
+        let badge = a.row_of(AccountRow::Achievement(0));
+        let pane = crate::paint::unstyled(&a.pane(badge, 80, 24).lines.join("\n"));
+        assert!(pane.starts_with("Pull Shark\nx3"), "{pane}");
     }
 
     /// Only something that can be a login is taken as one: what comes back is

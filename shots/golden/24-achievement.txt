@@ -1,0 +1,40 @@
+ sam-dev  📂 Repos  🏢 Orgs  [ 👤 Account ]  🔑 Keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+          Sam Dev sam-dev                           │
+       Lamps, horns and tides                       │
+                                                    │
+       @harborworks · Portland, ME · joined 2018    │
+       148 followers · 52 following                 │
+       23 public repos · 6 private                  │
+                                                    │───────────────────────────────────────────────────────────────────────────────────────
+       links                                        │Pair Extraordinaire
+         website   lighthouse.example               │x4 · gold
+         linkedin  linkedin.com/in/sam-dev-example  │────────────────────────────────────────────────────────────────────────
+         mastodon  harbor.example/@sam              │Read from your public profile page: GitHub has
+                                                    │no API for achievements.
+       achievements     4                           │
+       [    Pair Extraordinaire ]   x4 · gold       │o opens it on github.com
+            Pull Shark              x3 · silver     │
+            Quickdraw                               │
+            YOLO                                    │
+                                                    │
+       token scopes     6 granted                   │
+       not available here     tokens, 2FA           │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ o opens it on github.com · v read the README · r refresh
+ k at the top row reaches the tabs · q quit

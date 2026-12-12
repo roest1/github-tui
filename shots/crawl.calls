@@ -4,6 +4,12 @@ api -i --allow-escape-sequences repos/sam-dev/lighthouse/actions/jobs/90050/logs
 api -i --allow-escape-sequences repos/sam-dev/lighthouse/actions/jobs/90051/logs
 api -i --allow-escape-sequences repos/sam-dev/lighthouse/actions/jobs/90060/logs
 api -i --allow-escape-sequences repos/sam-dev/lighthouse/actions/jobs/90061/logs
+api -i -H Authorization: none https://github.com/sam-dev?tab=achievements
+api -i https://avatars.githubusercontent.com/u/90?v=4&s=96
+api -i https://github.githubassets.com/assets/pair-extraordinaire-default-0000.png
+api -i https://github.githubassets.com/assets/pull-shark-default-0000.png
+api -i https://github.githubassets.com/assets/quickdraw-default-0000.png
+api -i https://github.githubassets.com/assets/yolo-default-0000.png
 api -i orgs/harborworks
 api -i orgs/harborworks/members?per_page=100
 api -i orgs/harborworks/repos?per_page=100&sort=pushed
@@ -76,6 +82,7 @@ api -i repos/sam-dev/lighthouse/rules/branches/feat/keeper-dashboard
 api -i repos/sam-dev/lighthouse/rules/branches/fix/beam-drift
 api -i repos/sam-dev/lighthouse/rules/branches/main
 api -i repos/sam-dev/lighthouse/rulesets/77
+api -i repos/sam-dev/sam-dev/readme
 api -i repos/sam-dev/tide-clock
 api -i repos/sam-dev/tide-clock/actions/runs?per_page=100
 api -i repos/sam-dev/tide-clock/actions/runs?per_page=40
@@ -91,6 +98,7 @@ api -i user/gpg_keys?per_page=100
 api -i user/keys?per_page=100
 api -i user/orgs?per_page=100
 api -i user/ssh_signing_keys?per_page=100
+api -i users/sam-dev/social_accounts
 api graphql -f owner=BurntSushi -f name=ripgrep -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
 api graphql -f owner=harborworks -f name=buoys -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
 api graphql -f owner=sam-dev -f name=dotfiles -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}

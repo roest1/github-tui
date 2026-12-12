@@ -39,6 +39,7 @@ pub mod nvim;
 pub mod orgs;
 pub mod paint;
 pub mod prs;
+pub mod readme;
 pub mod render;
 pub mod root;
 pub mod rules;

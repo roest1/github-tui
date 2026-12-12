@@ -22,19 +22,8 @@
 //! can match to an account, so github.com's sidebar can name more than it
 //! does (it showed `claude` on dotfiles where the API lists two).
 //!
-//! The README is `/readme`, which finds it whatever it is called and wherever
-//! it is kept. It is asked for by the first pane that shows it, so opening a
-//! repository on another tab does not ask.
-//!
-//! ## Neovim draws the README, and text stands in for it
-//!
-//! The pane has the README as text (`markdown`) the moment it arrives. Where
-//! there is a Neovim that can draw it as github.com does, headings in their
-//! sizes and pictures as pictures, that takes the pane over when it is ready,
-//! a second later (`nvim`). It is given the clone's own file where that says
-//! the same thing, so a picture kept beside it can be drawn.
-//!
-//! `v` opens the same thing on the whole terminal, or the text in `less`.
+//! The README is `readme::ReadmePane`, shared with the Account tab, and `v`
+//! opens it on the whole terminal.
 //!
 //! ## Avatars: round, on the rows and in the pane
 //!
@@ -71,28 +60,27 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{imageops::FilterType, ImageEncoder, RgbaImage};
 use serde::Deserialize;
 use tui_core::{nav::Action, width::width, Canvas, Flow, Image, Pane, Row, Screen, Tick};
 
 use crate::gh::{Fetcher, Got, Maybe, Req, PAGE};
 use crate::menu::{Act, Item, Menu, Writes};
-use crate::nvim::Reader;
 use crate::paint::{idx, BLU, BOLD, DIM, GRY, OFF, RED};
+use crate::readme::ReadmePane;
 
 /// The one host an avatar is fetched from. See the module header.
 const AVATARS: &str = "https://avatars.githubusercontent.com/";
 
 /// How tall the avatar is drawn, in rows.
-const FACE_ROWS: u16 = 6;
+pub(crate) const FACE_ROWS: u16 = 6;
 
 /// The avatar is asked for at this size, and drawn in the pane at it.
-const FACE_PX: u32 = 96;
+pub(crate) const FACE_PX: u32 = 96;
 
 /// How many contributors' avatars are asked for as soon as the list lands,
 /// for their rows. The rest are asked for when the cursor reaches them: a
@@ -112,17 +100,10 @@ const BEAT_MS: u128 = 80;
 /// The cells a row's text has in the list column: its 52, less the room the
 /// brackets move in. Two fewer at eighty columns, which is the narrowest this
 /// is laid out for; under that a row is cut with an ellipsis like any other.
-const LIST: usize = 41;
+pub(crate) const LIST: usize = 41;
 
 /// An icon and the space after it.
 const ICON: usize = 3;
-
-/// The widest the README is set. A longer line is hard to read, and it is
-/// what the reader this hands over to uses as well.
-const READING: usize = 90;
-
-/// How often a Neovim that is still starting is looked in on.
-const STARTING: std::time::Duration = std::time::Duration::from_millis(30);
 
 /// GitHub's grey, for a language linguist gives no colour.
 const NO_COLOUR: [u8; 3] = [0x8b, 0x94, 0x9e];
@@ -157,12 +138,6 @@ pub fn about_req(repo: &str) -> Req {
 pub fn contributors_req(repo: &str) -> Req {
     Req::Json {
         path: format!("repos/{repo}/contributors?per_page={PAGE}"),
-    }
-}
-
-fn readme_req(repo: &str) -> Req {
-    Req::Json {
-        path: format!("repos/{repo}/readme"),
     }
 }
 
@@ -382,67 +357,6 @@ fn parse_info(v: &serde_json::Value) -> Result<Info, serde_json::Error> {
     })
 }
 
-/// The README as GitHub keeps it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Readme {
-    name: String,
-    /// Where it is in the repository: the root, `.github` or `docs`.
-    path: String,
-    text: String,
-}
-
-impl Readme {
-    fn parse(v: &serde_json::Value) -> Result<Self, serde_json::Error> {
-        use serde::de::Error;
-        #[derive(Deserialize)]
-        struct File {
-            name: String,
-            path: String,
-            encoding: String,
-            content: String,
-        }
-        let f = File::deserialize(v)?;
-        // Over a megabyte, GitHub names the file and sends none of it.
-        if f.encoding != "base64" {
-            return Err(Error::custom("too large for GitHub to send"));
-        }
-        let packed: String = f.content.split_whitespace().collect();
-        let bytes = STANDARD.decode(packed).map_err(Error::custom)?;
-        Ok(Self {
-            name: f.name,
-            path: f.path,
-            text: String::from_utf8_lossy(&bytes).into_owned(),
-        })
-    }
-
-    fn is_markdown(&self) -> bool {
-        let name = self.name.to_ascii_lowercase();
-        [".md", ".markdown", ".mdown", ".mkd"]
-            .iter()
-            .any(|e| name.ends_with(e))
-    }
-
-    fn lines(&self, cells: usize) -> Vec<String> {
-        if self.is_markdown() {
-            return crate::markdown::lines(&self.text, cells);
-        }
-        self.text
-            .lines()
-            .map(|l| crate::logs::plain(&l.replace('\t', "    ")))
-            .collect()
-    }
-
-    /// The clone's own copy, when it says the same thing. GitHub's path is an
-    /// answer, so one that would leave the clone is not followed.
-    fn on_disk(&self, clone: &Path) -> Option<PathBuf> {
-        let inside = Path::new(&self.path)
-            .components()
-            .all(|c| matches!(c, Component::Normal(_)));
-        let file = clone.join(&self.path);
-        (inside && std::fs::read(&file).ok()? == self.text.as_bytes()).then_some(file)
-    }
-}
-
 #[derive(Debug, Clone, Deserialize)]
 struct Person {
     login: String,
@@ -458,21 +372,20 @@ impl Person {
         self.kind == "Bot"
     }
 
-    /// Their avatar at the size it is drawn, or nothing for a URL on any
-    /// other host.
     fn face(&self) -> Option<Req> {
-        if !self.avatar_url.starts_with(AVATARS) {
-            return None;
-        }
-        let join = if self.avatar_url.contains('?') {
-            '&'
-        } else {
-            '?'
-        };
-        Some(Req::Image {
-            url: format!("{}{join}s={FACE_PX}", self.avatar_url),
-        })
+        avatar_req(&self.avatar_url)
     }
+}
+
+/// An avatar at the size it is drawn, or nothing for a URL on any other host.
+pub(crate) fn avatar_req(url: &str) -> Option<Req> {
+    if !url.starts_with(AVATARS) {
+        return None;
+    }
+    let join = if url.contains('?') { '&' } else { '?' };
+    Some(Req::Image {
+        url: format!("{url}{join}s={FACE_PX}"),
+    })
 }
 
 /// Where the cursor is. `layout` lists one per row, so the rows and this walk
@@ -509,21 +422,8 @@ pub struct About {
     fetch: Arc<Fetcher>,
     info: Maybe<Info>,
     people: Maybe<Vec<Person>>,
-    /// The clone this was opened from, which may have the README too.
-    clone: PathBuf,
-    /// Asked for by the first pane that shows it. `Got(None)` is a repository
-    /// without one.
-    readme: Maybe<Option<Readme>>,
-    readme_asked: bool,
-    /// The README as drawn, and the width it was drawn for.
-    drawn: Option<(usize, Vec<String>)>,
-    /// The Neovim drawing it, and whether one was tried for this README.
-    reader: Option<Reader>,
-    reader_tried: bool,
-    /// And whether the pane has been told it is ready.
-    reader_ready: bool,
-    /// Whether the pane as last drawn is left to that Neovim.
-    on_canvas: bool,
+    /// The README, asked for by the first pane that shows it.
+    readme: ReadmePane,
     sel: usize,
     status: String,
     epoch_seen: u64,
@@ -544,9 +444,9 @@ pub struct About {
 
 /// One avatar, cut to a circle twice over: for the pane, and in the shape of
 /// a row's picture box.
-struct Face {
-    pane: Arc<Vec<u8>>,
-    row: Option<Arc<Vec<u8>>>,
+pub(crate) struct Face {
+    pub(crate) pane: Arc<Vec<u8>>,
+    pub(crate) row: Option<Arc<Vec<u8>>>,
 }
 
 impl About {
@@ -555,17 +455,10 @@ impl About {
         fetch.request(contributors_req(repo));
         Self {
             repo: repo.to_string(),
-            fetch,
+            fetch: fetch.clone(),
             info: Maybe::Waiting,
             people: Maybe::Waiting,
-            clone: clone.to_path_buf(),
-            readme: Maybe::Waiting,
-            readme_asked: false,
-            drawn: None,
-            reader: None,
-            reader_tried: false,
-            reader_ready: false,
-            on_canvas: false,
+            readme: ReadmePane::new(repo, Some(clone.to_path_buf()), fetch.clone()),
             sel: 0,
             status: String::new(),
             epoch_seen: 0,
@@ -584,24 +477,10 @@ impl About {
         self.people = Maybe::of(self.fetch.get(&contributors_req(&self.repo)), |v| {
             Vec::<Person>::deserialize(v)
         });
-        let readme = match self.fetch.get(&readme_req(&self.repo)) {
-            // The 404 is the README's, unless the repository could not be
-            // read either.
-            Some(Got::Failed(why))
-                if why.contains("HTTP 404") && !matches!(self.info, Maybe::Cannot(_)) =>
-            {
-                Maybe::Got(None)
-            }
-            got => Maybe::of(got, |v| Readme::parse(v).map(Some)),
-        };
-        if readme != self.readme {
-            self.readme = readme;
-            self.drawn = None;
-            self.reader = None;
-            self.reader_tried = false;
-            self.reader_ready = false;
-            self.on_canvas = false;
-        }
+        // The 404 is the README's, unless the repository could not be read
+        // either.
+        let readable = !matches!(self.info, Maybe::Cannot(_));
+        self.readme.sync(readable);
         let rows = tui_core::image::supported();
         let people = match &self.people {
             Maybe::Got(p) => p.clone(),
@@ -633,9 +512,7 @@ impl About {
     fn refresh(&self) {
         self.fetch.refresh(about_req(&self.repo));
         self.fetch.refresh(contributors_req(&self.repo));
-        if self.readme_asked {
-            self.fetch.refresh(readme_req(&self.repo));
-        }
+        self.readme.refresh();
     }
 
     fn layout(&self) -> Vec<At> {
@@ -763,91 +640,6 @@ impl About {
             },
             _ => repo,
         }
-    }
-
-    /// The README, under its name. Asks for it the first time.
-    fn readme_pane(&mut self, cols: u16, rows: u16, lines: &mut Vec<String>) {
-        if !self.readme_asked {
-            self.readme_asked = true;
-            self.fetch.request(readme_req(&self.repo));
-        }
-        let wide = (cols as usize).saturating_sub(2);
-        let name = match &self.readme {
-            Maybe::Got(Some(r)) => crate::logs::plain(&r.path),
-            _ => "README".into(),
-        };
-        lines.push(format!("{GRY}{name}{OFF}"));
-        lines.push(crate::paint::rule(cols));
-        // The two lines above stay, and a column at the edge is left blank.
-        let size = (cols.saturating_sub(1), rows.saturating_sub(2));
-        if let Some(reader) = &mut self.reader {
-            reader.resize(size);
-        } else if !std::mem::replace(&mut self.reader_tried, true) {
-            self.reader = self.readme_file().and_then(|f| Reader::open(f, size));
-        }
-        self.on_canvas = self.reader.as_ref().is_some_and(Reader::ready);
-        if self.on_canvas {
-            return;
-        }
-        match &self.readme {
-            Maybe::Waiting => lines.push(format!("{DIM}asking github\u{2026}{OFF}")),
-            Maybe::Got(None) => lines.push(format!("{DIM}This repository has no README.{OFF}")),
-            Maybe::Cannot(why) => {
-                lines.extend(
-                    wrap(why, wide)
-                        .into_iter()
-                        .map(|l| format!("{RED}{l}{OFF}")),
-                );
-                lines.push(String::new());
-                lines.push(format!("{DIM}r asks again.{OFF}"));
-            }
-            Maybe::Got(Some(r)) => {
-                let cells = wide.min(READING);
-                if self.drawn.as_ref().is_none_or(|(w, _)| *w != cells) {
-                    self.drawn = Some((cells, r.lines(cells)));
-                }
-                if let Some((_, drawn)) = &self.drawn {
-                    lines.extend(drawn.iter().cloned());
-                }
-            }
-        }
-    }
-
-    /// The README as a file for Neovim to open, if it is markdown.
-    fn readme_file(&self) -> Option<PathBuf> {
-        let Maybe::Got(Some(readme)) = &self.readme else {
-            return None;
-        };
-        // A test opens no Neovim, so it leaves no file for one either.
-        if cfg!(test) || !readme.is_markdown() {
-            return None;
-        }
-        readme.on_disk(&self.clone).or_else(|| {
-            let name = format!("{}-readme.md", self.repo.replace('/', "-"));
-            crate::runs::temp(&name, &readme.text)
-        })
-    }
-
-    /// What `v` runs, or why it runs nothing.
-    fn read(&self) -> Result<Vec<String>, String> {
-        let readme = match &self.readme {
-            Maybe::Got(Some(r)) => r,
-            Maybe::Got(None) => return Err("this repository has no README".into()),
-            Maybe::Waiting => return Err("the README is not here yet".into()),
-            Maybe::Cannot(why) => return Err(why.clone()),
-        };
-        // Only with the pane's Neovim ready is it known that there is one.
-        if self.reader.as_ref().is_some_and(Reader::ready) {
-            if let Some(argv) = self
-                .readme_file()
-                .and_then(|f| crate::nvim::full_screen(&f))
-            {
-                return Ok(argv);
-            }
-        }
-        let name = format!("{}-readme", self.repo.replace('/', "-"));
-        crate::runs::pager(&name, &readme.lines(READING).join("\n"))
-            .ok_or_else(|| "could not write the README to a file".to_string())
     }
 
     /// The block counts of the bar as last drawn.
@@ -1026,7 +818,7 @@ fn lit_ms(counts: &[usize]) -> u128 {
 impl Face {
     /// The pane's circle, and the row's when rows can show one. `None` when
     /// the bytes are not a PNG or JPEG this can read.
-    fn cut(bytes: &[u8], rows: bool) -> Option<Self> {
+    pub(crate) fn cut(bytes: &[u8], rows: bool) -> Option<Self> {
         let img = image::load_from_memory(bytes).ok()?.to_rgba8();
         let pane = disc(img.clone(), FACE_PX, FACE_PX)?;
         let row = if rows {
@@ -1081,7 +873,7 @@ pub(crate) fn disc(img: RgbaImage, w: u32, h: u32) -> Option<Vec<u8>> {
 }
 
 /// `text` broken at spaces into lines of at most `width` cells.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(12);
     let mut out = Vec::new();
     let mut line = String::new();
@@ -1195,25 +987,8 @@ impl Screen for About {
             }
             return Tick::Busy;
         }
-        if let Some(reader) = &mut self.reader {
-            // On the screen, what it draws is read by whoever draws it, and
-            // reading it here would leave the loop asleep with it in hand.
-            let gone = if self.on_canvas {
-                reader.gone()
-            } else {
-                !reader.alive()
-            };
-            if gone {
-                self.reader = None;
-                return Tick::Changed;
-            }
-            if !self.on_canvas && !self.reader_ready {
-                if reader.ready() {
-                    self.reader_ready = true;
-                    return Tick::Changed;
-                }
-                return Tick::Wake(STARTING);
-            }
+        if let Some(t) = self.readme.tick() {
+            return t;
         }
         self.fetch.waiting()
     }
@@ -1325,14 +1100,11 @@ impl Screen for About {
     }
 
     fn canvas(&mut self) -> Option<&mut dyn Canvas> {
-        self.reader
-            .as_mut()
-            .filter(|_| self.on_canvas)
-            .and_then(Reader::canvas)
+        self.readme.canvas()
     }
 
     fn pane(&mut self, sel: usize, cols: u16, rows: u16) -> Pane {
-        self.on_canvas = false;
+        self.readme.leave();
         let mut lines = Vec::new();
         let wide = (cols as usize).saturating_sub(2);
         let mut image = None;
@@ -1341,7 +1113,8 @@ impl Screen for About {
             at,
             At::Description | At::Facts | At::Counts | At::Topics | At::People
         ) {
-            self.readme_pane(cols, rows, &mut lines);
+            let absent = ["This repository has no README.".to_string()];
+            self.readme.draw(cols, rows, &absent, &mut lines);
             return Pane { image, lines };
         }
         match (at, self.got_info()) {
@@ -1440,7 +1213,7 @@ impl Screen for About {
                 };
                 Flow::Push(Box::new(menu))
             }
-            (Action::Key('v'), _) => match self.read() {
+            (Action::Key('v'), _) => match self.readme.read("this repository has no README") {
                 Ok(argv) => Flow::Detach(argv),
                 Err(why) => {
                     self.status = why;
@@ -1478,6 +1251,8 @@ impl Screen for About {
 mod tests {
     use super::*;
     use crate::menu::check;
+    use crate::readme::readme_req;
+    use base64::{engine::general_purpose::STANDARD, Engine};
 
     const SLUG: &str = "roest1/dotfiles";
 
@@ -1747,50 +1522,18 @@ mod tests {
             Got::Failed("gh: Not Found (HTTP 404)".into()),
         );
         a.sync();
-        assert!(matches!(a.readme, Maybe::Cannot(_)));
+        assert!(matches!(a.readme.readme, Maybe::Cannot(_)));
     }
 
     /// Opening a repository on another tab must not ask for its README.
     #[test]
     fn the_readme_is_asked_for_by_the_pane_that_shows_it() {
         let mut a = full();
-        assert!(!a.readme_asked);
+        assert!(!a.readme.asked);
         pane_text(&mut a, At::Langs);
-        assert!(!a.readme_asked);
+        assert!(!a.readme.asked);
         pane_text(&mut a, At::Description);
-        assert!(a.readme_asked);
-    }
-
-    #[test]
-    fn a_readme_too_large_to_send_says_so() {
-        let v = serde_json::json!({"name":"README.md","path":"README.md","encoding":"none","content":""});
-        assert!(Readme::parse(&v)
-            .unwrap_err()
-            .to_string()
-            .contains("too large"));
-    }
-
-    /// The clone's file is opened only when it says the same thing, and only
-    /// from inside the clone.
-    #[test]
-    fn the_clones_readme_is_used_when_it_matches() {
-        let dir = std::env::temp_dir().join(format!("github-readme-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("clone")).unwrap();
-        std::fs::write(dir.join("clone/README.md"), "same").unwrap();
-        std::fs::write(dir.join("outside.md"), "same").unwrap();
-        let readme = |path: &str, text: &str| Readme {
-            name: "README.md".into(),
-            path: path.into(),
-            text: text.into(),
-        };
-        let clone = dir.join("clone");
-        assert_eq!(
-            readme("README.md", "same").on_disk(&clone),
-            Some(clone.join("README.md"))
-        );
-        assert_eq!(readme("README.md", "newer").on_disk(&clone), None);
-        assert_eq!(readme("../outside.md", "same").on_disk(&clone), None);
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(a.readme.asked);
     }
 
     #[test]

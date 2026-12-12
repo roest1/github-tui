@@ -24,11 +24,16 @@ shot 14-org-teams
 keys q
 wait Harborworks
 keys ggkl
-wait token scopes
+wait Pair Extraordinaire
 keys j
+wait Harbor engineer
 shot 15-account
 
-keys j
+keys jjjjjjjjj
+wait o opens it on github.com
+shot 24-achievement
+
+keys Gk
 wait What this token may do
 shot 16-token-scopes
 

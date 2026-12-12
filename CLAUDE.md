@@ -17,7 +17,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   requests: filters in a sidebar, the list beside it), `secrets`, `envs`
   (environments, and the reviewer picker), `rules` (the rulesets that apply to a
   branch, read-only), `menu` (a row's actions — the design's three-dots),
-  `user` (the user level — the root, and its Account and Keys tabs), `orgs`
+  `user` (the user level — the root, and its Account and Keys tabs), `readme` (a
+  README in a pane, About's and the profile's), `orgs`
   (the org list and one org's three tabs), `index` (every clone under
   `~/github`, read from disk), `root` (the repo tree — the user level's Repos
   tab), `runs` (the Actions screen), `steps` (one run as a tree), `gh` (the
@@ -92,10 +93,11 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   failing, and refusing. A write has to come out of `y` pressed straight after
   the key that asked; another key or a cursor move has to withdraw it; `l`
   runs and closes nothing; every command names its repository; and a refused
-  screen has to look different from a waiting one and say why. Four lists in
+  screen has to look different from a waiting one and say why. Five lists in
   that file are decisions, each with its reason beside it: `ONE_KEY` (what may
-  run unasked), `CONFIRMED` (every kind of write the crawl saw confirmed, so
-  the rule cannot pass by reaching none), `ASKS_NOTHING` and `NOT_REACHED`. A
+  run unasked), `OPENS_ELSEWHERE` (what `o` may open off github.com),
+  `CONFIRMED` (every kind of write the crawl saw confirmed, so the rule cannot
+  pass by reaching none), `ASKS_NOTHING` and `NOT_REACHED`. A
   new screen needs nothing added; a new write shows up as a diff to
   `CONFIRMED`. Rules 1, 5, 6 and 7 are still each screen's own tests.
 
@@ -149,6 +151,23 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   `shots/bin/nvim` exits at once, so the goldens are the text. What it draws is checked by
   eye, in a real terminal: its picture depends on fonts and versions, and the plugin would
   come off the network.
+
+- **Account is your profile page turned the way About is**, Riley's pick on the
+  design board (2026-12-11): name, bio, links and achievements are the list, the
+  profile README (`login/login`) is the pane, and the token rows stay underneath.
+
+  *Achievements are in no API*, REST or GraphQL, at any scope (checked). They are
+  read off the public profile page (`Req::Page`), so a change to GitHub's markup
+  empties the list: the pane then says the page showed none and that it may have
+  changed, never that there are none. `gh api` sends the token to github.com too,
+  so the page is asked with `-H "Authorization: none"`, which replaces it
+  (checked with `--verbose`). A badge's picture is fetched only from
+  `github.githubassets.com`. The page and the links are asked for when the tab is
+  first drawn, not at startup.
+
+  *`o` on a link opens it off github.com*, the one screen allowed to
+  (`OPENS_ELSEWHERE` in `crawl.rs`): the user typed those links into their own
+  profile. Only http and https (`Link::new`).
 
 - **No README is a 404, and the stand-in says so on purpose.** `ABSENT` in
   `shots/bin/gh` is an answer; `None` is a request nobody wrote an answer for,
