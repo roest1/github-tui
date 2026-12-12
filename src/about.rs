@@ -1,20 +1,29 @@
-//! About: what a repository says about itself.
+//! About: what a repository says about itself, beside its README.
 //!
-//! github.com's right-hand column — description, topics, license, the three
-//! counts, contributors and languages — as one list. The counts appear ONCE,
-//! on a row of their own: github.com draws them twice (the About column and
-//! the Watch/Fork/Star buttons), and here there are no buttons to repeat them.
+//! github.com's front page of a repository, turned around: the right-hand
+//! column (description, license, the counts, topics, languages, contributors)
+//! is the list, and the README is the pane. Riley picked this over the
+//! list-and-details screen before it on 2026-12-11, because the pane repeated
+//! the row and was otherwise empty. Everything is in view without moving: the
+//! whole description, every topic on a line or two, the language bar.
 //!
-//! ## One GraphQL call, plus one REST list
+//! The pane shows the README on every row but two kinds: the languages show
+//! their sizes, and a contributor shows who they are.
 //!
-//! Everything but the contributors comes from a single `gh api graphql`, and
+//! ## One GraphQL call, plus two REST ones
+//!
+//! Everything but the contributors and the README comes from a single `gh api graphql`, and
 //! that is not only fewer round trips: REST's `/languages` hands back bytes per
 //! language with no colours, and the colours ARE the bar. GraphQL carries
 //! linguist's colour on each language node, so the bar here is painted with
-//! exactly what github.com paints it with. GraphQL has no contributors field,
+//! what github.com paints it with, lightened where that would vanish on a dark
+//! terminal (`on_dark`: Lua is navy). GraphQL has no contributors field,
 //! so those are `/contributors` — and that list counts commit authors GitHub
 //! can match to an account, so github.com's sidebar can name more than it
 //! does (it showed `claude` on dotfiles where the API lists two).
+//!
+//! The README is `readme::ReadmePane`, shared with the Account tab, and `v`
+//! opens it on the whole terminal.
 //!
 //! ## Avatars: round, on the rows and in the pane
 //!
@@ -32,7 +41,8 @@
 //!
 //! The ideas site's bar, in cells: block by block, with a beat before each
 //! language, when the cursor arrives at the languages. Unlit blocks are drawn
-//! dim, so the bar never changes length. `tick` asks for a redraw only when
+//! dim, so the bar never changes length. That is the pane's bar; the one in
+//! the list is always whole. `tick` asks for a redraw only when
 //! another block is due, and nothing once the bar is whole.
 //!
 //! The avatar is fetched through `gh api`, which sends the token to GitHub's
@@ -45,29 +55,32 @@
 //! Description and topics are the two things this screen changes, both with
 //! `gh repo edit`, which neither prompts nor confirms — so every item asks
 //! (`Item::confirm`) and the confirm shows the filled command. A description
-//! is edited from what it says now, not retyped from nothing.
+//! is edited from what it says now, not retyped from nothing. `enter` on the
+//! topics opens one menu, to add some or remove any.
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
 use image::{imageops::FilterType, ImageEncoder, RgbaImage};
 use serde::Deserialize;
-use tui_core::{nav::Action, Flow, Image, Pane, Row, Screen, Tick};
+use tui_core::{nav::Action, width::width, Canvas, Flow, Image, Pane, Row, Screen, Tick};
 
 use crate::gh::{Fetcher, Got, Maybe, Req, PAGE};
 use crate::menu::{Act, Item, Menu, Writes};
-use crate::paint::{idx, BOLD, DIM, GRY, OFF, ORG, RED, YEL};
+use crate::paint::{idx, BLU, BOLD, DIM, GRY, OFF, RED};
+use crate::readme::ReadmePane;
 
 /// The one host an avatar is fetched from. See the module header.
 const AVATARS: &str = "https://avatars.githubusercontent.com/";
 
 /// How tall the avatar is drawn, in rows.
-const FACE_ROWS: u16 = 6;
+pub(crate) const FACE_ROWS: u16 = 6;
 
 /// The avatar is asked for at this size, and drawn in the pane at it.
-const FACE_PX: u32 = 96;
+pub(crate) const FACE_PX: u32 = 96;
 
 /// How many contributors' avatars are asked for as soon as the list lands,
 /// for their rows. The rest are asked for when the cursor reaches them: a
@@ -84,6 +97,14 @@ const NEAR_FACES: usize = 20;
 const BLOCK_MS: u128 = 8;
 const BEAT_MS: u128 = 80;
 
+/// The cells a row's text has in the list column: its 52, less the room the
+/// brackets move in. Two fewer at eighty columns, which is the narrowest this
+/// is laid out for; under that a row is cut with an ellipsis like any other.
+pub(crate) const LIST: usize = 41;
+
+/// An icon and the space after it.
+const ICON: usize = 3;
+
 /// GitHub's grey, for a language linguist gives no colour.
 const NO_COLOUR: [u8; 3] = [0x8b, 0x94, 0x9e];
 
@@ -91,7 +112,8 @@ const NO_COLOUR: [u8; 3] = [0x8b, 0x94, 0x9e];
 /// cap at twenty per repository, so `first: 20` is all of them.
 const QUERY: &str = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){\
 description isFork isArchived visibility viewerPermission \
-stargazerCount forkCount watchers{totalCount} licenseInfo{name spdxId} \
+stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} \
+pushedAt defaultBranchRef{name} latestRelease{tagName} \
 repositoryTopics(first:20){nodes{topic{name}}} \
 languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}";
 
@@ -134,9 +156,14 @@ struct Count {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct License {
-    name: String,
     #[serde(default)]
     spdx_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Release {
+    tag_name: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -191,6 +218,13 @@ struct Info {
     watchers: Count,
     #[serde(default)]
     license_info: Option<License>,
+    /// Absent on a repository nothing was ever pushed to, as is the branch.
+    #[serde(default)]
+    pushed_at: Option<String>,
+    #[serde(default)]
+    default_branch_ref: Option<Named>,
+    #[serde(default)]
+    latest_release: Option<Release>,
     repository_topics: Topics,
     #[serde(default)]
     languages: Option<Langs>,
@@ -215,6 +249,88 @@ impl Info {
 
     fn lang_total(&self) -> u64 {
         self.languages.as_ref().map_or(0, |l| l.total_size)
+    }
+
+    /// Visibility, license, and the default branch with when it was last
+    /// pushed to. GitHub does not say which license it is for one it cannot
+    /// match, only that there is a file.
+    fn facts(&self) -> String {
+        let seen = self.visibility.to_lowercase();
+        let mut parts = vec![format!(
+            "{}{seen}{}",
+            if seen == "public" { "\u{1f30e} " } else { "" },
+            if self.is_fork { " fork" } else { "" },
+        )];
+        let license = match &self.license_info {
+            Some(l) => match l.spdx_id.as_deref() {
+                Some(id) if id != "NOASSERTION" => id,
+                _ => "other license",
+            },
+            None => "no license",
+        };
+        parts.push(format!("\u{1f4dc} {license}"));
+        if let Some(b) = &self.default_branch_ref {
+            let age = self
+                .pushed_at
+                .as_deref()
+                .and_then(crate::time::epoch)
+                .map(
+                    |at| match crate::time::age(crate::time::now() - at).as_str() {
+                        "now" => " \u{b7} now".to_string(),
+                        age => format!(" \u{b7} {age} ago"),
+                    },
+                );
+            parts.push(format!("\u{1f33f} {}{}", b.name, age.unwrap_or_default()));
+        }
+        spaced(&parts)
+    }
+
+    fn counts(&self) -> String {
+        let mut parts = vec![
+            format!("\u{2b50} {}", compact(self.stargazer_count)),
+            format!("\u{1f440} {}", compact(self.watchers.total_count)),
+            format!("\u{1f374} {}", compact(self.fork_count)),
+        ];
+        if let Some(r) = &self.latest_release {
+            parts.push(r.tag_name.clone());
+        }
+        spaced(&parts)
+    }
+
+    /// The description, broken to the list's width, or that there is none.
+    fn description_lines(&self) -> Vec<String> {
+        match self.description() {
+            Some(d) => wrap(d, LIST),
+            None => vec!["no description".into()],
+        }
+    }
+
+    fn topic_lines(&self) -> Vec<String> {
+        match self.topics() {
+            t if t.is_empty() => vec!["no topics".into()],
+            t => flow(&t, "  ", LIST - ICON),
+        }
+    }
+
+    /// The biggest languages with their shares, on two lines at most. The
+    /// pane has all of them.
+    fn legend(&self) -> Vec<String> {
+        let named: Vec<String> = self
+            .langs()
+            .iter()
+            .map(|l| {
+                let [r, g, b] = colour(l);
+                format!(
+                    "\x1b[38;2;{r};{g};{b}m\u{25cf}{OFF} {} {GRY}{}{OFF}",
+                    l.node.name,
+                    share(l.size, self.lang_total())
+                )
+            })
+            .collect();
+        let named: Vec<&str> = named.iter().map(String::as_str).collect();
+        let mut lines = flow(&named, "   ", LIST - ICON);
+        lines.truncate(2);
+        lines
     }
 
     /// Whether `gh repo edit` will be allowed. Admin and maintain may change
@@ -256,21 +372,20 @@ impl Person {
         self.kind == "Bot"
     }
 
-    /// Their avatar at the size it is drawn, or nothing for a URL on any
-    /// other host.
     fn face(&self) -> Option<Req> {
-        if !self.avatar_url.starts_with(AVATARS) {
-            return None;
-        }
-        let join = if self.avatar_url.contains('?') {
-            '&'
-        } else {
-            '?'
-        };
-        Some(Req::Image {
-            url: format!("{}{join}s={FACE_PX}", self.avatar_url),
-        })
+        avatar_req(&self.avatar_url)
     }
+}
+
+/// An avatar at the size it is drawn, or nothing for a URL on any other host.
+pub(crate) fn avatar_req(url: &str) -> Option<Req> {
+    if !url.starts_with(AVATARS) {
+        return None;
+    }
+    let join = if url.contains('?') { '&' } else { '?' };
+    Some(Req::Image {
+        url: format!("{url}{join}s={FACE_PX}"),
+    })
 }
 
 /// Where the cursor is. `layout` lists one per row, so the rows and this walk
@@ -282,17 +397,24 @@ enum At {
     /// The About call is out, or failed: one row says which.
     Waiting,
     Description,
-    License,
+    Facts,
     Counts,
     Topics,
-    Topic(usize),
-    AddTopic,
     Langs,
-    Lang(usize),
     People,
     Person(usize),
     /// The contributors list is out, failed, or empty: one row says which.
     PeopleNote,
+    /// The rest of what the row above says, from its second line. Drawn, and
+    /// never landed on.
+    More(More, usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum More {
+    Description,
+    Topics,
+    Legend,
 }
 
 pub struct About {
@@ -300,9 +422,8 @@ pub struct About {
     fetch: Arc<Fetcher>,
     info: Maybe<Info>,
     people: Maybe<Vec<Person>>,
-    topics_open: bool,
-    langs_open: bool,
-    people_open: bool,
+    /// The README, asked for by the first pane that shows it.
+    readme: ReadmePane,
     sel: usize,
     status: String,
     epoch_seen: u64,
@@ -323,23 +444,21 @@ pub struct About {
 
 /// One avatar, cut to a circle twice over: for the pane, and in the shape of
 /// a row's picture box.
-struct Face {
-    pane: Arc<Vec<u8>>,
-    row: Option<Arc<Vec<u8>>>,
+pub(crate) struct Face {
+    pub(crate) pane: Arc<Vec<u8>>,
+    pub(crate) row: Option<Arc<Vec<u8>>>,
 }
 
 impl About {
-    pub fn open(repo: &str, fetch: Arc<Fetcher>) -> Self {
+    pub fn open(repo: &str, clone: &Path, fetch: Arc<Fetcher>) -> Self {
         fetch.request(about_req(repo));
         fetch.request(contributors_req(repo));
         Self {
             repo: repo.to_string(),
-            fetch,
+            fetch: fetch.clone(),
             info: Maybe::Waiting,
             people: Maybe::Waiting,
-            topics_open: true,
-            langs_open: true,
-            people_open: true,
+            readme: ReadmePane::new(repo, Some(clone.to_path_buf()), fetch.clone()),
             sel: 0,
             status: String::new(),
             epoch_seen: 0,
@@ -358,6 +477,10 @@ impl About {
         self.people = Maybe::of(self.fetch.get(&contributors_req(&self.repo)), |v| {
             Vec::<Person>::deserialize(v)
         });
+        // The 404 is the README's, unless the repository could not be read
+        // either.
+        let readable = !matches!(self.info, Maybe::Cannot(_));
+        self.readme.sync(readable);
         let rows = tui_core::image::supported();
         let people = match &self.people {
             Maybe::Got(p) => p.clone(),
@@ -389,58 +512,33 @@ impl About {
     fn refresh(&self) {
         self.fetch.refresh(about_req(&self.repo));
         self.fetch.refresh(contributors_req(&self.repo));
+        self.readme.refresh();
     }
 
     fn layout(&self) -> Vec<At> {
         let mut v = Vec::new();
         match &self.info {
             Maybe::Got(info) => {
-                v.extend([
-                    At::Description,
-                    At::License,
-                    At::Counts,
-                    At::Nothing,
-                    At::Topics,
-                ]);
-                if self.topics_open {
-                    v.extend((0..info.topics().len()).map(At::Topic));
-                    if info.can_edit() {
-                        v.push(At::AddTopic);
-                    }
-                }
+                let more = |what, lines: usize| (1..lines).map(move |n| At::More(what, n));
+                v.push(At::Description);
+                v.extend(more(More::Description, info.description_lines().len()));
+                v.extend([At::Nothing, At::Facts, At::Counts, At::Nothing, At::Topics]);
+                v.extend(more(More::Topics, info.topic_lines().len()));
                 v.extend([At::Nothing, At::Langs]);
-                if self.langs_open {
-                    v.extend((0..info.langs().len()).map(At::Lang));
-                }
+                v.extend((0..info.legend().len()).map(|n| At::More(More::Legend, n)));
             }
             _ => v.push(At::Waiting),
         }
         v.extend([At::Nothing, At::People]);
-        if self.people_open {
-            match &self.people {
-                Maybe::Got(list) if !list.is_empty() => v.extend((0..list.len()).map(At::Person)),
-                _ => v.push(At::PeopleNote),
-            }
+        match &self.people {
+            Maybe::Got(list) if !list.is_empty() => v.extend((0..list.len()).map(At::Person)),
+            _ => v.push(At::PeopleNote),
         }
         v
     }
 
     fn at(&self, sel: usize) -> At {
         self.layout().get(sel).copied().unwrap_or(At::Nothing)
-    }
-
-    /// Whether the group `at` sits in is open, for the keys that change it.
-    fn open_flag(&mut self, at: At) -> Option<&mut bool> {
-        match at {
-            At::Topics | At::Topic(_) | At::AddTopic => Some(&mut self.topics_open),
-            At::Langs | At::Lang(_) => Some(&mut self.langs_open),
-            At::People | At::Person(_) | At::PeopleNote => Some(&mut self.people_open),
-            _ => None,
-        }
-    }
-
-    fn row_of(&self, at: At) -> usize {
-        self.layout().iter().position(|a| *a == at).unwrap_or(0)
     }
 
     fn got_info(&self) -> Option<&Info> {
@@ -501,18 +599,9 @@ impl About {
         Menu::new("description", &self.repo, items).marks(&self.writes)
     }
 
-    fn topic_menu(&self, topic: &str) -> Menu {
-        let items = vec![Item::new(
-            "Remove topic",
-            "gh repo edit --remove-topic",
-            Act::Run(self.edit("--remove-topic", topic)),
-        )
-        .confirm()];
-        Menu::new("topic", topic, items).marks(&self.writes)
-    }
-
-    fn add_topic_menu(&self) -> Menu {
-        let items = vec![Item::new(
+    /// Add some, or remove any: one menu for the one row the topics have.
+    fn topics_menu(&self, info: &Info) -> Menu {
+        let mut items = vec![Item::new(
             "Add topics",
             "gh repo edit --add-topic",
             Act::Prompt {
@@ -527,6 +616,14 @@ impl About {
             "characters, at most 20 on a repository. GitHub",
             "refuses anything else, and gh says so.",
         ])];
+        items.extend(info.topics().into_iter().map(|topic| {
+            Item::new(
+                format!("Remove {topic}"),
+                "gh repo edit --remove-topic",
+                Act::Run(self.edit("--remove-topic", topic)),
+            )
+            .confirm()
+        }));
         Menu::new("topics", &self.repo, items).marks(&self.writes)
     }
 
@@ -535,14 +632,6 @@ impl About {
     fn url(&self, sel: usize) -> String {
         let repo = format!("https://github.com/{}", self.repo);
         match self.at(sel) {
-            At::Topic(i) => self
-                .got_info()
-                .and_then(|info| {
-                    info.topics()
-                        .get(i)
-                        .map(|t| format!("https://github.com/topics/{t}"))
-                })
-                .unwrap_or(repo),
             At::People => format!("{repo}/graphs/contributors"),
             At::Person(i) => match self.got_people().get(i) {
                 Some(p) if p.is_bot() => repo,
@@ -553,8 +642,6 @@ impl About {
         }
     }
 
-    /// How many of the bar's blocks are lit: all of them, unless it is
-    /// lighting. Remembers what it said, for `tick` to compare against.
     /// The block counts of the bar as last drawn.
     fn bar_counts(&self) -> Vec<usize> {
         let sizes: Vec<u64> = self
@@ -564,6 +651,8 @@ impl About {
         blocks(&sizes, self.bar_cells.get())
     }
 
+    /// How many of the bar's blocks are lit: all of them, unless it is
+    /// lighting.
     fn lit(&self, counts: &[usize]) -> usize {
         let all = counts.iter().sum();
         match self.bar_from {
@@ -572,7 +661,7 @@ impl About {
         }
     }
 
-    fn lang_pane(&self, info: &Info, cols: u16, mine: Option<usize>, lines: &mut Vec<String>) {
+    fn lang_pane(&self, info: &Info, cols: u16, lines: &mut Vec<String>) {
         let langs = info.langs();
         let total = info.lang_total();
         let width = (cols as usize).saturating_sub(4).clamp(8, 60);
@@ -590,27 +679,16 @@ impl About {
             let on = lit > before || counts[i] == 0 && lit >= before;
             before += counts[i];
             let pct = share(l.size, total);
-            let name = if Some(i) == mine {
-                format!("{BOLD}{}{OFF}", l.node.name)
-            } else {
-                l.node.name.clone()
-            };
+            let name = &l.node.name;
+            let size = kib(l.size);
             if on {
                 let [r, g, b] = colour(l);
                 lines.push(format!(
-                    "\x1b[38;2;{r};{g};{b}m\u{25cf}{OFF} {name} {GRY}{pct}{OFF}"
+                    "\x1b[38;2;{r};{g};{b}m\u{25cf}{OFF} {name} {GRY}{pct}{OFF} {DIM}{size}{OFF}"
                 ));
             } else {
-                lines.push(format!("{UNLIT}\u{25cf} {name} {pct}{OFF}"));
+                lines.push(format!("{UNLIT}\u{25cf} {name} {pct} {size}{OFF}"));
             }
-        }
-        if let Some(i) = mine {
-            lines.push(String::new());
-            lines.push(format!(
-                "{DIM}{} of {} bytes linguist counted{OFF}",
-                kib(langs[i].size),
-                kib(total)
-            ));
         }
     }
 }
@@ -675,7 +753,18 @@ fn hex(s: &str) -> Option<[u8; 3]> {
 }
 
 fn colour(l: &LangEdge) -> [u8; 3] {
-    l.node.color.as_deref().and_then(hex).unwrap_or(NO_COLOUR)
+    on_dark(l.node.color.as_deref().and_then(hex).unwrap_or(NO_COLOUR))
+}
+
+/// A colour light enough to see on a dark terminal, moved towards white only
+/// as far as it needs. github.com's own page is white by default, and
+/// linguist's colours are picked for it: Lua is navy.
+fn on_dark(mut rgb: [u8; 3]) -> [u8; 3] {
+    let seen = |[r, g, b]: [u8; 3]| (2126 * r as u32 + 7152 * g as u32 + 722 * b as u32) / 10_000;
+    while seen(rgb) < 90 {
+        rgb = rgb.map(|c| c.saturating_add((255 - c) / 8 + 1));
+    }
+    rgb
 }
 
 /// A block not lit yet: there, so the bar's length never changes, and dim.
@@ -729,7 +818,7 @@ fn lit_ms(counts: &[usize]) -> u128 {
 impl Face {
     /// The pane's circle, and the row's when rows can show one. `None` when
     /// the bytes are not a PNG or JPEG this can read.
-    fn cut(bytes: &[u8], rows: bool) -> Option<Self> {
+    pub(crate) fn cut(bytes: &[u8], rows: bool) -> Option<Self> {
         let img = image::load_from_memory(bytes).ok()?.to_rgba8();
         let pane = disc(img.clone(), FACE_PX, FACE_PX)?;
         let row = if rows {
@@ -783,33 +872,8 @@ pub(crate) fn disc(img: RgbaImage, w: u32, h: u32) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The nearest xterm-256 colour, for a `Row::badge`, which takes an index.
-pub(crate) fn nearest_256([r, g, b]: [u8; 3]) -> u8 {
-    const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
-    let near = |c: u8| {
-        (0..6)
-            .min_by_key(|&i| (LEVELS[i] as i32 - c as i32).abs())
-            .unwrap_or(0)
-    };
-    let dist = |[a, b2, c]: [u8; 3]| {
-        let d = |x: u8, y: u8| (x as i32 - y as i32).pow(2);
-        d(a, r) + d(b2, g) + d(c, b)
-    };
-    let (ri, gi, bi) = (near(r), near(g), near(b));
-    let cube = [LEVELS[ri], LEVELS[gi], LEVELS[bi]];
-    let cube_idx = 16 + 36 * ri as u8 + 6 * gi as u8 + bi as u8;
-    let avg = (r as u32 + g as u32 + b as u32) / 3;
-    let step = ((avg.saturating_sub(8)) / 10).min(23) as u8;
-    let grey = 8 + 10 * step;
-    if dist([grey, grey, grey]) < dist(cube) {
-        232 + step
-    } else {
-        cube_idx
-    }
-}
-
 /// `text` broken at spaces into lines of at most `width` cells.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(12);
     let mut out = Vec::new();
     let mut line = String::new();
@@ -828,6 +892,31 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
         out.push(line);
     }
     out
+}
+
+/// `parts` on one row, three spaces apart, or two where three do not fit.
+fn spaced(parts: &[String]) -> String {
+    let wide = parts.join("   ");
+    if width(&wide) <= LIST {
+        wide
+    } else {
+        parts.join("  ")
+    }
+}
+
+/// `parts` in order on as many lines of `cells` as they take, none split.
+fn flow(parts: &[&str], between: &str, cells: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for part in parts {
+        match lines.last_mut() {
+            Some(l) if width(l) + width(between) + width(part) <= cells => {
+                l.push_str(between);
+                l.push_str(part);
+            }
+            _ => lines.push(part.to_string()),
+        }
+    }
+    lines
 }
 
 fn plural(n: u64, one: &str, many: &str) -> String {
@@ -849,10 +938,9 @@ impl Screen for About {
     }
 
     /// Arriving at the languages from anywhere else lights the bar from
-    /// nothing, as the ideas site does when its view arrives. Moving between
-    /// languages does not start it again, and leaving stops it.
+    /// nothing, as the ideas site does when its view arrives. Leaving stops it.
     fn focus(&mut self, sel: usize) {
-        let langs = |a: At| matches!(a, At::Langs | At::Lang(_));
+        let langs = |a: At| a == At::Langs;
         match (langs(self.at(self.sel)), langs(self.at(sel))) {
             (false, true) => {
                 self.bar_from = Some(Instant::now());
@@ -899,23 +987,31 @@ impl Screen for About {
             }
             return Tick::Busy;
         }
+        if let Some(t) = self.readme.tick() {
+            return t;
+        }
         self.fetch.waiting()
     }
 
     fn rows(&mut self) -> Vec<Row> {
         let info = self.got_info();
         let people = self.got_people();
-        let group = |label: String, open: bool, detail: String| {
-            let mut r = Row::leaf(label);
-            r.group = true;
-            r.expanded = open;
-            r.detail(detail)
+        // The second line on of something, under where its first one began.
+        let more = |lines: Vec<String>, n: usize, indent: usize| {
+            let mut r = Row::leaf(format!("{}{}", " ".repeat(indent), lines[n]));
+            r.selectable = false;
+            r
         };
-        let child = |label: &str| {
+        let child = |label: String| {
             let mut r = Row::leaf(label);
             r.depth = 1;
             r
         };
+        // Wide enough for `dependabot[bot]`, so the commits are a column.
+        let names = people.iter().map(|p| width(&p.login)).max().unwrap_or(0);
+        let names = names.min(15);
+        let commits = people.iter().map(|p| width(&compact(p.contributions)));
+        let commits = commits.max().unwrap_or(0);
         self.layout()
             .into_iter()
             .map(|at| match (at, info) {
@@ -927,68 +1023,56 @@ impl Screen for About {
                     _ => Row::leaf("asking github\u{2026}"),
                 },
                 (At::Description, Some(i)) => {
-                    let r = Row::leaf("\u{1f4dd} description");
-                    match i.description() {
-                        Some(d) => r.detail(d.to_string()),
-                        None => r.detail("none"),
+                    Row::leaf(format!("{BOLD}{}{OFF}", i.description_lines()[0]))
+                }
+                (At::More(More::Description, n), Some(i)) => {
+                    let bold = |l| format!("{BOLD}{l}{OFF}");
+                    more(i.description_lines().into_iter().map(bold).collect(), n, 0)
+                }
+                (At::Facts, Some(i)) => Row::leaf(i.facts()),
+                (At::Counts, Some(i)) => {
+                    let r = Row::leaf(i.counts());
+                    if i.is_archived {
+                        r.badged("archived", idx::YEL)
+                    } else {
+                        r
                     }
                 }
-                (At::License, Some(i)) => Row::leaf("\u{1f4dc} license").detail(
-                    i.license_info
-                        .as_ref()
-                        .map_or("none".to_string(), |l| l.name.clone()),
-                ),
-                (At::Counts, Some(i)) => Row::leaf(format!(
-                    "\u{2b50} {} \u{b7} \u{1f440} {} watching \u{b7} \u{1f374} {}",
-                    plural(i.stargazer_count, "star", "stars"),
-                    compact(i.watchers.total_count),
-                    plural(i.fork_count, "fork", "forks"),
-                )),
-                (At::Topics, Some(i)) => group(
-                    "\u{1f516} topics".into(),
-                    self.topics_open,
-                    match i.topics().len() {
-                        0 => "none".into(),
-                        n => n.to_string(),
-                    },
-                ),
-                (At::Topic(t), Some(i)) => child(i.topics()[t]),
-                (At::AddTopic, _) => child("+ add topic").detail("gh repo edit --add-topic"),
-                (At::Langs, Some(i)) => group(
-                    "\u{1f9ec} languages".into(),
-                    self.langs_open,
-                    match i.langs() {
-                        [] => "none detected".into(),
-                        ls => ls
-                            .iter()
-                            .take(3)
-                            .map(|l| format!("{} {}", l.node.name, share(l.size, i.lang_total())))
-                            .collect::<Vec<_>>()
-                            .join(" \u{b7} "),
-                    },
-                ),
-                (At::Lang(l), Some(i)) => {
-                    let lang = &i.langs()[l];
-                    child(&lang.node.name)
-                        .detail(share(lang.size, i.lang_total()))
-                        .badged("\u{25cf}", nearest_256(colour(lang)))
+                (At::Topics, Some(i)) => {
+                    Row::leaf(format!("\u{1f516} {BLU}{}{OFF}", i.topic_lines()[0]))
                 }
-                (At::People, _) => group(
-                    "\u{1f465} contributors".into(),
-                    self.people_open,
+                (At::More(More::Topics, n), Some(i)) => {
+                    let blue = |l| format!("{BLU}{l}{OFF}");
+                    more(i.topic_lines().into_iter().map(blue).collect(), n, ICON)
+                }
+                (At::Langs, Some(i)) => {
+                    let sizes: Vec<u64> = i.langs().iter().map(|l| l.size).collect();
+                    let counts = blocks(&sizes, LIST - ICON);
+                    Row::leaf(if sizes.is_empty() {
+                        "\u{1f9ec} no languages detected".into()
+                    } else {
+                        format!("\u{1f9ec} {}", bar(i.langs(), &counts, LIST))
+                    })
+                }
+                (At::More(More::Legend, n), Some(i)) => more(i.legend(), n, ICON),
+                (At::People, _) => Row::leaf(format!(
+                    "\u{1f465} {}",
                     match &self.people {
-                        Maybe::Got(p) if p.len() >= PAGE => format!("{PAGE}+"),
-                        Maybe::Got(p) => p.len().to_string(),
-                        Maybe::Waiting => "asking github\u{2026}".into(),
-                        Maybe::Cannot(_) => "unreadable".into(),
-                    },
-                ),
+                        Maybe::Got(p) if p.len() >= PAGE => format!("first {PAGE} contributors"),
+                        Maybe::Got(p) => plural(p.len() as u64, "contributor", "contributors"),
+                        _ => "contributors".into(),
+                    }
+                )),
                 (At::Person(p), _) => {
                     let person = &people[p];
-                    let mut r = child(&person.login).detail(plural(
-                        person.contributions,
-                        "commit",
-                        "commits",
+                    let mut r = child(tui_core::width::pad(&person.login, names)).detail(format!(
+                        "{:>commits$} {}",
+                        compact(person.contributions),
+                        if person.contributions == 1 {
+                            "commit"
+                        } else {
+                            "commits"
+                        }
                     ));
                     let face = self.faces.get(&person.login).and_then(|f| f.row.clone());
                     if let Some(png) = face.or_else(|| self.no_face.clone()) {
@@ -1001,13 +1085,12 @@ impl Screen for About {
                     }
                 }
                 (At::PeopleNote, _) => match &self.people {
-                    Maybe::Cannot(why) => child("could not list contributors")
+                    Maybe::Cannot(why) => child("could not list contributors".into())
                         .detail(why.clone())
                         .badged("!", idx::RED),
-                    Maybe::Waiting => child("asking github\u{2026}"),
-                    Maybe::Got(_) => {
-                        child("no contributors yet").detail("no commits on the default branch")
-                    }
+                    Maybe::Waiting => child("asking github\u{2026}".into()),
+                    Maybe::Got(_) => child("no contributors yet".into())
+                        .detail("no commits on the default branch"),
                 },
                 // A row that needs the About answer, without one: unreachable,
                 // because `layout` only lists them once it is here.
@@ -1016,22 +1099,24 @@ impl Screen for About {
             .collect()
     }
 
-    fn pane(&mut self, sel: usize, cols: u16, _rows: u16) -> Pane {
+    fn canvas(&mut self) -> Option<&mut dyn Canvas> {
+        self.readme.canvas()
+    }
+
+    fn pane(&mut self, sel: usize, cols: u16, rows: u16) -> Pane {
+        self.readme.leave();
         let mut lines = Vec::new();
         let wide = (cols as usize).saturating_sub(2);
         let mut image = None;
         let at = self.at(sel);
-        let can_edit = self.got_info().is_some_and(Info::can_edit);
-        let edit_hint = |lines: &mut Vec<String>, what: &str| {
-            lines.push(String::new());
-            if can_edit {
-                lines.push(format!("{DIM}enter {what}{OFF}"));
-            } else {
-                lines.push(format!(
-                    "{DIM}Changing it needs admin or maintain on the repository.{OFF}"
-                ));
-            }
-        };
+        if matches!(
+            at,
+            At::Description | At::Facts | At::Counts | At::Topics | At::People
+        ) {
+            let absent = ["This repository has no README.".to_string()];
+            self.readme.draw(cols, rows, &absent, &mut lines);
+            return Pane { image, lines };
+        }
         match (at, self.got_info()) {
             (At::Nothing, _) => {}
             (At::Waiting, _) => match &self.info {
@@ -1048,120 +1133,13 @@ impl Screen for About {
                 }
                 _ => lines.push(format!("{DIM}asking github\u{2026}{OFF}")),
             },
-            (At::Description, Some(i)) => {
-                lines.push(format!("{BOLD}{}{OFF}", self.repo));
-                let mut facts = vec![i.visibility.to_lowercase()];
-                if i.is_fork {
-                    facts.push("fork".into());
-                }
-                if i.is_archived {
-                    facts.push(format!("{YEL}archived{GRY}"));
-                }
-                lines.push(format!("{GRY}{}{OFF}", facts.join(" \u{b7} ")));
-                lines.push(crate::paint::rule(cols));
-                match i.description() {
-                    Some(d) => lines.extend(wrap(d, wide)),
-                    None => lines.push(format!("{DIM}No description.{OFF}")),
-                }
-                edit_hint(&mut lines, "edits or clears it");
-            }
-            (At::License, Some(i)) => {
-                lines.push(format!("{BOLD}license{OFF}"));
-                lines.push(crate::paint::rule(cols));
-                match &i.license_info {
-                    Some(l) => {
-                        lines.push(l.name.clone());
-                        if let Some(id) = l.spdx_id.as_deref().filter(|id| *id != "NOASSERTION") {
-                            lines.push(format!("{GRY}SPDX {id}{OFF}"));
-                        }
-                    }
-                    None => {
-                        lines.push("No license file GitHub recognizes.".into());
-                        lines.push(String::new());
-                        lines.push(format!(
-                            "{DIM}Without one, the default is all rights reserved.{OFF}"
-                        ));
-                    }
-                }
-            }
-            (At::Counts, Some(i)) => {
-                lines.push(format!("{BOLD}stars, watchers, forks{OFF}"));
-                lines.push(crate::paint::rule(cols));
-                lines.push(format!(
-                    "\u{2b50} {}",
-                    plural(i.stargazer_count, "star", "stars")
-                ));
-                lines.push(format!("\u{1f440} {} watching", i.watchers.total_count));
-                lines.push(format!(
-                    "\u{1f374} {}",
-                    plural(i.fork_count, "fork", "forks")
-                ));
-                lines.push(String::new());
-                lines.push(format!(
-                    "{DIM}Watching is who gets notified of everything{OFF}"
-                ));
-                lines.push(format!(
-                    "{DIM}here, which is not the same as starring it.{OFF}"
-                ));
-            }
-            (At::Topics, Some(i)) => {
-                lines.push(format!("{BOLD}topics{OFF}"));
-                lines.push(crate::paint::rule(cols));
-                match i.topics() {
-                    t if t.is_empty() => lines.push(format!("{DIM}None yet.{OFF}")),
-                    t => lines.extend(
-                        wrap(&t.join("  "), wide)
-                            .into_iter()
-                            .map(|l| format!("{ORG}{l}{OFF}")),
-                    ),
-                }
-                lines.push(String::new());
-                lines.push(format!(
-                    "{DIM}What github.com's search and topic pages{OFF}"
-                ));
-                lines.push(format!("{DIM}file the repository under.{OFF}"));
-            }
-            (At::Topic(t), Some(i)) => {
-                let topic = i.topics()[t];
-                lines.push(format!("{BOLD}{ORG}{topic}{OFF}"));
-                lines.push(format!("{GRY}https://github.com/topics/{topic}{OFF}"));
-                lines.push(crate::paint::rule(cols));
-                edit_hint(&mut lines, "removes it");
-            }
-            (At::AddTopic, _) => {
-                lines.push(format!("{BOLD}a new topic{OFF}"));
-                lines.push(crate::paint::rule(cols));
-                lines.push(format!(
-                    "{DIM}enter asks for it, then confirms the command.{OFF}"
-                ));
-                lines.push(format!("{DIM}Several at once, separated by commas.{OFF}"));
-            }
             (At::Langs, Some(i)) => {
                 lines.push(format!("{BOLD}languages{OFF}"));
                 lines.push(crate::paint::rule(cols));
                 if i.langs().is_empty() {
                     lines.push(format!("{DIM}No code linguist recognizes.{OFF}"));
                 } else {
-                    self.lang_pane(i, cols, None, &mut lines);
-                }
-            }
-            (At::Lang(l), Some(i)) => {
-                lines.push(format!("{BOLD}{}{OFF}", i.langs()[l].node.name));
-                lines.push(crate::paint::rule(cols));
-                self.lang_pane(i, cols, Some(l), &mut lines);
-            }
-            (At::People, _) => {
-                lines.push(format!("{BOLD}contributors{OFF}"));
-                lines.push(crate::paint::rule(cols));
-                lines.push(format!("{DIM}Commit authors GitHub can match to an{OFF}"));
-                lines.push(format!(
-                    "{DIM}account, most commits first. github.com's{OFF}"
-                ));
-                lines.push(format!("{DIM}sidebar can name more: it also counts{OFF}"));
-                lines.push(format!("{DIM}co-authors this list does not.{OFF}"));
-                if matches!(&self.people, Maybe::Got(p) if p.len() >= PAGE) {
-                    lines.push(String::new());
-                    lines.push(format!("{YEL}Only the first {PAGE} are listed.{OFF}"));
+                    self.lang_pane(i, cols, &mut lines);
                 }
             }
             (At::Person(p), _) => {
@@ -1207,11 +1185,7 @@ impl Screen for About {
                     Maybe::Got(_) => lines.push(format!("{DIM}No commits yet.{OFF}")),
                 }
             }
-            (_, None) => {}
-        }
-        if !self.status.is_empty() {
-            lines.push(String::new());
-            lines.push(format!("{ORG}{}{OFF}", self.status));
+            _ => {}
         }
         Pane { image, lines }
     }
@@ -1219,42 +1193,8 @@ impl Screen for About {
     fn on_action(&mut self, action: Action, sel: usize) -> Flow {
         self.status.clear();
         let at = self.at(sel);
-        let head = match at {
-            At::Topic(_) | At::AddTopic => Some(At::Topics),
-            At::Lang(_) => Some(At::Langs),
-            At::Person(_) | At::PeopleNote => Some(At::People),
-            _ => None,
-        };
-        let editable = matches!(at, At::Description | At::Topic(_) | At::AddTopic);
+        let editable = matches!(at, At::Description | At::Topics);
         match (action, at) {
-            (Action::Activate, At::Topics | At::Langs | At::People) => {
-                if let Some(o) = self.open_flag(at) {
-                    *o = !*o;
-                }
-                Flow::Dirty
-            }
-            (Action::Open, At::Topics | At::Langs | At::People) => match self.open_flag(at) {
-                Some(o) if !*o => {
-                    *o = true;
-                    Flow::Dirty
-                }
-                _ => Flow::Continue,
-            },
-            (Action::Close, At::Topics | At::Langs | At::People) => {
-                if let Some(o) = self.open_flag(at) {
-                    *o = false;
-                }
-                Flow::Dirty
-            }
-            // The rows under the cursor are about to go: it moves to their
-            // heading rather than onto whatever slides up into its place.
-            (Action::Close, _) if head.is_some() => {
-                if let Some(o) = self.open_flag(at) {
-                    *o = false;
-                }
-                self.sel = self.row_of(head.unwrap_or(At::Nothing));
-                Flow::Retarget
-            }
             (Action::Activate, _) if editable => {
                 match self.got_info().map(Info::can_edit) {
                     None => return Flow::Continue,
@@ -1269,11 +1209,17 @@ impl Screen for About {
                 };
                 let menu = match at {
                     At::Description => self.description_menu(info),
-                    At::Topic(t) => self.topic_menu(info.topics()[t]),
-                    _ => self.add_topic_menu(),
+                    _ => self.topics_menu(info),
                 };
                 Flow::Push(Box::new(menu))
             }
+            (Action::Key('v'), _) => match self.readme.read("this repository has no README") {
+                Ok(argv) => Flow::Detach(argv),
+                Err(why) => {
+                    self.status = why;
+                    Flow::Dirty
+                }
+            },
             (Action::Key('o'), _) => {
                 self.status = crate::browse(&self.url(sel));
                 Flow::Dirty
@@ -1292,14 +1238,11 @@ impl Screen for About {
         }
         let edits = self.got_info().is_some_and(Info::can_edit);
         match self.at(self.sel) {
-            At::Description if edits => "enter edit \u{b7} o browser \u{b7} r refresh".into(),
-            At::Topic(_) if edits => "enter remove \u{b7} o topic page \u{b7} r refresh".into(),
-            At::AddTopic => "enter asks for the topic".into(),
-            At::Topics | At::Langs | At::People => {
-                "enter open/close \u{b7} o browser \u{b7} r refresh".into()
+            At::Description | At::Topics if edits => {
+                "enter edit \u{b7} v read the README \u{b7} o browser \u{b7} r refresh".into()
             }
-            At::Person(_) => "o profile \u{b7} r refresh".into(),
-            _ => "o browser \u{b7} r refresh".into(),
+            At::Person(_) => "v read the README \u{b7} o profile \u{b7} r refresh".into(),
+            _ => "v read the README \u{b7} o browser \u{b7} r refresh".into(),
         }
     }
 }
@@ -1308,6 +1251,8 @@ impl Screen for About {
 mod tests {
     use super::*;
     use crate::menu::check;
+    use crate::readme::readme_req;
+    use base64::{engine::general_purpose::STANDARD, Engine};
 
     const SLUG: &str = "roest1/dotfiles";
 
@@ -1319,6 +1264,8 @@ mod tests {
             "visibility":"PUBLIC","viewerPermission":"ADMIN",
             "stargazerCount":0,"forkCount":1,"watchers":{"totalCount":0},
             "licenseInfo":{"name":"MIT License","spdxId":"MIT"},
+            "pushedAt":"2026-12-03T09:00:00Z","defaultBranchRef":{"name":"main"},
+            "latestRelease":null,
             "repositoryTopics":{"nodes":[{"topic":{"name":"bashrc"}},
                 {"topic":{"name":"dependency-managment"}},{"topic":{"name":"dotfiles"}}]},
             "languages":{"totalSize":466964,"edges":[
@@ -1340,7 +1287,7 @@ mod tests {
 
     fn screen(info: Option<Got>, people_got: Option<Got>) -> About {
         let fetch = Arc::new(Fetcher::new(""));
-        let mut a = About::open(SLUG, fetch.clone());
+        let mut a = About::open(SLUG, Path::new("/nonexistent"), fetch.clone());
         if let Some(g) = info {
             fetch.seed(about_req(SLUG), g);
         }
@@ -1375,18 +1322,22 @@ mod tests {
             screen(None, Some(Got::Json(Arc::new(serde_json::json!([]))))),
             full(),
         ];
-        let mut closed = full();
-        closed.topics_open = false;
-        closed.langs_open = false;
-        closed.people_open = false;
-        shapes.push(closed);
+        let mut bare = measured();
+        let repo = &mut bare["data"]["repository"];
+        for gone in ["description", "licenseInfo", "pushedAt", "defaultBranchRef"] {
+            repo[gone] = serde_json::Value::Null;
+        }
+        repo["repositoryTopics"]["nodes"] = serde_json::json!([]);
+        repo["languages"] = serde_json::json!({"totalSize": 0, "edges": []});
+        shapes.push(screen(Some(Got::Json(Arc::new(bare))), None));
         for a in &mut shapes {
             let rows = a.rows();
             let layout = a.layout();
             assert_eq!(rows.len(), layout.len());
             for (i, (row, at)) in rows.iter().zip(&layout).enumerate() {
                 assert_eq!(a.at(i), *at);
-                assert_eq!(row.selectable, *at != At::Nothing, "row {i}: {at:?}");
+                let lands = !matches!(at, At::Nothing | At::More(..));
+                assert_eq!(row.selectable, lands, "row {i}: {at:?}");
             }
         }
     }
@@ -1427,26 +1378,50 @@ mod tests {
     #[test]
     fn the_measured_answer_reads_as_github_shows_it() {
         let mut a = full();
-        let rows: Vec<String> = a.rows().iter().map(text).collect();
+        let rows: Vec<String> = a
+            .rows()
+            .iter()
+            .map(|r| crate::paint::unstyled(&text(r)))
+            .collect();
+        let has = |want: &str| assert!(rows.iter().any(|r| r.contains(want)), "{want}: {rows:#?}");
         assert!(rows[0].contains("Terminal / Editor config"));
-        assert!(rows[1].contains("MIT License"));
-        assert!(
-            rows[2].contains("0 stars") && rows[2].contains("1 fork"),
-            "{}",
-            rows[2]
-        );
-        assert!(rows.iter().any(|r| r.contains("Shell 57.9%")), "{rows:?}");
-        assert!(rows.iter().any(|r| r.starts_with("dependency-managment")));
+        has("public");
+        has("MIT");
+        has("main \u{b7} ");
+        has("\u{1f374} 1");
+        has("Shell 57.9%");
+        has("dependency-managment");
+        has("2 contributors");
         assert!(rows
             .iter()
             .any(|r| r.contains("roest1") && r.contains("570 commits")));
+    }
+
+    /// Every row fits the column it is laid out for, whatever the words are.
+    #[test]
+    fn nothing_in_the_list_is_cut() {
+        let mut v = measured();
+        let repo = &mut v["data"]["repository"];
+        repo["stargazerCount"] = 212_669.into();
+        repo["latestRelease"] = serde_json::json!({"tagName": "v2.4.0"});
+        let mut a = screen(
+            Some(Got::Json(Arc::new(v))),
+            Some(Got::Json(Arc::new(people()))),
+        );
+        for r in a.rows().iter().filter(|r| r.depth == 0) {
+            assert!(width(&r.label) <= LIST, "{:?}", r.label);
+        }
     }
 
     /// The counts are on one row and nowhere else.
     #[test]
     fn the_counts_appear_once() {
         let mut a = full();
-        let n = a.rows().iter().filter(|r| r.label.contains("fork")).count();
+        let n = a
+            .rows()
+            .iter()
+            .filter(|r| r.label.contains('\u{1f374}'))
+            .count();
         assert_eq!(n, 1);
     }
 
@@ -1455,11 +1430,7 @@ mod tests {
     fn every_edit_names_the_repo_and_asks_first() {
         let a = full();
         let info = a.got_info().unwrap();
-        let menus = [
-            a.description_menu(info),
-            a.topic_menu("bashrc"),
-            a.add_topic_menu(),
-        ];
+        let menus = [a.description_menu(info), a.topics_menu(info)];
         let mut seen = 0;
         for m in &menus {
             for item in m.items() {
@@ -1473,7 +1444,8 @@ mod tests {
                 seen += 1;
             }
         }
-        assert_eq!(seen, 4);
+        // Edit and clear; add, and remove each of the three.
+        assert_eq!(seen, 6);
     }
 
     /// An empty argument is invisible in a confirm, so clearing says `=`.
@@ -1493,19 +1465,75 @@ mod tests {
         let mut v = measured();
         v["data"]["repository"]["viewerPermission"] = "WRITE".into();
         let mut a = screen(Some(Got::Json(Arc::new(v))), None);
-        assert!(!a.layout().contains(&At::AddTopic));
-        let row = a.row_of(At::Description);
-        assert!(matches!(a.on_action(Action::Activate, row), Flow::Dirty));
-        assert!(a.status.contains("needs admin"));
+        for at in [At::Description, At::Topics] {
+            let row = a.row_of(at);
+            assert!(matches!(a.on_action(Action::Activate, row), Flow::Dirty));
+            assert!(a.status.contains("needs admin"));
+        }
     }
 
-    /// Closing a group from inside it leaves the cursor on its heading.
+    fn readme_file(name: &str, text: &str) -> Got {
+        Got::Json(Arc::new(serde_json::json!({
+            "name": name, "path": name, "encoding": "base64",
+            "content": STANDARD.encode(text) + "\n",
+        })))
+    }
+
+    impl About {
+        fn row_of(&self, at: At) -> usize {
+            self.layout().iter().position(|a| *a == at).unwrap()
+        }
+    }
+
+    fn pane_text(a: &mut About, at: At) -> String {
+        let row = a.row_of(at);
+        crate::paint::unstyled(&a.pane(row, 60, 30).lines.join("\n"))
+    }
+
+    /// Waiting, there, absent and failed are four different panes.
     #[test]
-    fn closing_from_a_child_lands_on_the_heading() {
+    fn the_readme_is_beside_the_list_in_every_state() {
         let mut a = full();
-        let row = a.row_of(At::Lang(2));
-        assert!(matches!(a.on_action(Action::Close, row), Flow::Retarget));
-        assert_eq!(a.at(a.sel), At::Langs);
+        assert!(pane_text(&mut a, At::Description).contains("asking github"));
+        a.fetch.seed(
+            readme_req(SLUG),
+            readme_file("README.md", "# Dotfiles\n\nHi.\n"),
+        );
+        a.sync();
+        assert!(pane_text(&mut a, At::Topics).contains("Dotfiles\n\nHi."));
+        a.fetch.seed(
+            readme_req(SLUG),
+            Got::Failed("gh: Not Found (HTTP 404)".into()),
+        );
+        a.sync();
+        assert!(pane_text(&mut a, At::Counts).contains("no README"));
+        a.fetch
+            .seed(readme_req(SLUG), Got::Failed("HTTP 502".into()));
+        a.sync();
+        assert!(pane_text(&mut a, At::Facts).contains("502"));
+    }
+
+    /// A 404 for a repository nobody here can read is not "no README".
+    #[test]
+    fn a_missing_repository_does_not_read_as_a_missing_readme() {
+        let mut a = screen(Some(Got::Failed("no such repository".into())), None);
+        a.fetch.seed(
+            readme_req(SLUG),
+            Got::Failed("gh: Not Found (HTTP 404)".into()),
+        );
+        a.sync();
+        assert!(matches!(a.readme.readme, Maybe::Cannot(_)));
+    }
+
+    /// Opening a repository on another tab must not ask for its README.
+    #[test]
+    fn the_readme_is_asked_for_by_the_pane_that_shows_it() {
+        let mut a = full();
+        assert!(!a.readme.asked);
+        pane_text(&mut a, At::Langs);
+        assert!(!a.readme.asked);
+        pane_text(&mut a, At::Description);
+        assert!(a.readme.asked);
     }
 
     #[test]
@@ -1570,12 +1598,15 @@ mod tests {
         assert_eq!(compact(212_669), "212k");
     }
 
+    /// Every one of linguist's colours has to be seen on a dark terminal, the
+    /// pure ones included.
     #[test]
-    fn colours_map_to_the_nearest_of_256() {
-        assert_eq!(nearest_256([0, 0, 0]), 16);
-        assert_eq!(nearest_256([255, 255, 255]), 231);
-        assert_eq!(nearest_256([0, 0, 0x80]), 18);
-        assert_eq!(nearest_256([0x80, 0x80, 0x80]), 244);
+    fn dark_colours_are_lightened_and_light_ones_left_alone() {
+        for c in [[0, 0, 0], [0, 0, 0x80], [0, 0, 255], [255, 0, 0]] {
+            let [r, g, b] = on_dark(c);
+            assert!(r as u32 + g as u32 + b as u32 > 200, "{c:?}");
+        }
+        assert_eq!(on_dark([0x89, 0xe0, 0x51]), [0x89, 0xe0, 0x51]);
         assert_eq!(hex("#89e051"), Some([0x89, 0xe0, 0x51]));
         assert_eq!(hex("89e051"), None);
     }
@@ -1658,17 +1689,13 @@ mod tests {
         assert_eq!(bar(langs, &counts, 4).matches(UNLIT).count(), 4);
     }
 
-    /// It lights on arriving at the languages, not on moving among them, and
-    /// stops when the cursor leaves.
+    /// It lights on arriving at the languages and stops when the cursor leaves.
     #[test]
     fn the_bar_animates_on_arrival_only() {
         let mut a = full();
         let head = a.row_of(At::Langs);
         a.focus(head);
         assert!(a.bar_from.is_some());
-        let started = a.bar_from;
-        a.focus(a.row_of(At::Lang(1)));
-        assert_eq!(a.bar_from, started);
         a.focus(a.row_of(At::Description));
         assert!(a.bar_from.is_none());
     }

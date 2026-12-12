@@ -22,7 +22,8 @@
 //! - Another key in between, or the cursor moving, withdraws the question.
 //! - `l` runs nothing and closes nothing.
 //! - A `gh` or `git` command says which repository it means.
-//! - `o` opens github.com and nowhere else.
+//! - `o` opens github.com and nowhere else, but on the screens in
+//!   `OPENS_ELSEWHERE`, and there only a web address.
 //! - A screen that asks GitHub for anything looks different once the answer
 //!   is "no" than while it is still waiting.
 //!
@@ -351,7 +352,9 @@ impl Crawl {
             }
         }
         for url in crate::OPENED.take() {
-            if !url.starts_with("https://github.com/") {
+            let elsewhere = OPENS_ELSEWHERE.iter().any(|(k, _)| *k == kind)
+                && (url.starts_with("https://") || url.starts_with("http://"));
+            if !url.starts_with("https://github.com/") && !elsewhere {
                 self.broken
                     .push(format!("{trail} [{kind}]: `o` opened {url}"));
             }
@@ -726,6 +729,13 @@ fn the_crawl_confirms_the_writes_it_is_there_to_watch() {
         found.withdrawn
     );
 }
+
+/// Screens whose `o` may open a web address off github.com, and why each may.
+const OPENS_ELSEWHERE: &[(&str, &str)] = &[(
+    "Account",
+    "the profile's own links, a website and accounts elsewhere, which the \
+     signed-in user typed into their profile; only http and https (`Link::new`)",
+)];
 
 /// Screens that draw the same thing whether GitHub has not answered or has
 /// refused, because they ask it for nothing: what they show comes from the

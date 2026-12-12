@@ -1,32 +1,30 @@
  sam-dev/lighthouse  [ 📖 About ]  🌿 Branches  🔀 Pull Requests  🚀 Actions  🔑 Secrets  🌍 Environments
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-     [ 📝 description ]   Keeps the light on: beam… │sam-dev/lighthouse
-       📜 license     MIT License                   │public
-       ⭐ 1284 stars · 👀 31 watching · 🍴 97 for…  │────────────────────────────────────────────────────────────────────────
-                                                    │Keeps the light on: beam, horn and tide control for small harbors
-       ▾ 🔖 topics     4                            │
-         rust                                       │enter edits or clears it
-         embedded                                   │
-         maritime                                   │
-         iot                                        │
-         + add topic     gh repo edit --add-topic   │
+     [ Keeps the light on: beam, horn and tide ]    │README.md
+       control for small harbors                    │────────────────────────────────────────────────────────────────────────
+                                                    │Lighthouse
+       🌎 public   📜 MIT   🌿 main · 2h ago        │
+       ⭐ 1284   👀 31   🍴 97   v2.4.0             │Keeps the light on for small harbors. One board drives the beam, the fog horn and the
+                                                    │tide gauge, and keeps going when the network does not.
+       🔖 rust  embedded  maritime  iot             │
+                                                    │Quick start
+       🧬 ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■    │
+          ● Rust 71.2%   ● TypeScript 16.8%         │┃ cargo install lighthouse
+          ● Shell 7.4%   ● Lua 4.6%                 │┃ lighthouse run --harbor portland
                                                     │
-       ▾ 🧬 languages     Rust 71.2% · TypeScript … │
-         Rust     71.2%                           ● │
-         TypeScript     16.8%                     ● │
-         Shell     7.4%                           ● │
-         Lua     4.6%                             ● │
+       👥 5 contributors                            │┃ Tip
+            sam-dev             412 commits         │┃ Add --dry-run to see what the lamp would do without turning it.
+            mika-ito            268 commits         │
+            jo-park              91 commits         │What it does
+            dependabot[bot]      57 commits     bot │
+            ana-reyes            12 commits         │• Turns the lamp once a minute, and says so when it is late
+                                                    │• Sounds the horn every thirty seconds in fog
+                                                    │• Reads tide tables from the harbor API and keeps a day of them on disk
                                                     │
-       ▾ 👥 contributors     5                      │
-            sam-dev     412 commits                 │
-            mika-ito     268 commits                │
-            jo-park     91 commits                  │
-            dependabot[bot]     57 commits      bot │
-            ana-reyes     12 commits                │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
+                                                    │Pin │ Drives         │ Idle
+                                                    │────┼────────────────┼─────
+                                                    │4   │ the lamp motor │ low
+                                                    │7   │ the horn relay │ low
                                                     │
                                                     │
                                                     │
@@ -36,5 +34,7 @@
                                                     │
                                                     │
                                                     │
- enter edit · o browser · r refresh
+                                                    │
+                                                    │
+ enter edit · v read the README · o browser · r refresh
  k at the top row reaches the tabs · q back

@@ -112,6 +112,20 @@ impl Root {
     /// Passed in rather than looked up here: the caller already has it for
     /// the title strip, and this screen's whole claim is that it reads the
     /// disk and nothing else.
+    /// Every clone of a GitHub repository, by `owner/name` in lower case,
+    /// which is how GitHub compares them.
+    pub fn clones(&self) -> std::collections::HashMap<String, PathBuf> {
+        self.repos
+            .iter()
+            .filter_map(|r| match &r.remote {
+                Remote::GitHub { owner, name } => {
+                    Some((format!("{owner}/{name}").to_lowercase(), r.path.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn as_me(mut self, me: &str) -> Self {
         self.me = me.to_string();
         self
@@ -279,7 +293,7 @@ impl Root {
                 let prs = crate::prs::Prs::open(&slug, &self.me, &repo.path, actions.fetcher());
                 let secrets = crate::secrets::Secrets::open(&slug, actions.fetcher());
                 let envs = crate::envs::Envs::open(&slug, actions.fetcher());
-                let about = crate::about::About::open(&slug, actions.fetcher());
+                let about = crate::about::About::open(&slug, &repo.path, actions.fetcher());
                 Flow::Push(Box::new(
                     tui_core::Host::new(
                         Some(slug),
