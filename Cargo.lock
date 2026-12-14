@@ -518,7 +518,7 @@ dependencies = [
 [[package]]
 name = "tui-core"
 version = "0.1.0"
-source = "git+https://github.com/roest1/tui-core?branch=feat%2Fpinned-right-tab#cff556dac39edbfd8ca2b747fcc1062181af5bdc"
+source = "git+https://github.com/roest1/tui-core?branch=main#14b95d3a2cd4c7a5f023cae93b9c97699f9d2a8b"
 dependencies = [
  "base64",
  "crossterm",
