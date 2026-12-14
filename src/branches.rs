@@ -289,15 +289,15 @@ fn read_local(dir: &std::path::Path) -> Local {
     }
 }
 
-/// Which group a row sits in.
+/// Which collapsible group a row sits in.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Group {
-    Default,
     Mine,
     All,
 }
 
 enum At {
+    Default(usize),
     Head(usize),
     Branch(usize, usize),
     Nothing,
@@ -327,7 +327,10 @@ pub struct Branches {
     api: Option<Vec<ApiBranch>>,
     /// Derived by `rebuild` from `local` and `api`, never added to.
     branches: Vec<Branch>,
-    /// Indices into `branches`, per group, in display order.
+    /// Index of the default branch in `branches`, always shown on row 0 without
+    /// a collapsible group heading.
+    default_idx: Option<usize>,
+    /// Indices into `branches`, per collapsible group, in display order.
     groups: Vec<(Group, &'static str, Vec<usize>)>,
     open: Vec<bool>,
     prs: HashMap<String, (u64, bool)>,
@@ -375,6 +378,7 @@ impl Branches {
             local,
             api: None,
             branches: Vec::new(),
+            default_idx: None,
             groups: Vec::new(),
             open: Vec::new(),
             prs: HashMap::new(),
@@ -570,12 +574,12 @@ impl Branches {
         self.branches = branches;
 
         let def = self.local.default.clone().unwrap_or_default();
-        let mut d = Vec::new();
+        let mut default_idx = None;
         let mut mine = Vec::new();
         let mut all = Vec::new();
         for (i, b) in self.branches.iter().enumerate() {
             if b.name == def {
-                d.push(i);
+                default_idx = Some(i);
                 continue;
             }
             if self.local.is_mine(b.facts.as_ref()) {
@@ -583,11 +587,9 @@ impl Branches {
             }
             all.push(i);
         }
+        self.default_idx = default_idx;
         let keep = |v: Vec<usize>| !v.is_empty();
         let mut groups: Vec<(Group, &'static str, Vec<usize>)> = Vec::new();
-        if keep(d.clone()) {
-            groups.push((Group::Default, "\u{2b50} default", d));
-        }
         if keep(mine.clone()) {
             groups.push((Group::Mine, "\u{1f331} your branches", mine));
         }
@@ -599,7 +601,9 @@ impl Branches {
         if self.open.len() != groups.len() {
             self.open = groups
                 .iter()
-                .map(|(g, _, _)| *g != Group::All || groups.len() == 1)
+                .map(|(g, _, _)| {
+                    *g != Group::All || (self.default_idx.is_none() && groups.len() == 1)
+                })
                 .collect();
         }
         self.groups = groups;
@@ -647,17 +651,25 @@ impl Branches {
 
     /// The row a group's heading is on.
     fn head_row(&self, g: usize) -> usize {
-        self.groups
+        let base = if self.default_idx.is_some() { 2 } else { 0 };
+        base + self
+            .groups
             .iter()
             .zip(&self.open)
             .take(g)
             // Its heading and its spacer, and its branches while it is open.
             .map(|((_, _, ids), open)| 2 + if *open { ids.len() } else { 0 })
-            .sum()
+            .sum::<usize>()
     }
 
     fn at(&self, sel: usize) -> At {
         let mut row = 0;
+        if let Some(i) = self.default_idx {
+            if sel == row {
+                return At::Default(i);
+            }
+            row += 2; // default row + spacer
+        }
         for (g, (_, _, ids)) in self.groups.iter().enumerate() {
             if sel == row {
                 return At::Head(g);
@@ -678,6 +690,7 @@ impl Branches {
 
     fn branch_at(&self, sel: usize) -> Option<&Branch> {
         match self.at(sel) {
+            At::Default(i) => self.branches.get(i),
             At::Branch(g, k) => self.branches.get(self.groups[g].2[k]),
             _ => None,
         }
@@ -691,8 +704,36 @@ impl Branches {
         self.local.current.as_deref() == Some(name)
     }
 
-    /// The row for one branch: the marker column, then the facts right-aligned
-    /// as a table.
+    /// Three states in one cell: you are ON it (`●`), you HAVE it (`○`), or it
+    /// is only on the remote (` `).
+    fn here_mark(&self, name: &str) -> &'static str {
+        if self.is_current(name) {
+            "\u{25cf}"
+        } else if self.local.locals.contains(name) {
+            "\u{25cb}"
+        } else {
+            " "
+        }
+    }
+
+    /// The default branch on one always-visible top-level line: bullet first,
+    /// grey `[default]`, star (plus lock when protected), then bold white name.
+    fn default_row(&self, b: &Branch) -> Row {
+        let here = self.here_mark(&b.name);
+        let stars = if b.protected {
+            "\u{2b50}\u{1f512}"
+        } else {
+            "\u{2b50}"
+        };
+        let label = format!(
+            "{here} \x1b[0m{GRY}[default]{OFF} {stars} \x1b[1;38;5;255m{}{OFF}",
+            b.name
+        );
+        self.decorate_branch_row(Row::leaf(label), b)
+    }
+
+    /// The row for one non-default branch: the marker column, then the facts
+    /// right-aligned as a table.
     fn row_for(&self, b: &Branch) -> Row {
         // Two fixed cells before the name, so every name starts in the same
         // column whether or not it is marked.
@@ -702,25 +743,8 @@ impl Branches {
         // where `\u{2605}` is one -- and padding by character count put them in
         // different columns. `width::pad` measures CELLS, so the flag is
         // exactly two wide whatever is in it.
-        // Three states in one cell, which is what keeps the column fixed:
-        // you are ON it, you HAVE it, or it is only on the remote. The last
-        // is the interesting one -- it is the branch `Checkout` would have to
-        // create -- and it is the blank, because most of a long list is
-        // branches you have never fetched.
-        let here = if self.is_current(&b.name) {
-            "\u{25cf}"
-        } else if self.local.locals.contains(&b.name) {
-            "\u{25cb}"
-        } else {
-            " "
-        };
-        let flag = if self.is_default(&b.name) {
-            "\u{2b50}"
-        } else if b.protected {
-            "\u{1f512}"
-        } else {
-            ""
-        };
+        let here = self.here_mark(&b.name);
+        let flag = if b.protected { "\u{1f512}" } else { "" };
         let flag = tui_core::width::pad(flag, 2);
         let mut row = Row::leaf(format!("{here}{flag} {}", b.name));
         // Depth 1, because a branch IS a child of its group -- and `depth` is
@@ -730,7 +754,12 @@ impl Branches {
         // surviving row, so a match appeared with its heading deleted; and `h`
         // on a branch had no parent to collapse.
         row.depth = 1;
+        self.decorate_branch_row(row, b)
+    }
 
+    /// Attach the shared right-aligned columns (subject, author, age,
+    /// ahead/behind, checks, open PR) to a branch row.
+    fn decorate_branch_row(&self, mut row: Row, b: &Branch) -> Row {
         let f = b.facts.as_ref();
         row = row.detail(
             f.map(|f| f.subject.replace(['\t', '\n'], " "))
@@ -1030,7 +1059,7 @@ impl Screen for Branches {
     }
 
     fn rows(&mut self) -> Vec<Row> {
-        if self.groups.is_empty() {
+        if self.default_idx.is_none() && self.groups.is_empty() {
             // A refusal first: it is neither still loading nor an empty repo,
             // and with something else in flight it would be drawn as the one,
             // and afterwards as the other.
@@ -1043,6 +1072,10 @@ impl Screen for Branches {
             return vec![Row::leaf(label).detail(detail)];
         }
         let mut rows = Vec::new();
+        if let Some(i) = self.default_idx {
+            rows.push(self.default_row(&self.branches[i]));
+            rows.push(Row::spacer());
+        }
         for (g, (_, name, ids)) in self.groups.iter().enumerate() {
             let mut head = Row::leaf(*name);
             head.group = true;
@@ -1099,7 +1132,7 @@ impl Screen for Branches {
             // The three-dots. Enter on a branch opens everything you can do to
             // it, named, rather than hiding it behind keys you have to be told.
             // `Activate` only -- `l` is a direction.
-            (Action::Activate, At::Branch(..)) => {
+            (Action::Activate, At::Default(_) | At::Branch(..)) => {
                 let Some(menu) = self.branch_at(sel).map(|b| self.menu_for(b)) else {
                     return Flow::Continue;
                 };
@@ -1136,7 +1169,9 @@ impl Screen for Branches {
         );
         let mut keys = match self.at(self.sel) {
             At::Head(_) => "enter open/close \u{b7} f fetch \u{b7} r refresh",
-            At::Branch(..) => "enter what you can do to it \u{b7} f fetch \u{b7} r refresh",
+            At::Default(_) | At::Branch(..) => {
+                "enter what you can do to it \u{b7} f fetch \u{b7} r refresh"
+            }
             At::Nothing => "f fetch \u{b7} r refresh",
         }
         .to_string();
@@ -1179,6 +1214,7 @@ mod tests {
             },
             api: None,
             branches: Vec::new(),
+            default_idx: None,
             groups: Vec::new(),
             open: Vec::new(),
             prs: HashMap::new(),
@@ -1215,33 +1251,59 @@ mod tests {
         b
     }
 
-    /// The three groups the design asks for, with the default on its own and
-    /// "all" genuinely repeating "yours" -- which is what github.com does and
-    /// what makes "yours" a shortcut rather than a filter.
+    /// Default branch sits on its own non-collapsible top line, followed by
+    /// "your branches" and "all branches" (with "all" repeating "yours", which
+    /// is what github.com does and what makes "yours" a shortcut).
     #[test]
     fn it_groups_default_yours_and_all() {
         let b = screen();
+        let def = b.default_idx.expect("default branch present");
+        assert_eq!(b.branches[def].name, "main", "default is alone");
         let names: Vec<String> = b
             .groups
             .iter()
             .map(|(_, n, _)| n.split_whitespace().skip(1).collect::<Vec<_>>().join(" "))
             .collect();
-        assert_eq!(names, vec!["default", "your branches", "all branches"]);
-        assert_eq!(b.groups[0].2.len(), 1, "default is alone");
+        assert_eq!(names, vec!["your branches", "all branches"]);
         // Both of mine, despite the two different author NAMES.
-        assert_eq!(b.groups[1].2.len(), 2, "two of mine");
-        assert_eq!(b.groups[2].2.len(), 3, "all, minus the default");
+        assert_eq!(b.groups[0].2.len(), 2, "two of mine");
+        assert_eq!(b.groups[1].2.len(), 3, "all, minus the default");
+    }
+
+    /// Default branch renders on row 0 as a single non-collapsible line:
+    /// bullet first, grey `[default]`, star (+ lock when protected), bold name.
+    #[test]
+    fn default_branch_renders_flat_with_protection_lock() {
+        let mut b = screen();
+        let rows = b.rows();
+        assert!(
+            !rows[0].group,
+            "default row must not be a collapsible group"
+        );
+        assert_eq!(rows[0].depth, 0);
+        assert!(matches!(b.at(0), At::Default(_)));
+        assert!(matches!(b.on_action(Action::Close, 0), Flow::Continue));
+        let plain = crate::paint::unstyled(&rows[0].label);
+        assert_eq!(plain, "  [default] \u{2b50} main");
+        assert!(rows[0].label.contains("\x1b[1;38;5;255mmain\x1b[0m"));
+
+        // When main is protected, 🔒 appears right beside ⭐.
+        answer(
+            &b,
+            BRANCHES,
+            listing(&["main", "feat/x", "feat/y", "chore/z"]),
+        );
+        b.sync();
+        let rows = b.rows();
+        let plain = crate::paint::unstyled(&rows[0].label);
+        assert_eq!(plain, "  [default] \u{2b50}\u{1f512} main");
     }
 
     /// The invariant every tree screen here carries.
     #[test]
     fn the_walk_matches_the_rows() {
         let mut b = screen();
-        for shape in [
-            vec![true, true, true],
-            vec![true, false, true],
-            vec![false; 3],
-        ] {
+        for shape in [vec![true, true], vec![false, true], vec![false; 2]] {
             b.open = shape;
             let rows = b.rows();
             for (i, row) in rows.iter().enumerate() {
@@ -1249,6 +1311,10 @@ mod tests {
                     continue;
                 }
                 match b.at(i) {
+                    At::Default(idx) => {
+                        let want = &b.branches[idx].name;
+                        assert!(row.label.contains(want.as_str()), "{} vs {want}", row.label);
+                    }
                     At::Head(g) => assert_eq!(row.label, b.groups[g].1),
                     At::Branch(g, k) => {
                         let want = &b.branches[b.groups[g].2[k]].name;
@@ -1266,12 +1332,12 @@ mod tests {
     #[test]
     fn every_branch_row_has_the_same_column_widths() {
         let mut b = screen();
-        b.open = vec![true, true, true];
+        b.open = vec![true, true];
         let rows = b.rows();
         let branch_rows: Vec<&Row> = rows
             .iter()
             .enumerate()
-            .filter(|(i, r)| r.selectable && matches!(b.at(*i), At::Branch(..)))
+            .filter(|(i, r)| r.selectable && matches!(b.at(*i), At::Default(_) | At::Branch(..)))
             .map(|(_, r)| r)
             .collect();
         assert!(branch_rows.len() >= 4);
@@ -1289,7 +1355,7 @@ mod tests {
     #[test]
     fn the_default_branch_shows_no_ahead_behind() {
         let mut b = screen();
-        b.open = vec![true, true, true];
+        b.open = vec![true, true];
         let rows = b.rows();
         let main = rows
             .iter()
@@ -1310,7 +1376,7 @@ mod tests {
     #[test]
     fn the_marker_column_is_fixed_width() {
         let mut b = screen();
-        b.open = vec![true, true, true];
+        b.open = vec![true, true];
         let rows = b.rows();
         // Counted in CELLS. This assertion has now been wrong twice in two
         // different ways, which is why it is written out rather than inlined:
@@ -1341,7 +1407,7 @@ mod tests {
     #[test]
     fn the_marker_says_whether_you_have_a_local_copy() {
         let mut b = screen();
-        b.open = vec![true, true, true];
+        b.open = vec![true, true];
         let rows = b.rows();
         let mark = |name: &str| -> char {
             rows.iter()
@@ -1382,7 +1448,7 @@ mod tests {
     #[test]
     fn every_branch_can_be_asked_what_actually_rules_it() {
         let mut b = screen();
-        b.open = vec![true, true, true];
+        b.open = vec![true, true];
         for name in ["main", "feat/x", "chore/z"] {
             let br = b.branches.iter().find(|x| x.name == name).unwrap().clone();
             let labels: Vec<String> = b
@@ -1409,7 +1475,7 @@ mod tests {
     #[test]
     fn no_menu_item_depends_on_the_working_directory() {
         let mut b = screen();
-        b.open = vec![true, true, true];
+        b.open = vec![true, true];
         for name in ["main", "feat/x", "feat/y", "chore/z"] {
             let br = b.branches.iter().find(|x| x.name == name).unwrap().clone();
             for item in b.menu_for(&br).items() {
@@ -1478,7 +1544,7 @@ mod tests {
         }
         b.branches.clear();
         b.rebuild();
-        b.open = vec![true, true, true];
+        b.open = vec![true, true];
         let rows = b.rows();
         let x = rows
             .iter()
@@ -1526,7 +1592,7 @@ mod tests {
     #[test]
     fn everything_that_changes_something_asks_first() {
         let mut b = screen();
-        b.open = vec![true, true, true];
+        b.open = vec![true, true];
         b.prs.insert("feat/y".into(), (42, false));
         let mut asking: Vec<String> = Vec::new();
         for name in ["main", "feat/x", "feat/y", "chore/z"] {
@@ -1570,7 +1636,7 @@ mod tests {
     #[test]
     fn the_table_follows_a_delete_a_rename_and_a_fetch() {
         let mut b = screen();
-        b.open = vec![true, true, true];
+        b.open = vec![true, true];
 
         // A fetch: the same branch, with a newer commit on it.
         let mut now = reading(&b);
@@ -1768,8 +1834,8 @@ mod tests {
         let mut now = reading(&b);
         now.default = default_of("refs/remotes/origin/feat/x");
         b.adopt(now);
-        assert!(matches!(b.groups[0].0, Group::Default));
-        let x = b.branches[b.groups[0].2[0]].clone();
+        let def = b.default_idx.expect("default branch set");
+        let x = b.branches[def].clone();
         assert_eq!(x.name, "feat/x");
         let labels: Vec<String> = b.menu_for(&x).rows().into_iter().map(|r| r.label).collect();
         assert!(
@@ -1786,10 +1852,10 @@ mod tests {
     #[test]
     fn closing_a_group_from_inside_takes_the_cursor_to_its_heading() {
         let mut b = screen();
-        b.open = vec![true, true, true];
+        b.open = vec![true, true];
         let rows = b.rows();
         for (i, row) in rows.iter().enumerate() {
-            b.open = vec![true, true, true];
+            b.open = vec![true, true];
             let At::Branch(g, _) = b.at(i) else { continue };
             b.focus(i);
             assert!(
@@ -1808,15 +1874,19 @@ mod tests {
     #[test]
     fn l_opens_a_group_and_never_closes_one() {
         let mut b = screen();
-        b.open = vec![false, false, false];
-        assert!(matches!(b.on_action(Action::Open, 0), Flow::Dirty));
+        b.open = vec![false, false];
+        let head = b.head_row(0);
+        assert!(matches!(b.on_action(Action::Open, head), Flow::Dirty));
         assert!(b.open[0]);
-        assert!(matches!(b.on_action(Action::Open, 0), Flow::Continue));
+        assert!(matches!(b.on_action(Action::Open, head), Flow::Continue));
         assert!(b.open[0], "a second l closed it again");
         // And on a branch it is a direction, never the menu.
-        assert!(matches!(b.at(1), At::Branch(..)));
-        assert!(matches!(b.on_action(Action::Open, 1), Flow::Continue));
-        assert!(matches!(b.on_action(Action::Activate, 0), Flow::Dirty));
+        assert!(matches!(b.at(head + 1), At::Branch(..)));
+        assert!(matches!(
+            b.on_action(Action::Open, head + 1),
+            Flow::Continue
+        ));
+        assert!(matches!(b.on_action(Action::Activate, head), Flow::Dirty));
         assert!(!b.open[0]);
     }
 
@@ -1848,7 +1918,7 @@ mod tests {
 
     /// The row a branch is drawn on, with every group open.
     fn row_of(b: &mut Branches, name: &str) -> usize {
-        b.open = vec![true, true, true];
+        b.open = vec![true; b.groups.len()];
         (0..b.rows().len())
             .find(|&sel| b.branch_at(sel).is_some_and(|x| x.name == name))
             .expect("the branch is in the table")

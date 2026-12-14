@@ -5,7 +5,7 @@ run github
 wait lighthouse
 keys /lighthouse<cr><cr>
 wait fix/beam-drift
-keys j<cr>
+keys <cr>
 wait Effective rules
 keys j<cr>
 wait can bypass

@@ -4,6 +4,6 @@ run github
 wait lighthouse
 keys /lighthouse<cr><cr>
 wait fix/beam-drift
-keys jjj<cr>
+keys jj<cr>
 wait Delete remote branch
 shot 08-branch-menu
