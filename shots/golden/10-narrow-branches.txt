@@ -1,4 +1,4 @@
- sam-dev/lighthouse  📖 About  [  Branches ]  🔀 Pull Requests  🚀 Actions…
+ sam-dev/lighthouse  📖 About  [  Branches ]  🔀 Pull Requests…     ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────
      [ ○ [default] ⭐🔒 main ]   Sam Dev          1d               ✅ ok
 

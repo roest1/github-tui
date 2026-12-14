@@ -33,7 +33,7 @@ use tui_core::{nav::Action, width::width, Canvas, Flow, Host, Image, Pane, Row, 
 use crate::about::{avatar_req, Face, FACE_PX, FACE_ROWS, LIST};
 use crate::gh::{Fetcher, Got, Maybe, Req, PAGE};
 use crate::orgs::{cut_row, OrgList};
-use crate::paint::{idx, BLU, BOLD, DIM, GRN, GRY, OFF, ORG, PUR, RED, YEL};
+use crate::paint::{idx, BLU, BOLD, DIM, GRY, OFF, ORG, PUR, RED, YEL};
 use crate::readme::ReadmePane;
 use crate::root::Root;
 
@@ -49,25 +49,30 @@ use crate::root::Root;
 /// reads as whose account this is.
 pub fn screen(fetch: Arc<Fetcher>, root: Root, login: Option<&str>) -> Host {
     let clones = root.clones();
+    let home = format!("\u{1f464} {}", login.unwrap_or("Account"));
     Host::new(
-        login.map(str::to_string),
+        None,
         // Glyphs on the tabs, which is where they earn the most: the strip is
         // the thing you look at to navigate, and a shape is faster to find
-        // than a word. The set is deliberately small and each one is a noun
-        // you would draw -- a folder, a building, a person, a key.
+        // than a word. Settings is pinned to the far right so it sits in the
+        // exact same spot on User, Org and Repo screens alike.
         vec![
-            ("\u{1f4c2} Repos".into(), Box::new(root) as Box<dyn Screen>),
+            (
+                home,
+                Box::new(Account::new(Arc::clone(&fetch), clones)) as Box<dyn Screen>,
+            ),
+            ("\u{1f4c2} Repos".into(), Box::new(root)),
             (
                 "\u{1f3e2} Orgs".into(),
                 Box::new(OrgList::new(Arc::clone(&fetch))),
             ),
             (
-                "\u{1f464} Account".into(),
-                Box::new(Account::new(Arc::clone(&fetch), clones)),
+                crate::settings::TAB.into(),
+                Box::new(crate::settings::UserSettings::new(fetch)),
             ),
-            ("\u{1f511} Keys".into(), Box::new(Keys::new(fetch))),
         ],
     )
+    .pin_last()
 }
 
 /// The login, read from `gh`'s config file and never from the network.
@@ -407,22 +412,6 @@ enum AccountRow {
     Achievements,
     Achievement(usize),
     AchievementsNote,
-    Scopes,
-    NoApi,
-}
-
-/// What is known about the token's scopes, which is not the same question as
-/// whether it has any.
-enum Scopes {
-    Granted(crate::scopes::Granted),
-    /// No response has come back yet.
-    Asking,
-    /// GitHub answered and named none. A fine-grained or app token sends no
-    /// `X-OAuth-Scopes` header at all, so for those this is the final answer
-    /// and "asking" would be shown for the life of the session.
-    Unreported,
-    /// The call failed, so nothing was learned either way.
-    Unknown,
 }
 
 impl Account {
@@ -481,7 +470,6 @@ impl Account {
                 _ => v.push(A::AchievementsNote),
             }
         }
-        v.extend([A::Nothing, A::Scopes, A::NoApi]);
         v
     }
 
@@ -513,20 +501,6 @@ impl Account {
         match &self.achievements {
             Maybe::Got(a) => a,
             _ => &[],
-        }
-    }
-
-    /// Read off the profile request, because that is the one call this tab
-    /// knows it made: once it has an answer, the header has had its chance.
-    fn scopes(&self) -> Scopes {
-        let granted = self.fetch.granted();
-        if !granted.is_empty() {
-            return Scopes::Granted(granted);
-        }
-        match self.fetch.get(&Self::profile_req()) {
-            Some(Got::Json(_)) | Some(Got::Denied(_)) => Scopes::Unreported,
-            Some(Got::Failed(_)) => Scopes::Unknown,
-            _ => Scopes::Asking,
         }
     }
 
@@ -701,12 +675,6 @@ impl Screen for Account {
             r.selectable = false;
             r
         };
-        let scope_detail = match self.scopes() {
-            Scopes::Granted(g) => format!("{} granted", g.list().len()),
-            Scopes::Asking => "asking\u{2026}".to_string(),
-            Scopes::Unreported => "none reported".to_string(),
-            Scopes::Unknown => "unknown".to_string(),
-        };
         let links = self.link_list();
         let kinds = links.iter().map(|l| width(&l.kind)).max().unwrap_or(0);
         let names = self
@@ -789,8 +757,6 @@ impl Screen for Account {
                     Maybe::Waiting => child("asking github\u{2026}".into()),
                     Maybe::Got(_) => child("none on the profile page".into()),
                 },
-                (AccountRow::Scopes, _) => Row::leaf("token scopes").detail(scope_detail.clone()),
-                (AccountRow::NoApi, _) => Row::leaf("not available here").detail("tokens, 2FA"),
                 // A row that needs the profile, without one: unreachable,
                 // because `layout` only lists them once it is here.
                 (_, None) => Row::spacer(),
@@ -870,68 +836,6 @@ impl Screen for Account {
                 lines.push(String::new());
                 lines.push(format!("{DIM}o opens it on github.com{OFF}"));
             }
-            AccountRow::Scopes => {
-                lines.push(format!("{BOLD}What this token may do{OFF}"));
-                lines.push(crate::paint::rule(cols));
-                match self.scopes() {
-                    Scopes::Granted(granted) => {
-                        for s in granted.list() {
-                            lines.push(format!("  {GRN}\u{2713}{OFF} {s}"));
-                        }
-                    }
-                    Scopes::Asking => {
-                        lines.push(format!("{DIM}waiting for the first response\u{2026}{OFF}"));
-                    }
-                    Scopes::Unreported => {
-                        lines.push("GitHub answered, and named no scopes.".into());
-                        lines.push(String::new());
-                        lines.push(format!(
-                            "{DIM}A fine-grained or app token has permissions{OFF}"
-                        ));
-                        lines.push(format!(
-                            "{DIM}rather than scopes, and no header lists those.{OFF}"
-                        ));
-                    }
-                    Scopes::Unknown => {
-                        lines.push(format!("{YEL}The call that would have said failed.{OFF}"));
-                    }
-                }
-                lines.push(String::new());
-                lines.push(format!(
-                    "{DIM}Read from the X-OAuth-Scopes header of whatever{OFF}"
-                ));
-                lines.push(format!(
-                    "{DIM}call last ran, so it costs no request of its own.{OFF}"
-                ));
-                lines.push(String::new());
-                lines.push(format!("{GRY}To widen it:{OFF}"));
-                lines.push(format!(
-                    "  {ORG}gh auth refresh -h github.com -s <scope>{OFF}"
-                ));
-                lines.push(String::new());
-                lines.push(format!(
-                    "{DIM}The Keys tab names the exact scope it needs, so{OFF}"
-                ));
-                lines.push(format!("{DIM}there is nothing to look up.{OFF}"));
-            }
-            AccountRow::NoApi => {
-                lines.push(format!("{BOLD}Not reachable from any token{OFF}"));
-                lines.push(crate::paint::rule(cols));
-                lines.push(format!("  {YEL}\u{2022}{OFF} personal access tokens"));
-                lines.push(format!("  {YEL}\u{2022}{OFF} two-factor settings"));
-                lines.push(String::new());
-                lines.push("GitHub exposes no API for either, at any scope.".into());
-                lines.push(String::new());
-                lines.push(format!(
-                    "{DIM}Said out loud rather than shown as an empty list,{OFF}"
-                ));
-                lines.push(format!(
-                    "{DIM}because a blank screen reads as \"none\" and would{OFF}"
-                ));
-                lines.push(format!("{DIM}be wrong.{OFF}"));
-                lines.push(String::new());
-                lines.push(format!("{GRY}github.com/settings/tokens{OFF}"));
-            }
             AccountRow::Nothing => {}
             // Everything else the list already says, so the pane is the
             // profile README, as About's is the repository's.
@@ -975,7 +879,6 @@ impl Screen for Account {
             return self.status.clone();
         }
         match self.at(self.sel) {
-            AccountRow::Scopes | AccountRow::NoApi => "r refresh".into(),
             AccountRow::Link(_) => {
                 "o opens the link \u{b7} v read the README \u{b7} r refresh".into()
             }
@@ -1060,7 +963,7 @@ enum At {
 }
 
 impl Keys {
-    fn new(fetch: Arc<Fetcher>) -> Self {
+    pub(crate) fn new(fetch: Arc<Fetcher>) -> Self {
         let lanes = vec![
             Lane {
                 name: "\u{1f511} ssh keys",
@@ -1674,23 +1577,6 @@ mod tests {
         assert!(!matches!(a.tick(), Tick::Idle));
     }
 
-    /// A fine-grained token sends no scopes header, so an answer in hand with
-    /// no scopes learned is the final state and must not read as waiting.
-    #[test]
-    fn a_token_that_reports_no_scopes_is_not_asked_about_forever() {
-        let mut a = account(json(r#"{"login":"octocat"}"#));
-        let rows = a.rows();
-        assert!(rows[0].label.contains("octocat"), "{}", rows[0].label);
-        let scopes = a.row_of(AccountRow::Scopes);
-        assert_eq!(rows[scopes].detail.as_deref(), Some("none reported"));
-        assert!(!a.pane(scopes, 80, 24).lines.join("\n").contains("waiting"));
-
-        // Before anything has come back, it IS waiting.
-        let mut a = account(Got::Pending);
-        let scopes = a.row_of(AccountRow::Scopes);
-        assert_eq!(a.rows()[scopes].detail.as_deref(), Some("asking\u{2026}"));
-    }
-
     /// A profile that failed is not still being fetched.
     #[test]
     fn a_failed_profile_does_not_read_as_fetching() {
@@ -1698,8 +1584,6 @@ mod tests {
         let rows = a.rows();
         assert_ne!(rows[0].detail.as_deref(), Some("fetching\u{2026}"));
         assert_eq!(rows[0].badges[0].0, "error");
-        let scopes = a.row_of(AccountRow::Scopes);
-        assert_eq!(rows[scopes].detail.as_deref(), Some("unknown"));
         assert!(a
             .pane(0, 80, 24)
             .lines

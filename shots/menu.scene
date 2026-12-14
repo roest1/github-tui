@@ -1,8 +1,10 @@
 # A branch's menu.
 size 140 40
 run github
+wait Pair Extraordinaire
+keys ggkl
 wait lighthouse
-keys /lighthouse<cr><cr>
+keys j/lighthouse<cr><cr>
 wait fix/beam-drift
 keys jj<cr>
 wait Delete remote branch

@@ -75,8 +75,20 @@ fn main() -> std::io::Result<()> {
                 Some(me) => root.as_me(me),
                 None => root,
             };
-            let user = github::user::screen(fetch, root, me.as_deref());
-            app::run_stack(vec![Box::new(user)])?
+            // Outside a repo: open on the user's profile tab (`👤 <login>`).
+            // Inside a repo: seed the user level underneath on `📂 Repos` with
+            // that repo focused, and land directly on the repo's Branches tab
+            // so `q` walks cleanly back to Repos and the rest of the account.
+            let initial_repo = here.as_ref().and_then(|repo| root.open_for(repo));
+            let mut user = github::user::screen(fetch, root, me.as_deref());
+            if here.is_some() {
+                user = user.opening_on(1);
+            }
+            let mut stack: Vec<Box<dyn tui_core::Screen>> = vec![Box::new(user)];
+            if let Some(repo_screen) = initial_repo {
+                stack.push(repo_screen);
+            }
+            app::run_stack(stack)?
         }
     }
     Ok(())

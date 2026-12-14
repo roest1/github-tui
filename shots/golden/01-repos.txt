@@ -1,4 +1,4 @@
- sam-dev  [ 📂 Repos ]  🏢 Orgs  👤 Account  🔑 Keys
+ 👤 sam-dev  [ 📂 Repos ]  🏢 Orgs                                                                                               ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
      [ ▾ private ]   sam-dev · 2 repos              │private
          ledger                                     │

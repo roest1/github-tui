@@ -283,39 +283,38 @@ impl Root {
     /// API has nothing to say about a local-only repo, and an empty screen with
     /// an auth error in it is a worse answer than a sentence saying why there
     /// is nothing to show.
+    /// Build the repo-level tabbed host for `repo`, or `None` if it has no
+    /// GitHub remote. Used both when pressing Enter on a row and when `github`
+    /// is launched inside a repo to land directly on its Branches tab.
+    pub fn open_for(&self, repo: &Repo) -> Option<Box<dyn Screen>> {
+        let actions = crate::Actions::open(repo)?;
+        let slug = repo.slug();
+        let branches = crate::branches::Branches::open(&slug, &repo.path, actions.fetcher());
+        let prs = crate::prs::Prs::open(&slug, &self.me, &repo.path, actions.fetcher());
+        let about = crate::about::About::open(&slug, &repo.path, actions.fetcher());
+        let settings = crate::settings::RepoSettings::open(&slug, actions.fetcher());
+        Some(Box::new(
+            tui_core::Host::new(
+                Some(slug),
+                vec![
+                    // About first, where github.com puts it -- but the repo
+                    // still OPENS on Branches (`opening_on` below), which draws
+                    // from local git before any request lands.
+                    ("\u{1f4d6} About".into(), Box::new(about) as Box<dyn Screen>),
+                    ("\u{f418} Branches".into(), Box::new(branches)),
+                    ("\u{1f500} Pull Requests".into(), Box::new(prs)),
+                    ("\u{1f680} Actions".into(), Box::new(actions)),
+                    (crate::settings::TAB.into(), Box::new(settings)),
+                ],
+            )
+            .opening_on(1)
+            .pin_last(),
+        ))
+    }
+
     fn open_repo(&mut self, i: usize) -> Flow {
-        let repo = &self.repos[i];
-        match crate::Actions::open(repo) {
-            Some(actions) => {
-                let slug = repo.slug();
-                let branches =
-                    crate::branches::Branches::open(&slug, &repo.path, actions.fetcher());
-                let prs = crate::prs::Prs::open(&slug, &self.me, &repo.path, actions.fetcher());
-                let secrets = crate::secrets::Secrets::open(&slug, actions.fetcher());
-                let envs = crate::envs::Envs::open(&slug, actions.fetcher());
-                let about = crate::about::About::open(&slug, &repo.path, actions.fetcher());
-                Flow::Push(Box::new(
-                    tui_core::Host::new(
-                        Some(slug),
-                        // The same glyphs the fzf screens used as border labels,
-                        // so a repo reads the way it always did -- and the same
-                        // order the hub listed them in.
-                        vec![
-                            // About first, where github.com puts it -- but the
-                            // repo still OPENS on Branches (`opening_on` below),
-                            // which draws from local git before any request
-                            // lands. About waits on the network.
-                            ("\u{1f4d6} About".into(), Box::new(about) as Box<dyn Screen>),
-                            ("\u{f418} Branches".into(), Box::new(branches)),
-                            ("\u{1f500} Pull Requests".into(), Box::new(prs)),
-                            ("\u{1f680} Actions".into(), Box::new(actions)),
-                            ("\u{1f511} Secrets".into(), Box::new(secrets)),
-                            ("\u{1f3af} Environments".into(), Box::new(envs)),
-                        ],
-                    )
-                    .opening_on(1),
-                ))
-            }
+        match self.open_for(&self.repos[i]) {
+            Some(screen) => Flow::Push(screen),
             None => {
                 self.status = match &self.repos[i].remote {
                     Remote::Elsewhere(host) => {

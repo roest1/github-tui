@@ -1,8 +1,27 @@
-# The user level's other tabs, and one org's three.
+# The user level's tabs (opens on 👤 sam-dev), User Settings -> Keys, and one org's tabs.
 size 140 40
 run github
-wait lighthouse
-keys ggkl
+wait Pair Extraordinaire
+wait Harbor engineer
+shot 15-account
+
+keys jjjjjjjjj
+wait o opens it on github.com
+shot 24-achievement
+
+keys ggkh
+wait token scopes
+keys jj
+wait What this token may do
+shot 16-token-scopes
+
+keys k<cr>
+wait signing keys
+shot 17-keys
+
+keys q
+wait token scopes
+keys ggkh
 wait Harborworks
 keys j
 shot 11-orgs
@@ -21,23 +40,7 @@ wait Keepers
 keys j
 shot 14-org-teams
 
-keys q
-wait Harborworks
 keys ggkl
-wait Pair Extraordinaire
+wait team · 5/8 seats
 keys j
-wait Harbor engineer
-shot 15-account
-
-keys jjjjjjjjj
-wait o opens it on github.com
-shot 24-achievement
-
-keys Gk
-wait What this token may do
-shot 16-token-scopes
-
-keys ggkl
-wait signing keys
-keys jj
-shot 17-keys
+shot 26-org-settings

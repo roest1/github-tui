@@ -1,4 +1,4 @@
- sam-dev  📂 Repos  🏢 Orgs  [ 👤 Account ]  🔑 Keys
+ [ 👤 sam-dev ]  📂 Repos  🏢 Orgs                                                                                               ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
      [    Sam Dev sam-dev ]                         │README.md
        Lamps, horns and tides                       │────────────────────────────────────────────────────────────────────────
@@ -18,8 +18,8 @@
             Quickdraw                               │
             YOLO                                    │
                                                     │
-       token scopes     6 granted                   │
-       not available here     tokens, 2FA           │
+                                                    │
+                                                    │
                                                     │
                                                     │
                                                     │
