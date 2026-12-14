@@ -4,11 +4,11 @@ size 140 40
 run github
 wait Pair Extraordinaire
 keys ggkl
-wait lighthouse
+wait public
 keys j
 shot 01-repos
 
-keys /lighthouse<cr><cr>
+keys j<cr>/lighthouse<cr><cr>
 wait fix/beam-drift
 shot 02-branches
 
@@ -37,7 +37,7 @@ keys <cr>
 wait HARBOR_API_KEY
 shot 06-secrets
 
-keys q
+keys -
 wait deployment gates
 keys j<cr>
 wait production

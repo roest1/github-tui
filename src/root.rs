@@ -84,6 +84,13 @@ impl Root {
         let repos = index::scan(&root);
         let mut lanes: Vec<(String, Vec<usize>)> = Vec::new();
         for (i, r) in repos.iter().enumerate() {
+            // Organisations have their own top-level Orgs tab; keep Repos to
+            // personal lanes (`private`, `public`, etc.). `self.repos` still
+            // holds every clone so `repo_map()`, `clones()`, and `open_for()`
+            // work for org clones too.
+            if r.lane == "orgs" || r.lane.starts_with("orgs/") {
+                continue;
+            }
             match lanes.last_mut() {
                 // `scan` sorts by lane, so equal lanes are already adjacent and
                 // this is a run-length pass rather than a group-by.
@@ -91,10 +98,10 @@ impl Root {
                 _ => lanes.push((r.lane.clone(), vec![i])),
             }
         }
-        // Open on arrival. A tree that starts collapsed makes you press l on
-        // every lane to see what you have, on the screen whose entire job is
-        // showing you what you have.
-        let open = vec![true; lanes.len()];
+        // Start collapsed so `private` and `public` are two compact rows on
+        // arrival; `focused_on` still opens the lane of the repo you are
+        // standing in.
+        let open = vec![false; lanes.len()];
         Self {
             me: String::new(),
             root,
@@ -107,11 +114,6 @@ impl Root {
         }
     }
 
-    /// Who is signed in, for the screens that need "me" in a list.
-    ///
-    /// Passed in rather than looked up here: the caller already has it for
-    /// the title strip, and this screen's whole claim is that it reads the
-    /// disk and nothing else.
     /// Every clone of a GitHub repository, by `owner/name` in lower case,
     /// which is how GitHub compares them.
     pub fn clones(&self) -> std::collections::HashMap<String, PathBuf> {
@@ -124,6 +126,24 @@ impl Root {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Full `Repo` records by lowercase `owner/name`, including org clones, so
+    /// the Orgs tab can open any org repository that is cloned locally.
+    pub(crate) fn repo_map(&self) -> std::collections::HashMap<String, Repo> {
+        self.repos
+            .iter()
+            .filter_map(|r| match &r.remote {
+                Remote::GitHub { owner, name } => {
+                    Some((format!("{owner}/{name}").to_lowercase(), r.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn me(&self) -> &str {
+        &self.me
     }
 
     pub fn as_me(mut self, me: &str) -> Self {
@@ -148,11 +168,9 @@ impl Root {
         let Some(i) = found else {
             return self;
         };
-        let lane = self
-            .lanes
-            .iter()
-            .position(|(_, ids)| ids.contains(&i))
-            .unwrap_or(0);
+        let Some(lane) = self.lanes.iter().position(|(_, ids)| ids.contains(&i)) else {
+            return self;
+        };
         self.open[lane] = true;
         self.start_sel = self.row_of_repo(i).unwrap_or(0);
         self
@@ -287,29 +305,7 @@ impl Root {
     /// GitHub remote. Used both when pressing Enter on a row and when `github`
     /// is launched inside a repo to land directly on its Branches tab.
     pub fn open_for(&self, repo: &Repo) -> Option<Box<dyn Screen>> {
-        let actions = crate::Actions::open(repo)?;
-        let slug = repo.slug();
-        let branches = crate::branches::Branches::open(&slug, &repo.path, actions.fetcher());
-        let prs = crate::prs::Prs::open(&slug, &self.me, &repo.path, actions.fetcher());
-        let about = crate::about::About::open(&slug, &repo.path, actions.fetcher());
-        let settings = crate::settings::RepoSettings::open(&slug, actions.fetcher());
-        Some(Box::new(
-            tui_core::Host::new(
-                Some(slug),
-                vec![
-                    // About first, where github.com puts it -- but the repo
-                    // still OPENS on Branches (`opening_on` below), which draws
-                    // from local git before any request lands.
-                    ("\u{1f4d6} About".into(), Box::new(about) as Box<dyn Screen>),
-                    ("\u{f418} Branches".into(), Box::new(branches)),
-                    ("\u{1f500} Pull Requests".into(), Box::new(prs)),
-                    ("\u{1f680} Actions".into(), Box::new(actions)),
-                    (crate::settings::TAB.into(), Box::new(settings)),
-                ],
-            )
-            .opening_on(1)
-            .pin_last(),
-        ))
+        open_repo_screen(repo, &self.me)
     }
 
     fn open_repo(&mut self, i: usize) -> Flow {
@@ -336,6 +332,33 @@ impl Root {
         self.status = crate::browse(&url);
         Flow::Dirty
     }
+}
+
+/// Build the repo-level tabbed host for any local clone of a GitHub repo.
+pub(crate) fn open_repo_screen(repo: &Repo, me: &str) -> Option<Box<dyn Screen>> {
+    let actions = crate::Actions::open(repo)?;
+    let slug = repo.slug();
+    let branches = crate::branches::Branches::open(&slug, &repo.path, actions.fetcher());
+    let prs = crate::prs::Prs::open(&slug, me, &repo.path, actions.fetcher());
+    let about = crate::about::About::open(&slug, &repo.path, actions.fetcher());
+    let settings = crate::settings::RepoSettings::open(&slug, actions.fetcher());
+    Some(Box::new(
+        tui_core::Host::new(
+            Some(slug),
+            vec![
+                // About first, where github.com puts it -- but the repo still
+                // OPENS on Branches (`opening_on` below), which draws from
+                // local git before any request lands.
+                ("\u{1f4d6} About".into(), Box::new(about) as Box<dyn Screen>),
+                ("\u{f418} Branches".into(), Box::new(branches)),
+                ("\u{1f500} Pull Requests".into(), Box::new(prs)),
+                ("\u{1f680} Actions".into(), Box::new(actions)),
+                (crate::settings::TAB.into(), Box::new(settings)),
+            ],
+        )
+        .opening_on(1)
+        .pin_last(),
+    ))
 }
 
 impl Screen for Root {
@@ -545,7 +568,7 @@ mod tests {
     fn the_walk_matches_the_rows_open_and_closed() {
         let mut r = sample("walk");
         walk_agrees(&mut r);
-        r.open[0] = false;
+        r.open[0] = true;
         walk_agrees(&mut r);
         for o in r.open.iter_mut() {
             *o = false;
@@ -553,40 +576,40 @@ mod tests {
         walk_agrees(&mut r);
     }
 
-    /// The disagreement this screen exists to show: the lane is `orgs/acme`
-    /// and the owner is `acme-co`, and you can see both without opening
-    /// anything.
+    /// Orgs live on the Orgs tab, not on Repos; personal lanes still name the
+    /// owners inside them and keep org clones in `repo_map` for Orgs to open.
     #[test]
     fn a_lane_names_the_owners_inside_it() {
         let r = sample("detail");
-        let orgs = r.lanes.iter().position(|(n, _)| n == "orgs/acme").unwrap();
-        assert_eq!(r.lane_detail(orgs), "acme-co · 1 repo");
+        assert!(
+            !r.lanes.iter().any(|(n, _)| n.starts_with("orgs/")),
+            "orgs lanes should stay on the Orgs tab: {:?}",
+            r.lanes
+        );
+        assert!(r.repo_map().contains_key("acme-co/platform"));
         let public = r.lanes.iter().position(|(n, _)| n == "public").unwrap();
         assert_eq!(r.lane_detail(public), "roest1 · 2 repos");
     }
 
-    /// Lanes start open. A tree that starts collapsed makes you press `l` on
-    /// every lane to see what you have, on the screen whose job is showing you
-    /// what you have.
+    /// Lanes start collapsed so `private` and `public` stay compact until opened.
     #[test]
-    fn every_lane_starts_open() {
-        let mut r = sample("open");
+    fn every_lane_starts_collapsed() {
+        let mut r = sample("collapsed");
         let labels: Vec<String> = r.rows().iter().map(|x| x.label.clone()).collect();
-        assert!(labels.contains(&"mdgest".to_string()));
-        assert!(labels.contains(&"platform".to_string()));
+        assert!(labels.contains(&"public".to_string()));
+        assert!(!labels.contains(&"mdgest".to_string()));
     }
 
-    /// `github` inside a repo lands on that repo's row rather than at the top,
-    /// so popping back from its screens returns where you came from.
+    /// `github` inside a repo lands on that repo's row, opening its lane.
     #[test]
     fn it_can_start_focused_on_the_repo_you_are_standing_in() {
         let r = sample("focused");
         let root = r.root.clone();
-        let here = index::current(&root.join("orgs/acme/platform"), &root).expect("a repo");
+        let here = index::current(&root.join("public/site"), &root).expect("a repo");
         let mut r = r.focused_on(&here);
         let sel = r.initial_sel();
         let rows = r.rows();
-        assert_eq!(rows[sel].label, "platform");
+        assert_eq!(rows[sel].label, "site");
     }
 
     /// A repo cloned outside the index has no row to land on. Falling back to
@@ -640,12 +663,12 @@ mod tests {
         let r = sample("second-clone");
         let other = tree(
             "second-clone-src",
-            &[("elsewhere", "https://github.com/Acme-Co/Platform.git")],
+            &[("elsewhere", "https://github.com/Roest1/Site.git")],
         );
         let here = index::current(&other.join("elsewhere"), &other).expect("a repo");
         let mut r = r.focused_on(&here);
         let sel = r.initial_sel();
-        assert_eq!(r.rows()[sel].label, "platform");
+        assert_eq!(r.rows()[sel].label, "site");
     }
 
     /// `l` is a direction: it opens a closed lane, and on an open one it does
@@ -653,11 +676,11 @@ mod tests {
     #[test]
     fn l_opens_a_closed_lane_and_never_closes_one() {
         let mut r = sample("l-opens");
-        assert!(matches!(r.on_action(Action::Open, 0), Flow::Continue));
-        assert!(r.open[0], "l closed an open lane");
-        r.open[0] = false;
+        assert!(!r.open[0], "lanes start collapsed");
         assert!(matches!(r.on_action(Action::Open, 0), Flow::Dirty));
         assert!(r.open[0], "l did not open a closed lane");
+        assert!(matches!(r.on_action(Action::Open, 0), Flow::Continue));
+        assert!(r.open[0], "l closed an open lane");
         assert!(matches!(r.on_action(Action::Activate, 0), Flow::Dirty));
         assert!(!r.open[0], "enter did not close it");
     }

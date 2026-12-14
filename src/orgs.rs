@@ -28,12 +28,14 @@
 //! can do is not pretend: a list that comes back a full page long ends in a
 //! row saying it may have been cut.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::Deserialize;
 use tui_core::{nav::Action, Flow, Host, Pane, Row, Screen, Tick};
 
 use crate::gh::{Fetcher, Got, Req, PAGE};
+use crate::index::Repo;
 use crate::paint::{idx, BOLD, DIM, GRY, OFF, ORG, PUR, RED};
 
 /// The row that ends a list which may have been cut. A row of its own,
@@ -98,6 +100,8 @@ struct OrgRepo {
 
 pub struct OrgList {
     fetch: Arc<Fetcher>,
+    clones: Arc<HashMap<String, Repo>>,
+    me: String,
     orgs: Vec<Org>,
     epoch_seen: u64,
     error: Option<String>,
@@ -115,11 +119,19 @@ impl OrgList {
         });
         Self {
             fetch,
+            clones: Arc::default(),
+            me: String::new(),
             orgs: Vec::new(),
             epoch_seen: 0,
             error: None,
             sel: 0,
         }
+    }
+
+    pub(crate) fn with_clones(mut self, clones: HashMap<String, Repo>, me: &str) -> Self {
+        self.clones = Arc::new(clones);
+        self.me = me.to_string();
+        self
     }
 
     fn detail_req(login: &str) -> Req {
@@ -318,7 +330,12 @@ impl Screen for OrgList {
     fn on_action(&mut self, action: Action, sel: usize) -> Flow {
         match action {
             Action::Activate => match self.at(sel) {
-                Some(o) => Flow::Push(Box::new(org_screen(Arc::clone(&self.fetch), &o.login))),
+                Some(o) => Flow::Push(Box::new(org_screen_with_clones(
+                    Arc::clone(&self.fetch),
+                    &o.login,
+                    Arc::clone(&self.clones),
+                    &self.me,
+                ))),
                 None => Flow::Continue,
             },
             Action::Key('r') => {
@@ -356,12 +373,26 @@ fn cut_pane(what: &str) -> Vec<String> {
 
 /// An org's tabs: repos, members, teams, plus contextual Settings pinned right.
 pub fn org_screen(fetch: Arc<Fetcher>, login: &str) -> Host {
+    org_screen_with_clones(fetch, login, Arc::default(), "")
+}
+
+fn org_screen_with_clones(
+    fetch: Arc<Fetcher>,
+    login: &str,
+    clones: Arc<HashMap<String, Repo>>,
+    me: &str,
+) -> Host {
     Host::new(
         Some(login.to_string()),
         vec![
             (
                 "\u{1f4e6} Repos".into(),
-                Box::new(OrgPane::repos(Arc::clone(&fetch), login)) as Box<dyn Screen>,
+                Box::new(OrgPane::repos_with_clones(
+                    Arc::clone(&fetch),
+                    login,
+                    clones,
+                    me,
+                )) as Box<dyn Screen>,
             ),
             (
                 "\u{1f465} Members".into(),
@@ -420,6 +451,8 @@ pub struct OrgPane {
     org: String,
     kind: Kind,
     path: String,
+    clones: Arc<HashMap<String, Repo>>,
+    me: String,
     epoch_seen: u64,
     error: Option<String>,
     rows: Vec<Line>,
@@ -447,6 +480,8 @@ impl OrgPane {
             org: org.to_string(),
             kind,
             path,
+            clones: Arc::default(),
+            me: String::new(),
             epoch_seen: 0,
             error: None,
             rows: Vec::new(),
@@ -455,9 +490,27 @@ impl OrgPane {
         }
     }
 
-    fn repos(fetch: Arc<Fetcher>, org: &str) -> Self {
-        Self::make(fetch, org, Kind::Repos)
+    fn repos_with_clones(
+        fetch: Arc<Fetcher>,
+        org: &str,
+        clones: Arc<HashMap<String, Repo>>,
+        me: &str,
+    ) -> Self {
+        let mut p = Self::make(fetch, org, Kind::Repos);
+        p.clones = clones;
+        p.me = me.to_string();
+        p
     }
+
+    fn clone_at(&self, sel: usize) -> Option<&Repo> {
+        if self.kind != Kind::Repos {
+            return None;
+        }
+        let line = self.at(sel)?;
+        let key = format!("{}/{}", self.org, line.label).to_lowercase();
+        self.clones.get(&key)
+    }
+
     fn members(fetch: Arc<Fetcher>, org: &str) -> Self {
         Self::make(fetch, org, Kind::Members)
     }
@@ -535,15 +588,22 @@ impl OrgPane {
                 lines.push(format!("{BOLD}{}/{}{OFF}", self.org, label));
                 lines.push(format!("{GRY}{detail}{OFF}"));
                 lines.push(crate::paint::rule(cols));
-                lines.push(format!(
-                    "{DIM}Not cloned here, or it would be in the Repos tab{OFF}"
-                ));
-                lines.push(format!(
-                    "{DIM}of your account, read from disk. This list is the{OFF}"
-                ));
-                lines.push(format!("{DIM}org's, from the API.{OFF}"));
-                lines.push(String::new());
-                lines.push(format!("{ORG}o{OFF} opens it on github.com"));
+                if let Some(repo) = self.clone_at(sel) {
+                    lines.push(format!(
+                        "{DIM}cloned at {}{OFF}",
+                        crate::index::shown(&repo.path.display().to_string())
+                    ));
+                    lines.push(String::new());
+                    lines.push(format!(
+                        "{ORG}enter{OFF} opens it \u{b7} {ORG}o{OFF} opens it on github.com"
+                    ));
+                } else {
+                    lines.push(format!(
+                        "{DIM}Not cloned under ~/github — o opens it on github.com.{OFF}"
+                    ));
+                    lines.push(String::new());
+                    lines.push(format!("{ORG}o{OFF} opens it on github.com"));
+                }
             }
             Kind::Members => {
                 lines.push(format!("{BOLD}{label}{OFF}"));
@@ -694,6 +754,17 @@ impl Screen for OrgPane {
     fn on_action(&mut self, action: Action, sel: usize) -> Flow {
         self.status.clear();
         match action {
+            Action::Activate if self.kind == Kind::Repos => match self.clone_at(sel) {
+                Some(repo) => match crate::root::open_repo_screen(repo, &self.me) {
+                    Some(screen) => Flow::Push(screen),
+                    None => Flow::Continue,
+                },
+                None if self.at(sel).is_some() => {
+                    self.status = "not cloned locally — o opens on github.com".into();
+                    Flow::Dirty
+                }
+                None => Flow::Continue,
+            },
             Action::Key('o') => {
                 let Some(url) = self.url_at(sel) else {
                     return Flow::Continue;
@@ -716,6 +787,9 @@ impl Screen for OrgPane {
     fn footer(&self) -> String {
         // Only a row that IS a repo or a member has anything for `o` to open.
         match (self.kind, self.at(self.sel)) {
+            (Kind::Repos, Some(_)) if self.clone_at(self.sel).is_some() => {
+                "enter open \u{b7} o browser \u{b7} r refresh".into()
+            }
             (Kind::Repos, Some(_)) => "o browser \u{b7} r refresh".into(),
             (Kind::Members, Some(_)) => "o profile \u{b7} r refresh".into(),
             _ => "r refresh".into(),

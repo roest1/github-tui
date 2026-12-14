@@ -1,18 +1,18 @@
  👤 sam-dev  [ 📂 Repos ]  🏢 Orgs                                   ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────
-     [ ▾ private ]   sam-dev · 2 repos            │private
-         ledger                                   │
-         scratch     local only                   │~/github/private
+     [ ▸ private ]   sam-dev · 2 repos            │private
                                                   │
-       ▾ public     sam-dev, BurntSushi · 4 repos │sam-dev · 2 repos
-         dotfiles                                 │
-         lighthouse                fix/beam-drift │Lanes come from where you fi…
-         ripgrep     BurntSushi/ripgrep           │its remote — a clone of some…
-         tide-clock                               │stays where you put it and s…
+       ▸ public     sam-dev, BurntSushi · 4 repos │~/github/private
+                                                  │
+                                                  │sam-dev · 2 repos
+                                                  │
+                                                  │Lanes come from where you fi…
+                                                  │its remote — a clone of some…
+                                                  │stays where you put it and s…
                                                   │is.
-       ▾ orgs/harborworks     harborworks · 2 re… │
-         buoys                                    │One here has no github remot…
-         charts                                   │
+                                                  │
+                                                  │One here has no github remot…
+                                                  │
                                                   │
                                                   │
                                                   │
@@ -21,4 +21,4 @@
                                                   │
                                                   │
  enter open/close
- k at the top row reaches the tabs · q quit
+ k at the top row reaches the tabs · ctrl-c quit

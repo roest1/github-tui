@@ -37,4 +37,4 @@ keys
                                                     │
                                                     │
                                                     │
- enter open/close · r refresh · q back
+ enter open/close · r refresh · - back · ctrl-c quit

@@ -37,4 +37,4 @@
                                                     │
                                                     │
                                                     │
- j/k move · enter pick · l to the list · k at the top for the tabs · q back
+ j/k move · enter pick · l to the list · k at the top for the tabs · - back · ctrl-c quit

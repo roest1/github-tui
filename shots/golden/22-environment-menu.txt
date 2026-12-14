@@ -37,4 +37,4 @@ environment · production
                                                     │
                                                     │
                                                     │
- enter asks, then y · q back
+ enter asks, then y · - back · ctrl-c quit

@@ -37,4 +37,4 @@ sam-dev/lighthouse · rules on main
                                                     │
                                                     │
                                                     │
- enter open/close · o browser · r refresh · q back
+ enter open/close · o browser · r refresh · - back · ctrl-c quit

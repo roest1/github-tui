@@ -37,4 +37,4 @@ selection · 2 pull requests
                                                     │
                                                     │
                                                     │
- enter asks, then y · cannot be undone · q back
+ enter asks, then y · cannot be undone · - back · ctrl-c quit

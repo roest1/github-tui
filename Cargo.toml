@@ -17,7 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 # The same spec as every other tui-core user, so they resolve to one copy.
-tui-core = { git = "https://github.com/roest1/tui-core", branch = "main" }
+tui-core = { git = "https://github.com/roest1/tui-core", branch = "feat/oil-back-and-ctrl-c-quit" }
 libc = "0.2"
 # The 67 jq programs the fzf implementation spent describing the Actions API,
 # replaced by one set of typed structs. See the header of src/model.rs.

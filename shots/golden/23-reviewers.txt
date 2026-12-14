@@ -37,4 +37,4 @@ required reviewers · production
                                                     │
                                                     │
                                                     │
- enter sends the ticked set · j into the list · q back
+ enter sends the ticked set · j into the list · - back · ctrl-c quit

@@ -1,10 +1,10 @@
-# A branch's menu.
+# A branch's menu and the in-TUI PR merge screen.
 size 140 40
 run github
 wait Pair Extraordinaire
 keys ggkl
-wait lighthouse
-keys j/lighthouse<cr><cr>
+wait public
+keys jj<cr>/lighthouse<cr><cr>
 wait fix/beam-drift
 keys jj<cr>
 wait Delete remote branch

@@ -37,4 +37,4 @@
                                                     │
                                                     │
  enter open · o browser
- k at the top row reaches the tabs · q back
+ k at the top row reaches the tabs · - back · ctrl-c quit

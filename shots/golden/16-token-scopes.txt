@@ -37,4 +37,4 @@
                                                     │
                                                     │
  o browser · r refresh
- k at the top row reaches the tabs · q quit
+ k at the top row reaches the tabs · ctrl-c quit
