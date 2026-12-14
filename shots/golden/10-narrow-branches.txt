@@ -1,7 +1,6 @@
- sam-dev/lighthouse  📖 About  [ 🌿 Branches ]  🔀 Pull Requests  🚀 Actions…
+ sam-dev/lighthouse  📖 About  [  Branches ]  🔀 Pull Requests  🚀 Actions…
 ────────────────────────────────────────────────────────────────────────────────
-     [ ▾ ⭐ default ]   1
-         ○⭐ main     Merge pu…  Sam Dev          1d               ✅ ok
+     [ ○ [default] ⭐🔒 main ]   Sam Dev          1d               ✅ ok
 
        ▾ 🌱 your branches     2
          ●   fix/beam-drift      Sam Dev          2h ↑  1 ↓  0     ✅ ok   #214
@@ -19,6 +18,7 @@
 
 
 
- enter open/close · f fetch · r refresh
+
+ enter what you can do to it · f fetch · r refresh
  ● here  ○ local copy  ⭐ default  🔒 protected  ↑ahead ↓behind the default
  k at the top row reaches the tabs · q back

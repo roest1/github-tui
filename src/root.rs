@@ -306,7 +306,7 @@ impl Root {
                             // which draws from local git before any request
                             // lands. About waits on the network.
                             ("\u{1f4d6} About".into(), Box::new(about) as Box<dyn Screen>),
-                            ("\u{1f33f} Branches".into(), Box::new(branches)),
+                            ("\u{f418} Branches".into(), Box::new(branches)),
                             ("\u{1f500} Pull Requests".into(), Box::new(prs)),
                             ("\u{1f680} Actions".into(), Box::new(actions)),
                             ("\u{1f511} Secrets".into(), Box::new(secrets)),
