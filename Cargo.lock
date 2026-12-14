@@ -518,7 +518,7 @@ dependencies = [
 [[package]]
 name = "tui-core"
 version = "0.1.0"
-source = "git+https://github.com/roest1/tui-core?branch=feat%2Foil-back-and-ctrl-c-quit#dc5cf1518e33566fe408a7131351684e41c50597"
+source = "git+https://github.com/roest1/tui-core?branch=main#ce5b737557ed7f9df32bed5fe54ad036d29bb080"
 dependencies = [
  "base64",
  "crossterm",
