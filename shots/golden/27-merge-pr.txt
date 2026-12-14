@@ -1,0 +1,40 @@
+merge · sam-dev/lighthouse #214
+     [ ▸ Merge method ]   merge commit              │#214 Keep the beam level when the wind shifts
+       Delete head branch     after merge       [x] │fix/beam-drift → main
+                                                    │────────────────────────────────────────────────────────────────────────
+       Update branch     sync with base             │state      ready
+       Merge PR #214     merge commit         ready │head       a6b8d03
+                                                    │
+                                                    │Merge method
+                                                    │Only methods enabled in this repository's settings are offered.
+                                                    │enter expands/selects
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ enter open/close · o browser · r refresh · q back

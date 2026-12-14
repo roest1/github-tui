@@ -34,6 +34,7 @@ pub mod index;
 pub mod logs;
 pub mod markdown;
 pub mod menu;
+pub mod merge;
 pub mod model;
 pub mod nvim;
 pub mod orgs;
@@ -258,6 +259,7 @@ mod tests {
         ("Reviewers", "23-reviewers"),
         ("RepoSettings", "25-repo-settings"),
         ("OrgSettings", "26-org-settings"),
+        ("Merge", "27-merge-pr"),
     ];
 
     /// Read off the source, so a screen cannot be added and left out: every

@@ -864,6 +864,23 @@ impl Branches {
         ));
         match self.prs.get(&name) {
             Some((n, _)) => {
+                let pr_num = *n;
+                items.push(Item::new(
+                    format!("Merge PR #{pr_num}"),
+                    "merge or update branch in github-tui",
+                    Act::open({
+                        let (repo, fetch, writes) =
+                            (repo.clone(), Arc::clone(&self.fetch), self.writes.clone());
+                        move || {
+                            Box::new(crate::merge::Merge::open(
+                                &repo,
+                                pr_num,
+                                Arc::clone(&fetch),
+                                writes.clone(),
+                            ))
+                        }
+                    }),
+                ));
                 items.push(Item::new(
                     format!("Open PR #{n}"),
                     "gh pr view --web",

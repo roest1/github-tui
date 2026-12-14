@@ -810,14 +810,23 @@ impl Prs {
                 "gh pr edit",
                 Act::Run(gh(&["edit", &n])),
             ));
-            items.push(
-                Item::new("Merge", "gh pr merge", Act::Run(gh(&["merge", &n])))
-                    .confirm()
-                    .note(&[
-                        "gh asks which merge method and whether to delete",
-                        "the branch, so this confirms the merge itself.",
-                    ]),
-            );
+            let pr_num = pr.number;
+            items.push(Item::new(
+                "Merge",
+                "merge or update branch in github-tui",
+                Act::open({
+                    let (repo, fetch, writes) =
+                        (repo.clone(), Arc::clone(&self.fetch), self.writes.clone());
+                    move || {
+                        Box::new(crate::merge::Merge::open(
+                            &repo,
+                            pr_num,
+                            Arc::clone(&fetch),
+                            writes.clone(),
+                        ))
+                    }
+                }),
+            ));
             items.push(
                 Item::new(
                     if pr.is_draft {

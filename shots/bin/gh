@@ -361,9 +361,15 @@ def api(path):
         return {"login": "harborworks", "name": "Harborworks", "description": "Instruments for working harbors", "blog": "",
                 "location": "Portland, ME", "public_repos": 11, "owned_private_repos": 4, "plan": {"name": "team", "seats": 8, "filled_seats": 5}}
     if path.rstrip("/") == f"repos/{REPO}":
-        return {"id": 1, "default_branch": "main"}
+        return {"id": 1, "default_branch": "main", "allow_merge_commit": True,
+                "allow_squash_merge": True, "allow_rebase_merge": True,
+                "delete_branch_on_merge": True,
+                "permissions": {"admin": True, "push": True, "pull": True}}
     if m := re.match(r"repos/[^/]+/[^/?]+/?(.*)", path) if not path.startswith(f"repos/{REPO}/") else None:
-        return bare(m[1]) if m[1] else {"id": 2, "default_branch": "main"}
+        return bare(m[1]) if m[1] else {"id": 2, "default_branch": "main", "allow_merge_commit": True,
+                                        "allow_squash_merge": True, "allow_rebase_merge": True,
+                                        "delete_branch_on_merge": False,
+                                        "permissions": {"admin": False, "push": True, "pull": True}}
     if not path.startswith(f"repos/{REPO}/"):
         return None
     tail = path[len(f"repos/{REPO}/"):]
@@ -372,6 +378,16 @@ def api(path):
     if tail.startswith("pulls?"):
         return [{"number": p["number"], "draft": p["isDraft"], "head": {"ref": p["headRefName"], "repo": HOME},
                  "base": {"ref": "main", "repo": HOME}} for p in prs()]
+    if m := re.match(r"pulls/(\d+)$", tail):
+        num = int(m[1])
+        p = next((x for x in prs() if x["number"] == num), None)
+        if not p:
+            return None
+        ms = {214: "clean", 213: "behind", 211: "blocked", 208: "draft", 203: "clean"}.get(num, "clean")
+        return {"number": p["number"], "title": p["title"], "state": "open", "draft": p["isDraft"],
+                "merged": False, "mergeable": True, "mergeable_state": ms,
+                "head": {"ref": p["headRefName"], "sha": p["headRefOid"]},
+                "base": {"ref": p["baseRefName"]}}
     if tail.startswith("actions/runs?"):
         return runs(tail)
     if m := re.match(r"actions/runs/(\d+)/jobs", tail):

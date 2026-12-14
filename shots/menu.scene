@@ -9,3 +9,7 @@ wait fix/beam-drift
 keys jj<cr>
 wait Delete remote branch
 shot 08-branch-menu
+
+keys j<cr>
+wait Merge PR #214
+shot 27-merge-pr

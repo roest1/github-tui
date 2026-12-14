@@ -217,7 +217,7 @@ impl Item {
 ///
 /// An argument under the home directory is drawn with `~` (`index::shown`).
 /// The argv that runs is untouched.
-fn wrap_argv(argv: &[String], width: usize) -> Vec<String> {
+pub(crate) fn wrap_argv(argv: &[String], width: usize) -> Vec<String> {
     let width = width.max(12);
     let mut out: Vec<String> = Vec::new();
     let mut line = String::new();
