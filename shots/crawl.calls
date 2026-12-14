@@ -76,6 +76,11 @@ api -i repos/sam-dev/lighthouse/contributors?per_page=100
 api -i repos/sam-dev/lighthouse/deployments?environment=production&per_page=5
 api -i repos/sam-dev/lighthouse/deployments?environment=staging&per_page=5
 api -i repos/sam-dev/lighthouse/environments?per_page=100
+api -i repos/sam-dev/lighthouse/pulls/203
+api -i repos/sam-dev/lighthouse/pulls/208
+api -i repos/sam-dev/lighthouse/pulls/211
+api -i repos/sam-dev/lighthouse/pulls/213
+api -i repos/sam-dev/lighthouse/pulls/214
 api -i repos/sam-dev/lighthouse/pulls?state=open&per_page=100
 api -i repos/sam-dev/lighthouse/readme
 api -i repos/sam-dev/lighthouse/rules/branches/feat/keeper-dashboard

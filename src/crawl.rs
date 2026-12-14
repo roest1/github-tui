@@ -593,7 +593,10 @@ fn short_command(argv: &[String]) -> String {
                         .map(|l| l.to_string()),
                 );
             }
-            _ if verbs && w.chars().all(|c| c.is_ascii_lowercase()) && out.len() < most => {
+            _ if verbs
+                && w.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+                && out.len() < most =>
+            {
                 out.push(w.to_string());
             }
             _ => verbs = verbs && out.len() < 2,
@@ -700,11 +703,12 @@ const CONFIRMED: &[&str] = &[
     "gh pr checkout",
     "gh pr edit --add-label",
     "gh pr edit --add-reviewer",
-    "gh pr merge",
+    "gh pr merge --merge --delete-branch --match-head-commit",
     "gh pr ready",
     "gh pr ready --undo",
     "gh pr review --approve",
     "gh pr review --request-changes",
+    "gh pr update-branch",
     "gh repo edit --add-topic",
     "gh repo edit --default-branch",
     "gh repo edit --description",
