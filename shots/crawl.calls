@@ -34,6 +34,16 @@ api -i repos/harborworks/buoys/environments?per_page=100
 api -i repos/harborworks/buoys/pulls?state=open&per_page=100
 api -i repos/harborworks/buoys/readme
 api -i repos/harborworks/buoys/rules/branches/main
+api -i repos/harborworks/charts
+api -i repos/harborworks/charts/actions/runs?per_page=100
+api -i repos/harborworks/charts/actions/runs?per_page=40
+api -i repos/harborworks/charts/actions/runs?per_page=40&branch=main
+api -i repos/harborworks/charts/branches?per_page=100
+api -i repos/harborworks/charts/contributors?per_page=100
+api -i repos/harborworks/charts/environments?per_page=100
+api -i repos/harborworks/charts/pulls?state=open&per_page=100
+api -i repos/harborworks/charts/readme
+api -i repos/harborworks/charts/rules/branches/main
 api -i repos/sam-dev/dotfiles
 api -i repos/sam-dev/dotfiles/actions/runs?per_page=100
 api -i repos/sam-dev/dotfiles/actions/runs?per_page=40
@@ -88,16 +98,6 @@ api -i repos/sam-dev/lighthouse/rules/branches/fix/beam-drift
 api -i repos/sam-dev/lighthouse/rules/branches/main
 api -i repos/sam-dev/lighthouse/rulesets/77
 api -i repos/sam-dev/sam-dev/readme
-api -i repos/sam-dev/tide-clock
-api -i repos/sam-dev/tide-clock/actions/runs?per_page=100
-api -i repos/sam-dev/tide-clock/actions/runs?per_page=40
-api -i repos/sam-dev/tide-clock/actions/runs?per_page=40&branch=main
-api -i repos/sam-dev/tide-clock/branches?per_page=100
-api -i repos/sam-dev/tide-clock/contributors?per_page=100
-api -i repos/sam-dev/tide-clock/environments?per_page=100
-api -i repos/sam-dev/tide-clock/pulls?state=open&per_page=100
-api -i repos/sam-dev/tide-clock/readme
-api -i repos/sam-dev/tide-clock/rules/branches/main
 api -i user
 api -i user/gpg_keys?per_page=100
 api -i user/keys?per_page=100
@@ -106,21 +106,21 @@ api -i user/ssh_signing_keys?per_page=100
 api -i users/sam-dev/social_accounts
 api graphql -f owner=BurntSushi -f name=ripgrep -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
 api graphql -f owner=harborworks -f name=buoys -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
+api graphql -f owner=harborworks -f name=charts -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
 api graphql -f owner=sam-dev -f name=dotfiles -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
 api graphql -f owner=sam-dev -f name=ledger -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
 api graphql -f owner=sam-dev -f name=lighthouse -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
-api graphql -f owner=sam-dev -f name=tide-clock -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
 pr list --repo BurntSushi/ripgrep --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
 pr list --repo harborworks/buoys --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
+pr list --repo harborworks/charts --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
 pr list --repo sam-dev/dotfiles --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
 pr list --repo sam-dev/ledger --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
 pr list --repo sam-dev/lighthouse --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
-pr list --repo sam-dev/tide-clock --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
 secret list --repo BurntSushi/ripgrep --json name,updatedAt
 secret list --repo harborworks/buoys --json name,updatedAt
+secret list --repo harborworks/charts --json name,updatedAt
 secret list --repo sam-dev/dotfiles --json name,updatedAt
 secret list --repo sam-dev/ledger --json name,updatedAt
 secret list --repo sam-dev/lighthouse --env production --json name,updatedAt
 secret list --repo sam-dev/lighthouse --env staging --json name,updatedAt
 secret list --repo sam-dev/lighthouse --json name,updatedAt
-secret list --repo sam-dev/tide-clock --json name,updatedAt

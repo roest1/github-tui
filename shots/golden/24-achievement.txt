@@ -37,4 +37,4 @@
                                                     │
                                                     │
  o opens it on github.com · v read the README · r refresh
- k at the top row reaches the tabs · q quit
+ k at the top row reaches the tabs · ctrl-c quit

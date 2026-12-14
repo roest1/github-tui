@@ -37,4 +37,4 @@
 
  enter what you can do to it · f fetch · r refresh
  ● here  ○ local copy  ⭐ default  🔒 protected  ↑ahead ↓behind the default
- k at the top row reaches the tabs · q back
+ k at the top row reaches the tabs · - back · ctrl-c quit

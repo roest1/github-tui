@@ -3,11 +3,9 @@
      [ buoys ]   1d · Go                     public │harborworks/buoys
        charts     2d · Python                       │1d · Go
                                                     │────────────────────────────────────────────────────────────────────────
-                                                    │Not cloned here, or it would be in the Repos tab
-                                                    │of your account, read from disk. This list is the
-                                                    │org's, from the API.
+                                                    │cloned at ~/github/orgs/harborworks/buoys
                                                     │
-                                                    │o opens it on github.com
+                                                    │enter opens it · o opens it on github.com
                                                     │
                                                     │
                                                     │
@@ -36,5 +34,7 @@
                                                     │
                                                     │
                                                     │
- o browser · r refresh
- k at the top row reaches the tabs · q back
+                                                    │
+                                                    │
+ enter open · o browser · r refresh
+ k at the top row reaches the tabs · - back · ctrl-c quit

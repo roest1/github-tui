@@ -37,4 +37,4 @@ environments
                                                     │
                                                     │
                                                     │
- enter its menu · o browser · r refresh · q back
+ enter its menu · o browser · r refresh · - back · ctrl-c quit

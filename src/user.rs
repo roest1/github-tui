@@ -49,6 +49,8 @@ use crate::root::Root;
 /// reads as whose account this is.
 pub fn screen(fetch: Arc<Fetcher>, root: Root, login: Option<&str>) -> Host {
     let clones = root.clones();
+    let repo_map = root.repo_map();
+    let me = root.me().to_string();
     let home = format!("\u{1f464} {}", login.unwrap_or("Account"));
     Host::new(
         None,
@@ -64,7 +66,7 @@ pub fn screen(fetch: Arc<Fetcher>, root: Root, login: Option<&str>) -> Host {
             ("\u{1f4c2} Repos".into(), Box::new(root)),
             (
                 "\u{1f3e2} Orgs".into(),
-                Box::new(OrgList::new(Arc::clone(&fetch))),
+                Box::new(OrgList::new(Arc::clone(&fetch)).with_clones(repo_map, &me)),
             ),
             (
                 crate::settings::TAB.into(),

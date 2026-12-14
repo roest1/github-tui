@@ -4,8 +4,8 @@ size 140 40
 run github
 wait Pair Extraordinaire
 keys ggkl
-wait lighthouse
-keys j/lighthouse<cr><cr>
+wait public
+keys jj<cr>/lighthouse<cr><cr>
 wait fix/beam-drift
 keys <cr>
 wait Effective rules
@@ -14,7 +14,7 @@ wait can bypass
 shot 18-rules
 
 # `G` is the sidebar's last row, which has nothing to open, so `l` crosses.
-keys qq
+keys --
 wait fix/beam-drift
 keys ggkl
 wait Keep the beam level
@@ -22,7 +22,7 @@ keys jGlj<cr>
 wait Checkout locally
 shot 19-pull-request-menu
 
-keys q
+keys -
 wait 0 of 5 ticked
 keys <space>j<space>gg
 wait 2 of 5 ticked
@@ -30,7 +30,7 @@ keys <cr>
 wait Close
 shot 20-bulk-menu
 
-keys q
+keys -
 wait 2 of 5 ticked
 keys ggkl
 wait Fog horn
@@ -38,7 +38,7 @@ keys jjj<cr>
 wait Complete job
 shot 21-steps
 
-keys q
+keys -
 wait Fog horn
 keys ggkl
 wait deployment gates

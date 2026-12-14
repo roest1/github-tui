@@ -19,7 +19,7 @@ keys k<cr>
 wait signing keys
 shot 17-keys
 
-keys q
+keys -
 wait token scopes
 keys ggkh
 wait Harborworks

@@ -38,7 +38,7 @@ fn main() -> std::io::Result<()> {
             println!("the top row reaches them.");
             println!();
             println!("  j/k move · h/l close/open, or across · gg/G ends");
-            println!("  ctrl-d/u page · enter open · / filter · q back, out at the top");
+            println!("  ctrl-d/u page · enter open · / filter · - back · ctrl-c quit");
             println!();
             println!("  o browser · r refresh, on every screen that fetches");
             println!("  on the runs list: b the other scope · e rerun · x cancel · L log");
