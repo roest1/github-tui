@@ -46,6 +46,7 @@ pub mod rules;
 pub mod runs;
 pub mod scopes;
 pub mod secrets;
+pub mod settings;
 pub mod steps;
 pub mod time;
 pub mod user;
@@ -249,11 +250,14 @@ mod tests {
         ("OrgList", "11-orgs"),
         ("OrgPane", "12-org-repos"),
         ("Account", "15-account"),
+        ("UserSettings", "16-token-scopes"),
         ("Keys", "17-keys"),
         ("Rules", "18-rules"),
         ("Steps", "21-steps"),
         ("EnvMenu", "22-environment-menu"),
         ("Reviewers", "23-reviewers"),
+        ("RepoSettings", "25-repo-settings"),
+        ("OrgSettings", "26-org-settings"),
     ];
 
     /// Read off the source, so a screen cannot be added and left out: every

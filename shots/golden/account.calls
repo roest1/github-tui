@@ -1,17 +1,3 @@
-# 11-orgs
-api -i orgs/harborworks
-api -i user
-api -i user/gpg_keys?per_page=100
-api -i user/keys?per_page=100
-api -i user/orgs?per_page=100
-api -i user/ssh_signing_keys?per_page=100
-config get user -h github.com
-# 12-org-repos
-api -i orgs/harborworks/members?per_page=100
-api -i orgs/harborworks/repos?per_page=100&sort=pushed
-api -i orgs/harborworks/teams?per_page=100
-# 13-org-members
-# 14-org-teams
 # 15-account
 api -i -H Authorization: none https://github.com/sam-dev?tab=achievements
 api -i https://avatars.githubusercontent.com/u/90?v=4&s=96
@@ -20,7 +6,22 @@ api -i https://github.githubassets.com/assets/pull-shark-default-0000.png
 api -i https://github.githubassets.com/assets/quickdraw-default-0000.png
 api -i https://github.githubassets.com/assets/yolo-default-0000.png
 api -i repos/sam-dev/sam-dev/readme
+api -i user
+api -i user/orgs?per_page=100
 api -i users/sam-dev/social_accounts
+config get user -h github.com
 # 24-achievement
 # 16-token-scopes
 # 17-keys
+api -i user/gpg_keys?per_page=100
+api -i user/keys?per_page=100
+api -i user/ssh_signing_keys?per_page=100
+# 11-orgs
+api -i orgs/harborworks
+# 12-org-repos
+api -i orgs/harborworks/members?per_page=100
+api -i orgs/harborworks/repos?per_page=100&sort=pushed
+api -i orgs/harborworks/teams?per_page=100
+# 13-org-members
+# 14-org-teams
+# 26-org-settings

@@ -1,0 +1,40 @@
+ sam-dev/lighthouse  📖 About   Branches  🔀 Pull Requests  🚀 Actions                                                      [ ⚙️ Settings ]
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     [ 🔑 Secrets ]   Actions & environment secrets │🔑 Secrets
+       🎯 Environments     deployment gates & revi… │────────────────────────────────────────────────────────────────────────
+                                                    │Actions secrets for sam-dev/lighthouse and each deployment
+                                                    │environment.
+                                                    │
+                                                    │Values never pass through this process: gh reads
+                                                    │them directly from the terminal.
+                                                    │
+                                                    │enter opens Secrets · o opens github.com
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ enter open · o browser
+ k at the top row reaches the tabs · q back

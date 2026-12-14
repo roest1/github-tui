@@ -744,7 +744,7 @@ const OPENS_ELSEWHERE: &[(&str, &str)] = &[(
 /// Every other screen has to look different once the answer is "no", which is
 /// rule 8: failed is not loading. A screen that lands in this list by
 /// mistake is one that says "fetching" forever.
-const ASKS_NOTHING: &[&str] = &["Menu", "Root"];
+const ASKS_NOTHING: &[&str] = &["Menu", "RepoSettings", "Root"];
 
 #[test]
 fn a_screen_that_was_refused_does_not_look_like_one_still_waiting() {

@@ -2,8 +2,10 @@
 # for several at once, a run's steps, an environment's menu and its reviewers.
 size 140 40
 run github
+wait Pair Extraordinaire
+keys ggkl
 wait lighthouse
-keys /lighthouse<cr><cr>
+keys j/lighthouse<cr><cr>
 wait fix/beam-drift
 keys <cr>
 wait Effective rules
@@ -38,9 +40,11 @@ shot 21-steps
 
 keys q
 wait Fog horn
-keys ggkll
+keys ggkl
+wait deployment gates
+keys jj<cr>
 wait production
-keys j<cr>
+keys <cr>
 wait Set wait timer
 shot 22-environment-menu
 

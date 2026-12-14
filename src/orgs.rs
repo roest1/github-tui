@@ -354,7 +354,7 @@ fn cut_pane(what: &str) -> Vec<String> {
 
 // ─── One org ──────────────────────────────────────────────────────
 
-/// An org's three tabs. All reachable with `read:org`.
+/// An org's tabs: repos, members, teams, plus contextual Settings pinned right.
 pub fn org_screen(fetch: Arc<Fetcher>, login: &str) -> Host {
     Host::new(
         Some(login.to_string()),
@@ -369,10 +369,15 @@ pub fn org_screen(fetch: Arc<Fetcher>, login: &str) -> Host {
             ),
             (
                 "\u{1f3f7} Teams".into(),
-                Box::new(OrgPane::teams(fetch, login)),
+                Box::new(OrgPane::teams(Arc::clone(&fetch), login)),
+            ),
+            (
+                crate::settings::TAB.into(),
+                Box::new(crate::settings::OrgSettings::open(fetch, login)),
             ),
         ],
     )
+    .pin_last()
 }
 
 /// One row, decided before it becomes a `Row`.
