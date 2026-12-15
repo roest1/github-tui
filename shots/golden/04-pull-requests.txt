@@ -1,7 +1,7 @@
  sam-dev/lighthouse  📓 About   Branches  [  Pull Requests ]   Actions                                                        ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-     [ ▸ state ]   open                             │       ▸ □ 0 of 5 ticked     space ticks one · a ticks all
-       ▸ sort     newest                            │       □ #214 Keep the beam level when the wind shifts     sam-dev · …  ✅ approved ✅
+       ▸ state     open                             │       ▸ □ 0 of 5 ticked     space ticks one · a ticks all
+       ▸ sort     newest                            │     [ □ #214 Keep the beam level when the wind shifts ]   sam-dev · …  ✅ approved ✅
        ▸ created by     any                         │       □ #213 Read tide tables from the harbor API     mika-ito · 15h ·…  👀 review ⏳
        ▸ assigned to     any                        │       □ #211 Fog horn: one blast every thirty seconds, not every three  🔄 changes ❌
        ▸ involves     any                           │       □ #208 Sketch a dashboard for the keeper on duty     sam-dev · 1w…  📝 draft ✅
@@ -35,6 +35,6 @@
                                                     │
                                                     │
                                                     │
-                                                    │
-                                                    │
- j/k move · enter pick · l to the list · k at the top for the tabs · - back · ctrl-c quit
+ enter what you can do to it · o browser · r refresh
+ space tick · a tick all · h for the filters
+ k at the top row reaches the tabs · - back · ctrl-c quit

@@ -15,12 +15,13 @@ keys j<cr>
 wait can bypass
 shot 18-rules
 
-# `G` is the sidebar's last row, which has nothing to open, so `l` crosses.
+# `j` from the tab strip lands directly on the pull request list (`#214`);
+# a second `j` moves to `#213`.
 keys --
 wait fix/beam-drift
 keys ggkl
 wait Keep the beam level
-keys jGlj<cr>
+keys jj<cr>
 wait Checkout locally
 shot 19-pull-request-menu
 

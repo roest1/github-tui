@@ -69,10 +69,13 @@ use image::{imageops::FilterType, ImageEncoder, RgbaImage};
 use serde::Deserialize;
 use tui_core::{nav::Action, width::width, Canvas, Flow, Image, Pane, Row, Screen, Tick};
 
+use crate::charts;
 use crate::gh::{Fetcher, Got, Maybe, Req, PAGE};
 use crate::menu::{Act, Item, Menu, Writes};
-use crate::paint::{idx, BLU, BOLD, DIM, GRY, OFF, RED};
+use crate::model::{Job, Run, Verdict};
+use crate::paint::{idx, BLU, BOLD, DIM, GRN, GRY, OFF, RED, YEL};
 use crate::readme::ReadmePane;
+use crate::time;
 
 /// The one host an avatar is fetched from. See the module header.
 const AVATARS: &str = "https://avatars.githubusercontent.com/";
@@ -97,6 +100,21 @@ const NEAR_FACES: usize = 20;
 /// before its first. A frame is 16ms, so two or three blocks light per frame.
 const BLOCK_MS: u128 = 8;
 const BEAT_MS: u128 = 80;
+
+/// Actions donut animation timing: sweeps counter-clockwise from 12 o'clock
+/// back to 12 o'clock over ~640ms.
+const PIE_MS: u128 = 640;
+const PIE_STEP_MS: u128 = 32;
+const PIE_ROWS: u16 = 8;
+const PIE_PX: u32 = 200;
+
+/// Contributor insights stacked spline chart size.
+const CHART_ROWS: u16 = 12;
+const CHART_W: u32 = 640;
+const CHART_H: u32 = 280;
+
+/// How many recent workflow runs to inspect for Actions analytics.
+const MAX_ANALYTICS_RUNS: usize = 10;
 
 /// The cells a row's text has in the list column: its 52, less the room the
 /// brackets move in. Two fewer at eighty columns, which is the narrowest this
@@ -139,6 +157,24 @@ pub fn about_req(repo: &str) -> Req {
 pub fn contributors_req(repo: &str) -> Req {
     Req::Json {
         path: format!("repos/{repo}/contributors?per_page={PAGE}"),
+    }
+}
+
+pub fn community_req(repo: &str) -> Req {
+    Req::Json {
+        path: format!("repos/{repo}/community/profile"),
+    }
+}
+
+pub fn stats_req(repo: &str) -> Req {
+    Req::Json {
+        path: format!("repos/{repo}/stats/contributors"),
+    }
+}
+
+fn actions_runs_req() -> Req {
+    Req::Runs {
+        query: "per_page=40".into(),
     }
 }
 
@@ -389,6 +425,224 @@ pub(crate) fn avatar_req(url: &str) -> Option<Req> {
     })
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct CommunityFiles {
+    #[serde(default)]
+    code_of_conduct: Option<serde_json::Value>,
+    #[serde(default)]
+    contributing: Option<serde_json::Value>,
+    #[serde(default)]
+    issue_template: Option<serde_json::Value>,
+    #[serde(default)]
+    pull_request_template: Option<serde_json::Value>,
+    #[serde(default)]
+    license: Option<serde_json::Value>,
+    #[serde(default)]
+    readme: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CommunityProfile {
+    #[serde(default)]
+    health_percentage: u64,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    files: Option<CommunityFiles>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct StatAuthor {
+    login: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct StatWeek {
+    #[allow(dead_code)]
+    w: i64,
+    #[serde(default)]
+    a: u64,
+    #[serde(default)]
+    d: u64,
+    #[serde(default)]
+    c: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ContributorStat {
+    #[serde(default)]
+    author: Option<StatAuthor>,
+    #[serde(default)]
+    total: u64,
+    #[serde(default)]
+    weeks: Vec<StatWeek>,
+}
+
+#[derive(Debug, Clone)]
+enum StatsState {
+    /// GitHub returns HTTP 202 `{}` while computing contributor stats.
+    Computing,
+    Ready(Vec<ContributorStat>),
+}
+
+fn parse_stats(v: &serde_json::Value) -> Result<StatsState, serde_json::Error> {
+    if v.as_object().is_some_and(|o| o.is_empty()) {
+        return Ok(StatsState::Computing);
+    }
+    Vec::<ContributorStat>::deserialize(v).map(StatsState::Ready)
+}
+
+#[derive(Debug, Clone, Default)]
+struct WorkflowSummary {
+    name: String,
+    passed: u64,
+    failed: u64,
+    other: u64,
+    secs: i64,
+}
+
+#[derive(Debug, Clone, Default)]
+struct ActionsMetrics {
+    runs_seen: usize,
+    runs_with_jobs: usize,
+    total_jobs: u64,
+    completed_jobs: u64,
+    passed: u64,
+    failed: u64,
+    cancelled: u64,
+    in_flight: u64,
+    other: u64,
+    total_secs: i64,
+    timed_jobs: u64,
+    queue_secs: i64,
+    queued_jobs: u64,
+    failed_secs: i64,
+    workflows: Vec<WorkflowSummary>,
+}
+
+impl ActionsMetrics {
+    fn compute(runs: &[Run], run_jobs: &HashMap<u64, Arc<Vec<Job>>>) -> Self {
+        let mut m = Self {
+            runs_seen: runs.len().min(MAX_ANALYTICS_RUNS),
+            ..Self::default()
+        };
+        let mut by_wf: HashMap<String, WorkflowSummary> = HashMap::new();
+        for run in runs.iter().take(MAX_ANALYTICS_RUNS) {
+            let Some(jobs) = run_jobs.get(&run.id) else {
+                continue;
+            };
+            m.runs_with_jobs += 1;
+            let wf_name = run
+                .name
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("workflow")
+                .to_string();
+            let wf = by_wf
+                .entry(wf_name.clone())
+                .or_insert_with(|| WorkflowSummary {
+                    name: wf_name,
+                    ..WorkflowSummary::default()
+                });
+            let run_created = time::epoch(&run.created_at);
+            for job in jobs.iter() {
+                m.total_jobs += 1;
+                let verdict = job.verdict();
+                match verdict {
+                    Verdict::Passed => {
+                        m.passed += 1;
+                        m.completed_jobs += 1;
+                        wf.passed += 1;
+                    }
+                    Verdict::Failed => {
+                        m.failed += 1;
+                        m.completed_jobs += 1;
+                        wf.failed += 1;
+                    }
+                    Verdict::Cancelled => {
+                        m.cancelled += 1;
+                        m.completed_jobs += 1;
+                        wf.other += 1;
+                    }
+                    Verdict::Running | Verdict::Queued => {
+                        m.in_flight += 1;
+                        wf.other += 1;
+                    }
+                    Verdict::Skipped | Verdict::Other => {
+                        m.other += 1;
+                        m.completed_jobs += 1;
+                        wf.other += 1;
+                    }
+                }
+                if let Some(secs) = job.elapsed() {
+                    m.total_secs += secs;
+                    m.timed_jobs += 1;
+                    wf.secs += secs;
+                    if verdict == Verdict::Failed {
+                        m.failed_secs += secs;
+                    }
+                }
+                if let (Some(created), Some(started)) =
+                    (run_created, job.started_at.as_deref().and_then(time::epoch))
+                {
+                    m.queue_secs += (started - created).max(0);
+                    m.queued_jobs += 1;
+                }
+            }
+        }
+        let mut workflows: Vec<WorkflowSummary> = by_wf.into_values().collect();
+        workflows.sort_by(|a, b| {
+            let at = a.passed + a.failed + a.other;
+            let bt = b.passed + b.failed + b.other;
+            bt.cmp(&at).then_with(|| a.name.cmp(&b.name))
+        });
+        m.workflows = workflows;
+        m
+    }
+
+    fn avg_job_secs(&self) -> Option<i64> {
+        (self.timed_jobs > 0).then(|| self.total_secs / self.timed_jobs as i64)
+    }
+
+    fn avg_queue_secs(&self) -> Option<i64> {
+        (self.queued_jobs > 0).then(|| self.queue_secs / self.queued_jobs as i64)
+    }
+
+    fn failure_rate(&self) -> f64 {
+        if self.completed_jobs == 0 {
+            0.0
+        } else {
+            self.failed as f64 * 100.0 / self.completed_jobs as f64
+        }
+    }
+
+    fn pie_signature(&self) -> (u64, u64, u64) {
+        (self.passed, self.failed, self.cancelled + self.other)
+    }
+}
+
+/// Format seconds as minutes for Actions usage metrics.
+fn fmt_minutes(secs: i64) -> String {
+    let s = secs.max(0);
+    if s == 0 {
+        "0.0 min".into()
+    } else if s >= 3600 {
+        format!("{} ({:.1} min)", time::dur(s), s as f64 / 60.0)
+    } else {
+        format!("{:.1} min", s as f64 / 60.0)
+    }
+}
+
+/// Trim leading all-zero weeks before a contributor's first activity while
+/// keeping at least the most recent 12 weeks when available.
+fn active_series(weeks: &[StatWeek]) -> Vec<(u64, u64, u64)> {
+    let Some(first) = weeks.iter().position(|w| w.c > 0 || w.a > 0 || w.d > 0) else {
+        return Vec::new();
+    };
+    let start = first.min(weeks.len().saturating_sub(12));
+    weeks[start..].iter().map(|w| (w.c, w.a, w.d)).collect()
+}
+
 /// Where the cursor is. `layout` lists one per row, so the rows and this walk
 /// are the same list read twice and cannot disagree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -402,6 +656,7 @@ enum At {
     Counts,
     Topics,
     Langs,
+    Actions,
     People,
     Person(usize),
     /// The contributors list is out, failed, or empty: one row says which.
@@ -417,6 +672,8 @@ enum More {
     Topics,
     Legend,
 }
+
+type PieCache = ((u64, u64, u64), Arc<Vec<u8>>);
 
 pub struct About {
     repo: String,
@@ -447,6 +704,23 @@ pub struct About {
     list_bar_lit: Cell<usize>,
     /// Flag set by `RepoHost` when switching back to the About tab.
     tab_enter: Arc<AtomicBool>,
+    /// Community health profile, fetched lazily when hovering repo metadata.
+    community: Maybe<CommunityProfile>,
+    community_asked: bool,
+    /// Recent workflow runs & jobs for Actions analytics, fetched lazily.
+    runs: Maybe<Arc<Vec<Run>>>,
+    run_jobs: HashMap<u64, Arc<Vec<Job>>>,
+    actions_asked: bool,
+    /// When the Actions donut started its CCW 12-to-12 sweep animation.
+    pie_from: Option<Instant>,
+    pie_step: Cell<u32>,
+    /// Cached final (progress = 1.0) donut PNG keyed by `(passed, failed, other)`.
+    pie_cache: Option<PieCache>,
+    /// Contributor weekly insights, fetched lazily when hovering a contributor.
+    stats: Maybe<StatsState>,
+    stats_asked: bool,
+    /// Cached contributor chart PNGs keyed by lowercase login.
+    insight_charts: HashMap<String, Arc<Vec<u8>>>,
 }
 
 /// One avatar, cut to a circle twice over: for the pane, and in the shape of
@@ -479,6 +753,17 @@ impl About {
             list_bar_from: None,
             list_bar_lit: Cell::new(0),
             tab_enter: Arc::new(AtomicBool::new(false)),
+            community: Maybe::Waiting,
+            community_asked: false,
+            runs: Maybe::Waiting,
+            run_jobs: HashMap::new(),
+            actions_asked: false,
+            pie_from: None,
+            pie_step: Cell::new(0),
+            pie_cache: None,
+            stats: Maybe::Waiting,
+            stats_asked: false,
+            insight_charts: HashMap::new(),
         }
     }
 
@@ -498,6 +783,52 @@ impl About {
         self.list_bar_lit.set(0);
     }
 
+    fn start_pie(&mut self) {
+        if std::env::var_os("SHOTS_NOW").is_some() {
+            self.pie_from = None;
+            return;
+        }
+        self.pie_from = Some(Instant::now());
+        self.pie_step.set(0);
+    }
+
+    fn ensure_community(&mut self) {
+        if !self.community_asked {
+            self.community_asked = true;
+            self.fetch.request(community_req(&self.repo));
+        }
+    }
+
+    fn ensure_actions(&mut self) {
+        if !self.actions_asked {
+            self.actions_asked = true;
+            self.fetch.request(actions_runs_req());
+        }
+        if let Maybe::Got(runs) = &self.runs {
+            for run in runs.iter().take(MAX_ANALYTICS_RUNS) {
+                self.fetch.request(Req::Jobs {
+                    run: run.id,
+                    attempt: run.run_attempt,
+                    persist: run.verdict().done(),
+                });
+            }
+        }
+    }
+
+    fn ensure_stats(&mut self) {
+        if !self.stats_asked {
+            self.stats_asked = true;
+            self.fetch.request(stats_req(&self.repo));
+        }
+    }
+
+    fn actions_metrics(&self) -> Option<ActionsMetrics> {
+        match &self.runs {
+            Maybe::Got(runs) => Some(ActionsMetrics::compute(runs, &self.run_jobs)),
+            _ => None,
+        }
+    }
+
     fn sync(&mut self) {
         let had_info = self.got_info().is_some();
         self.info = Maybe::of(self.fetch.get(&about_req(&self.repo)), parse_info);
@@ -507,6 +838,44 @@ impl About {
         self.people = Maybe::of(self.fetch.get(&contributors_req(&self.repo)), |v| {
             Vec::<Person>::deserialize(v)
         });
+        self.community = Maybe::of(self.fetch.get(&community_req(&self.repo)), |v| {
+            CommunityProfile::deserialize(v)
+        });
+        let had_jobs = !self.run_jobs.is_empty();
+        self.runs = match self.fetch.get(&actions_runs_req()) {
+            Some(Got::Runs(r)) => Maybe::Got(r),
+            Some(Got::Denied(d)) => Maybe::Cannot(crate::runs::denied(&d)),
+            Some(Got::Failed(e)) => Maybe::Cannot(e),
+            _ => Maybe::Waiting,
+        };
+        if let Maybe::Got(runs) = &self.runs {
+            let runs = Arc::clone(runs);
+            for run in runs.iter().take(MAX_ANALYTICS_RUNS) {
+                let req = Req::Jobs {
+                    run: run.id,
+                    attempt: run.run_attempt,
+                    persist: run.verdict().done(),
+                };
+                if self.actions_asked {
+                    self.fetch.request(req.clone());
+                }
+                if let Some(Got::Jobs(jobs)) = self.fetch.get(&req) {
+                    self.run_jobs.insert(run.id, jobs);
+                }
+            }
+        }
+        if !had_jobs
+            && !self.run_jobs.is_empty()
+            && self.at(self.sel) == At::Actions
+            && self.pie_from.is_none()
+        {
+            self.start_pie();
+        }
+        let had_ready_stats = matches!(self.stats, Maybe::Got(StatsState::Ready(_)));
+        self.stats = Maybe::of(self.fetch.get(&stats_req(&self.repo)), parse_stats);
+        if !had_ready_stats && matches!(self.stats, Maybe::Got(StatsState::Ready(_))) {
+            self.insight_charts.clear();
+        }
         // The 404 is the README's, unless the repository could not be read
         // either.
         let readable = !matches!(self.info, Maybe::Cannot(_));
@@ -539,10 +908,21 @@ impl About {
         }
     }
 
-    fn refresh(&self) {
+    fn refresh(&mut self) {
         self.fetch.refresh(about_req(&self.repo));
         self.fetch.refresh(contributors_req(&self.repo));
         self.readme.refresh();
+        if self.community_asked {
+            self.fetch.refresh(community_req(&self.repo));
+        }
+        if self.actions_asked {
+            self.fetch.refresh(actions_runs_req());
+            self.pie_cache = None;
+        }
+        if self.stats_asked {
+            self.fetch.refresh(stats_req(&self.repo));
+            self.insight_charts.clear();
+        }
     }
 
     fn layout(&self) -> Vec<At> {
@@ -556,6 +936,7 @@ impl About {
                 v.extend(more(More::Topics, info.topic_lines().len()));
                 v.extend([At::Nothing, At::Langs]);
                 v.extend((0..info.legend().len()).map(|n| At::More(More::Legend, n)));
+                v.extend([At::Nothing, At::Actions]);
             }
             _ => v.push(At::Waiting),
         }
@@ -662,6 +1043,8 @@ impl About {
     fn url(&self, sel: usize) -> String {
         let repo = format!("https://github.com/{}", self.repo);
         match self.at(sel) {
+            At::Facts | At::Counts => format!("{repo}/community"),
+            At::Actions => format!("{repo}/actions"),
             At::People => format!("{repo}/graphs/contributors"),
             At::Person(i) => match self.got_people().get(i) {
                 Some(p) if p.is_bot() => repo,
@@ -738,6 +1121,386 @@ impl About {
                 lines.push(format!("{UNLIT}\u{25cf} {name} {pct} {size}{OFF}"));
             }
         }
+    }
+
+    fn community_pane(&mut self, cols: u16, wide: usize, lines: &mut Vec<String>) {
+        self.ensure_community();
+        lines.push(format!("{BOLD}community standards{OFF}"));
+        lines.push(crate::paint::rule(cols));
+        match &self.community {
+            Maybe::Waiting => {
+                lines.push(format!("{DIM}asking github\u{2026}{OFF}"));
+            }
+            Maybe::Cannot(why) => {
+                lines.extend(
+                    wrap(why, wide)
+                        .into_iter()
+                        .map(|l| format!("{RED}{l}{OFF}")),
+                );
+            }
+            Maybe::Got(profile) => {
+                let pct = profile.health_percentage.min(100);
+                let bar_w = (cols as usize).saturating_sub(14).clamp(10, 44);
+                let filled = ((pct as usize * bar_w) + 50) / 100;
+                let filled = filled.min(bar_w);
+                let pct_col = if pct >= 80 {
+                    GRN
+                } else if pct >= 50 {
+                    YEL
+                } else {
+                    RED
+                };
+                lines.push(format!(
+                    "{pct_col}{}{UNLIT}{}{OFF}  {BOLD}{pct_col}{pct}%{OFF}",
+                    "\u{25a0}".repeat(filled),
+                    "\u{25a0}".repeat(bar_w - filled)
+                ));
+                lines.push(String::new());
+                let has_desc = profile
+                    .description
+                    .as_deref()
+                    .is_some_and(|d| !d.trim().is_empty())
+                    || self.got_info().and_then(Info::description).is_some();
+                let files = profile.files.as_ref();
+                let items = [
+                    ("Description", has_desc),
+                    ("README", files.is_some_and(|f| f.readme.is_some())),
+                    (
+                        "Code of conduct",
+                        files.is_some_and(|f| f.code_of_conduct.is_some()),
+                    ),
+                    (
+                        "Contributing",
+                        files.is_some_and(|f| f.contributing.is_some()),
+                    ),
+                    ("License", files.is_some_and(|f| f.license.is_some())),
+                    (
+                        "Issue templates",
+                        files.is_some_and(|f| f.issue_template.is_some()),
+                    ),
+                    (
+                        "Pull request template",
+                        files.is_some_and(|f| f.pull_request_template.is_some()),
+                    ),
+                ];
+                for (label, present) in items {
+                    if present {
+                        lines.push(format!("{GRN}\u{2713}{OFF} {label}"));
+                    } else {
+                        lines.push(format!("{DIM}\u{25cb} {label}{OFF}"));
+                    }
+                }
+                lines.push(String::new());
+                lines.push(format!("{DIM}o opens {}/community{OFF}", self.repo));
+            }
+        }
+    }
+
+    fn actions_pane(&mut self, cols: u16, wide: usize, lines: &mut Vec<String>) -> Option<Image> {
+        self.ensure_actions();
+        lines.push(format!("{BOLD}actions analytics{OFF}"));
+        lines.push(crate::paint::rule(cols));
+        let metrics = match &self.runs {
+            Maybe::Waiting => {
+                lines.push(format!("{DIM}asking github\u{2026}{OFF}"));
+                return None;
+            }
+            Maybe::Cannot(why) => {
+                lines.extend(
+                    wrap(why, wide)
+                        .into_iter()
+                        .map(|l| format!("{RED}{l}{OFF}")),
+                );
+                return None;
+            }
+            Maybe::Got(runs) if runs.is_empty() => {
+                lines.push(format!("{DIM}No workflow runs yet.{OFF}"));
+                return None;
+            }
+            Maybe::Got(runs) => ActionsMetrics::compute(runs, &self.run_jobs),
+        };
+
+        if metrics.total_jobs == 0 {
+            lines.push(format!("{DIM}loading job runs\u{2026}{OFF}"));
+            return None;
+        }
+
+        let mut image = None;
+        if metrics.completed_jobs > 0 {
+            let slices = [
+                (metrics.passed as f32, [0xaf, 0xd7, 0x87]),
+                (metrics.failed as f32, [0xff, 0x5f, 0x5f]),
+                (
+                    (metrics.cancelled + metrics.other) as f32,
+                    [0xff, 0xaf, 0x00],
+                ),
+            ];
+            let progress = match self.pie_from {
+                Some(t) => {
+                    let ms = t.elapsed().as_millis();
+                    self.pie_step.set((ms / PIE_STEP_MS) as u32);
+                    charts::ease_out_cubic((ms as f32 / PIE_MS as f32).clamp(0.0, 1.0))
+                }
+                None => 1.0,
+            };
+            let sig = metrics.pie_signature();
+            let png = if progress >= 0.999 {
+                match &self.pie_cache {
+                    Some((cached_sig, bytes)) if *cached_sig == sig => Some(bytes.to_vec()),
+                    _ => charts::actions_donut(&slices, 1.0, PIE_PX).map(|b| {
+                        let arc = Arc::new(b);
+                        self.pie_cache = Some((sig, Arc::clone(&arc)));
+                        arc.to_vec()
+                    }),
+                }
+            } else {
+                charts::actions_donut(&slices, progress, PIE_PX)
+            };
+            image = png.map(|p| Image {
+                png: p,
+                rows: PIE_ROWS,
+            });
+        }
+
+        let mut legend = vec![
+            format!(
+                "{GRN}\u{25cf}{OFF} passed {} {GRY}({}){OFF}",
+                metrics.passed,
+                share(metrics.passed, metrics.completed_jobs)
+            ),
+            format!(
+                "{RED}\u{25cf}{OFF} failed {} {GRY}({}){OFF}",
+                metrics.failed,
+                share(metrics.failed, metrics.completed_jobs)
+            ),
+        ];
+        if metrics.cancelled > 0 {
+            legend.push(format!(
+                "{YEL}\u{25cf}{OFF} cancelled {}",
+                metrics.cancelled
+            ));
+        }
+        if metrics.in_flight > 0 {
+            legend.push(format!("{YEL}\u{25cf}{OFF} active {}", metrics.in_flight));
+        }
+        lines.push(legend.join("   "));
+        lines.push(String::new());
+
+        let fail_col = if metrics.failed > 0 { RED } else { GRN };
+        let avg_job = metrics
+            .avg_job_secs()
+            .map(time::dur)
+            .unwrap_or_else(|| "\u{2014}".into());
+        let avg_queue = metrics
+            .avg_queue_secs()
+            .map(time::dur)
+            .unwrap_or_else(|| "\u{2014}".into());
+        let failed_share = if metrics.total_secs > 0 {
+            format!(
+                " {GRY}({}){OFF}",
+                share(metrics.failed_secs as u64, metrics.total_secs as u64)
+            )
+        } else {
+            String::new()
+        };
+        let metric_row = |label: &str, value: String| format!("{GRY}{label:<20}{OFF}{value}");
+        lines.push(metric_row(
+            "total minutes",
+            format!("{BOLD}{}{OFF}", fmt_minutes(metrics.total_secs)),
+        ));
+        lines.push(metric_row(
+            "total job runs",
+            format!(
+                "{BOLD}{}{OFF} {GRY}across {} {}{OFF}",
+                metrics.total_jobs,
+                metrics.runs_with_jobs,
+                if metrics.runs_with_jobs == 1 {
+                    "run"
+                } else {
+                    "runs"
+                }
+            ),
+        ));
+        lines.push(metric_row("avg job time", format!("{BOLD}{avg_job}{OFF}")));
+        lines.push(metric_row(
+            "avg job queue time",
+            format!("{BOLD}{avg_queue}{OFF}"),
+        ));
+        lines.push(metric_row(
+            "job failure rate",
+            format!("{BOLD}{fail_col}{:.1}%{OFF}", metrics.failure_rate()),
+        ));
+        lines.push(metric_row(
+            "failed job usage",
+            format!(
+                "{BOLD}{fail_col}{}{OFF}{failed_share}",
+                fmt_minutes(metrics.failed_secs)
+            ),
+        ));
+
+        if !metrics.workflows.is_empty() {
+            lines.push(String::new());
+            lines.push(format!("{BOLD}workflows{OFF}"));
+            let bar_w = 14usize;
+            for wf in metrics.workflows.iter().take(5) {
+                let total = wf.passed + wf.failed + wf.other;
+                let counts = blocks(&[wf.passed, wf.failed, wf.other], bar_w);
+                let wf_bar = format!(
+                    "{GRN}{}{RED}{}{YEL}{}{OFF}",
+                    "\u{25a0}".repeat(counts[0]),
+                    "\u{25a0}".repeat(counts[1]),
+                    "\u{25a0}".repeat(counts[2]),
+                );
+                let name = tui_core::width::pad(&wf.name, 16);
+                lines.push(format!(
+                    "{name} {wf_bar}  {GRY}{} {} · {}{OFF}",
+                    total,
+                    if total == 1 { "job" } else { "jobs" },
+                    fmt_minutes(wf.secs)
+                ));
+            }
+        }
+        if metrics.runs_with_jobs < metrics.runs_seen {
+            lines.push(String::new());
+            lines.push(format!(
+                "{DIM}loading jobs ({}/{} runs)\u{2026}{OFF}",
+                metrics.runs_with_jobs, metrics.runs_seen
+            ));
+        }
+        lines.push(String::new());
+        lines.push(format!("{DIM}o opens {}/actions{OFF}", self.repo));
+        image
+    }
+
+    fn contributor_stat(&self, login: &str) -> Option<&ContributorStat> {
+        let Maybe::Got(StatsState::Ready(list)) = &self.stats else {
+            return None;
+        };
+        list.iter().find(|s| {
+            s.author
+                .as_ref()
+                .is_some_and(|a| a.login.eq_ignore_ascii_case(login))
+        })
+    }
+
+    fn person_pane(
+        &mut self,
+        p: usize,
+        cols: u16,
+        wide: usize,
+        lines: &mut Vec<String>,
+    ) -> Option<Image> {
+        self.ensure_stats();
+        let person = self.got_people()[p].clone();
+        if let Some(face) = person.face() {
+            self.fetch.request(face);
+        }
+        lines.push(format!("{BOLD}{}{OFF}", person.login));
+        if !person.is_bot() {
+            let who = profile_req(&person.login);
+            self.fetch.request(who.clone());
+            if let Maybe::Got(Some(name)) = Maybe::of(self.fetch.get(&who), |v| {
+                Option::<String>::deserialize(&v["name"])
+            }) {
+                lines.push(format!("{GRY}{name}{OFF}"));
+            }
+        }
+        lines.push(crate::paint::rule(cols));
+
+        let stat_series = self.contributor_stat(&person.login).map(|s| {
+            let series = active_series(&s.weeks);
+            let total_add: u64 = s.weeks.iter().map(|w| w.a).sum();
+            let total_del: u64 = s.weeks.iter().map(|w| w.d).sum();
+            let peak_c = series.iter().map(|(c, _, _)| *c).max().unwrap_or(0);
+            let active_w = series.iter().filter(|(c, _, _)| *c > 0).count();
+            (s.total, series, total_add, total_del, peak_c, active_w)
+        });
+
+        let image = if let Some((_total, series, total_add, total_del, peak_c, active_w)) =
+            stat_series.filter(|(_, s, _, _, _, _)| !s.is_empty())
+        {
+            let key = person.login.to_lowercase();
+            let png = match self.insight_charts.get(&key) {
+                Some(cached) => Some(cached.to_vec()),
+                None => charts::contributor_charts(&series, CHART_W, CHART_H).map(|b| {
+                    let arc = Arc::new(b);
+                    self.insight_charts.insert(key, Arc::clone(&arc));
+                    arc.to_vec()
+                }),
+            };
+            lines.push(format!(
+                "{}   {GRN}+{}{OFF}  {RED}-{}{OFF}",
+                plural(person.contributions, "commit", "commits"),
+                compact(total_add),
+                compact(total_del)
+            ));
+            lines.push(format!(
+                "{GRY}peak week: {} \u{b7} {} active {} of {}{OFF}",
+                plural(peak_c, "commit", "commits"),
+                active_w,
+                if active_w == 1 { "week" } else { "weeks" },
+                series.len()
+            ));
+            lines.push(format!(
+                "\x1b[38;2;122;202;202m\u{25cf}{OFF} commits   {GRN}\u{25cf}{OFF} additions   {RED}\u{25cf}{OFF} deletions"
+            ));
+            if !tui_core::image::supported() {
+                let c_vals: Vec<u64> = series.iter().map(|(c, _, _)| *c).collect();
+                let a_vals: Vec<u64> = series.iter().map(|(_, a, _)| *a).collect();
+                let d_vals: Vec<u64> = series.iter().map(|(_, _, d)| *d).collect();
+                let sw = wide.saturating_sub(14).clamp(10, 48);
+                lines.push(String::new());
+                lines.push(format!(
+                    "{DIM}commits    {OFF}\x1b[38;2;122;202;202m{}{OFF}",
+                    charts::sparkline(&c_vals, sw)
+                ));
+                lines.push(format!(
+                    "{DIM}additions  {OFF}{GRN}{}{OFF}",
+                    charts::sparkline(&a_vals, sw)
+                ));
+                lines.push(format!(
+                    "{DIM}deletions  {OFF}{RED}{}{OFF}",
+                    charts::sparkline(&d_vals, sw)
+                ));
+            }
+            png.map(|p| Image {
+                png: p,
+                rows: CHART_ROWS,
+            })
+        } else {
+            // Fall back to circular avatar until weekly insights arrive.
+            lines.push(plural(person.contributions, "commit", "commits"));
+            match &self.stats {
+                Maybe::Waiting => {
+                    lines.push(format!("{DIM}loading contributor insights\u{2026}{OFF}"));
+                }
+                Maybe::Got(StatsState::Computing) => {
+                    lines.push(format!(
+                        "{DIM}github is computing insights \u{2014} press r in a moment{OFF}"
+                    ));
+                }
+                Maybe::Cannot(why) => {
+                    lines.extend(
+                        wrap(why, wide)
+                            .into_iter()
+                            .map(|l| format!("{RED}{l}{OFF}")),
+                    );
+                }
+                Maybe::Got(StatsState::Ready(_)) => {}
+            }
+            self.faces.get(&person.login).map(|f| Image {
+                png: f.pane.to_vec(),
+                rows: FACE_ROWS,
+            })
+        };
+
+        if person.is_bot() {
+            lines.push(format!("{GRY}an app, not a person{OFF}"));
+        } else {
+            lines.push(String::new());
+            lines.push(format!("{DIM}o opens their profile{OFF}"));
+        }
+        image
     }
 }
 
@@ -988,8 +1751,9 @@ impl Screen for About {
     /// Arriving at the languages from anywhere else lights the bar from
     /// nothing, as the ideas site does when its view arrives. Leaving stops it.
     fn focus(&mut self, sel: usize) {
-        let langs = |a: At| a == At::Langs;
-        match (langs(self.at(self.sel)), langs(self.at(sel))) {
+        let prev = self.at(self.sel);
+        let next = self.at(sel);
+        match (prev == At::Langs, next == At::Langs) {
             (false, true) => {
                 self.bar_from = Some(Instant::now());
                 self.bar_lit.set(0);
@@ -997,14 +1761,31 @@ impl Screen for About {
             (_, false) => self.bar_from = None,
             _ => {}
         }
-        // The faces around the cursor, so scrolling a long list fills them in
-        // ahead of it rather than leaving grey discs until each is landed on.
-        if let (At::Person(p), true) = (self.at(sel), tui_core::image::supported()) {
-            let people = self.got_people();
-            let near = p.saturating_sub(NEAR_FACES)..(p + NEAR_FACES + 1).min(people.len());
-            for req in people[near].iter().filter_map(Person::face) {
-                self.fetch.request(req);
+        match (prev == At::Actions, next == At::Actions) {
+            (false, true) => {
+                self.ensure_actions();
+                if !self.run_jobs.is_empty() {
+                    self.start_pie();
+                }
             }
+            (_, false) => self.pie_from = None,
+            _ => {}
+        }
+        match next {
+            At::Facts | At::Counts => self.ensure_community(),
+            At::Person(p) => {
+                self.ensure_stats();
+                // The faces around the cursor, so scrolling a long list fills them in
+                // ahead of it rather than leaving grey discs until each is landed on.
+                if tui_core::image::supported() {
+                    let people = self.got_people();
+                    let near = p.saturating_sub(NEAR_FACES)..(p + NEAR_FACES + 1).min(people.len());
+                    for req in people[near].iter().filter_map(Person::face) {
+                        self.fetch.request(req);
+                    }
+                }
+            }
+            _ => {}
         }
         self.sel = sel;
     }
@@ -1047,6 +1828,17 @@ impl Screen for About {
                 return Tick::Changed;
             }
             if lit_at(&counts, t.elapsed().as_millis()) != self.bar_lit.get() {
+                return Tick::Changed;
+            }
+            animating = true;
+        }
+        if let Some(t) = self.pie_from {
+            let ms = t.elapsed().as_millis();
+            if ms >= PIE_MS {
+                self.pie_from = None;
+                return Tick::Changed;
+            }
+            if (ms / PIE_STEP_MS) as u32 != self.pie_step.get() {
                 return Tick::Changed;
             }
             animating = true;
@@ -1127,6 +1919,19 @@ impl Screen for About {
                     })
                 }
                 (At::More(More::Legend, n), Some(i)) => more(i.legend(), n, ICON),
+                (At::Actions, Some(_)) => {
+                    let detail = match self.actions_metrics() {
+                        Some(m) if m.total_jobs > 0 => {
+                            format!("{} jobs \u{b7} {:.0}% fail", m.total_jobs, m.failure_rate())
+                        }
+                        Some(m) if m.runs_seen > 0 => {
+                            format!("{} recent runs", m.runs_seen)
+                        }
+                        Some(_) => "no runs yet".into(),
+                        None => "analytics".into(),
+                    };
+                    Row::leaf("\u{f500} Actions").detail(detail)
+                }
                 (At::People, _) => Row::leaf(format!(
                     "\u{1f465} {}",
                     match &self.people {
@@ -1181,17 +1986,14 @@ impl Screen for About {
         let wide = (cols as usize).saturating_sub(2);
         let mut image = None;
         let at = self.at(sel);
-        if matches!(
-            at,
-            At::Description | At::Facts | At::Counts | At::Topics | At::People
-        ) {
+        if matches!(at, At::Description | At::Topics | At::People) {
             let absent = ["This repository has no README.".to_string()];
             self.readme.draw(cols, rows, &absent, &mut lines);
             return Pane { image, lines };
         }
-        match (at, self.got_info()) {
-            (At::Nothing, _) => {}
-            (At::Waiting, _) => match &self.info {
+        match at {
+            At::Nothing => {}
+            At::Waiting => match &self.info {
                 Maybe::Cannot(why) => {
                     lines.push(format!("{BOLD}{}{OFF}", self.repo));
                     lines.push(crate::paint::rule(cols));
@@ -1205,46 +2007,27 @@ impl Screen for About {
                 }
                 _ => lines.push(format!("{DIM}asking github\u{2026}{OFF}")),
             },
-            (At::Langs, Some(i)) => {
-                lines.push(format!("{BOLD}languages{OFF}"));
-                lines.push(crate::paint::rule(cols));
-                if i.langs().is_empty() {
-                    lines.push(format!("{DIM}No code linguist recognizes.{OFF}"));
-                } else {
-                    self.lang_pane(i, cols, &mut lines);
-                }
+            At::Facts | At::Counts => {
+                self.community_pane(cols, wide, &mut lines);
             }
-            (At::Person(p), _) => {
-                let person = &self.got_people()[p];
-                if let Some(face) = person.face() {
-                    self.fetch.request(face.clone());
-                    // The circle once it is cut. Bytes that would not decode
-                    // show nothing: kitty is sent PNG, and GitHub may send JPEG.
-                    image = self.faces.get(&person.login).map(|f| Image {
-                        png: f.pane.to_vec(),
-                        rows: FACE_ROWS,
-                    });
-                }
-                lines.push(format!("{BOLD}{}{OFF}", person.login));
-                if !person.is_bot() {
-                    let who = profile_req(&person.login);
-                    self.fetch.request(who.clone());
-                    if let Maybe::Got(Some(name)) = Maybe::of(self.fetch.get(&who), |v| {
-                        Option::<String>::deserialize(&v["name"])
-                    }) {
-                        lines.push(format!("{GRY}{name}{OFF}"));
+            At::Langs => {
+                if let Some(i) = self.got_info() {
+                    lines.push(format!("{BOLD}languages{OFF}"));
+                    lines.push(crate::paint::rule(cols));
+                    if i.langs().is_empty() {
+                        lines.push(format!("{DIM}No code linguist recognizes.{OFF}"));
+                    } else {
+                        self.lang_pane(i, cols, &mut lines);
                     }
                 }
-                lines.push(crate::paint::rule(cols));
-                lines.push(plural(person.contributions, "commit", "commits"));
-                if person.is_bot() {
-                    lines.push(format!("{GRY}an app, not a person{OFF}"));
-                } else {
-                    lines.push(String::new());
-                    lines.push(format!("{DIM}o opens their profile{OFF}"));
-                }
             }
-            (At::PeopleNote, _) => {
+            At::Actions => {
+                image = self.actions_pane(cols, wide, &mut lines);
+            }
+            At::Person(p) => {
+                image = self.person_pane(p, cols, wide, &mut lines);
+            }
+            At::PeopleNote => {
                 lines.push(format!("{BOLD}contributors{OFF}"));
                 lines.push(crate::paint::rule(cols));
                 match &self.people {
@@ -1313,6 +2096,10 @@ impl Screen for About {
             At::Description | At::Topics if edits => {
                 "enter edit \u{b7} v read the README \u{b7} o browser \u{b7} r refresh".into()
             }
+            At::Facts | At::Counts => {
+                "v read the README \u{b7} o community \u{b7} r refresh".into()
+            }
+            At::Actions => "v read the README \u{b7} o actions \u{b7} r refresh".into(),
             At::Person(_) => "v read the README \u{b7} o profile \u{b7} r refresh".into(),
             _ => "v read the README \u{b7} o browser \u{b7} r refresh".into(),
         }
@@ -1578,11 +2365,11 @@ mod tests {
             Got::Failed("gh: Not Found (HTTP 404)".into()),
         );
         a.sync();
-        assert!(pane_text(&mut a, At::Counts).contains("no README"));
+        assert!(pane_text(&mut a, At::People).contains("no README"));
         a.fetch
             .seed(readme_req(SLUG), Got::Failed("HTTP 502".into()));
         a.sync();
-        assert!(pane_text(&mut a, At::Facts).contains("502"));
+        assert!(pane_text(&mut a, At::Description).contains("502"));
     }
 
     /// A 404 for a repository nobody here can read is not "no README".
@@ -1799,5 +2586,192 @@ mod tests {
         };
         assert!(args.windows(2).any(|w| w == ["-f", "name=123"]), "{args:?}");
         assert!(!args.iter().any(|a| a == "-F"));
+    }
+
+    #[test]
+    fn community_standards_pane_shows_bar_and_checklist_on_metadata_rows() {
+        let mut a = full();
+        // Waiting state
+        assert!(pane_text(&mut a, At::Facts).contains("asking github"));
+        assert!(a.community_asked);
+        // Loaded state
+        a.fetch.seed(
+            community_req(SLUG),
+            Got::Json(Arc::new(serde_json::json!({
+                "health_percentage": 85,
+                "description": "Dotfiles",
+                "files": {
+                    "code_of_conduct": {"name": "Contributor Covenant"},
+                    "contributing": {"url": "https://example.com"},
+                    "issue_template": {"url": "https://example.com"},
+                    "pull_request_template": null,
+                    "license": {"spdx_id": "MIT"},
+                    "readme": {"url": "https://example.com"}
+                }
+            }))),
+        );
+        a.sync();
+        let txt = pane_text(&mut a, At::Counts);
+        assert!(txt.contains("community standards"), "{txt}");
+        assert!(txt.contains("85%"), "{txt}");
+        assert!(txt.contains("\u{2713} License"), "{txt}");
+        assert!(txt.contains("\u{25cb} Pull request template"), "{txt}");
+        assert_eq!(
+            a.url(a.row_of(At::Facts)),
+            format!("https://github.com/{SLUG}/community")
+        );
+
+        // Failure state stays distinct from empty/waiting
+        a.fetch.seed(
+            community_req(SLUG),
+            Got::Failed("HTTP 404: private repo".into()),
+        );
+        a.sync();
+        assert!(pane_text(&mut a, At::Facts).contains("private repo"));
+    }
+
+    #[test]
+    fn actions_analytics_computes_all_six_metrics_and_renders_donut() {
+        let mut a = full();
+        let run1: Run = serde_json::from_value(serde_json::json!({
+            "id": 101,
+            "name": "ci",
+            "display_title": "Test",
+            "head_branch": "main",
+            "head_sha": "abcdef1",
+            "event": "push",
+            "status": "completed",
+            "conclusion": "success",
+            "html_url": "https://github.com/roest1/dotfiles/actions/runs/101",
+            "created_at": "2026-12-03T10:00:00Z",
+            "run_started_at": "2026-12-03T10:00:10Z",
+            "updated_at": "2026-12-03T10:03:10Z",
+            "run_number": 10,
+            "run_attempt": 1,
+            "actor": {"login": "roest1"}
+        }))
+        .unwrap();
+        let run2: Run = serde_json::from_value(serde_json::json!({
+            "id": 102,
+            "name": "ci",
+            "display_title": "Fail",
+            "head_branch": "feat",
+            "head_sha": "abcdef2",
+            "event": "pull_request",
+            "status": "completed",
+            "conclusion": "failure",
+            "html_url": "https://github.com/roest1/dotfiles/actions/runs/102",
+            "created_at": "2026-12-03T11:00:00Z",
+            "run_started_at": "2026-12-03T11:00:20Z",
+            "updated_at": "2026-12-03T11:02:20Z",
+            "run_number": 11,
+            "run_attempt": 1,
+            "actor": {"login": "roest1"}
+        }))
+        .unwrap();
+        let job_ok: Job = serde_json::from_value(serde_json::json!({
+            "id": 1010,
+            "name": "rust",
+            "status": "completed",
+            "conclusion": "success",
+            "started_at": "2026-12-03T10:00:10Z",
+            "completed_at": "2026-12-03T10:03:10Z",
+            "runner_name": "ubuntu",
+            "html_url": null,
+            "steps": []
+        }))
+        .unwrap();
+        let job_fail: Job = serde_json::from_value(serde_json::json!({
+            "id": 1020,
+            "name": "rust",
+            "status": "completed",
+            "conclusion": "failure",
+            "started_at": "2026-12-03T11:00:20Z",
+            "completed_at": "2026-12-03T11:01:20Z",
+            "runner_name": "ubuntu",
+            "html_url": null,
+            "steps": []
+        }))
+        .unwrap();
+
+        a.fetch
+            .seed(actions_runs_req(), Got::Runs(Arc::new(vec![run1, run2])));
+        a.fetch.seed(
+            Req::Jobs {
+                run: 101,
+                attempt: 1,
+                persist: true,
+            },
+            Got::Jobs(Arc::new(vec![job_ok])),
+        );
+        a.fetch.seed(
+            Req::Jobs {
+                run: 102,
+                attempt: 1,
+                persist: true,
+            },
+            Got::Jobs(Arc::new(vec![job_fail])),
+        );
+        a.sync();
+
+        let row = a.row_of(At::Actions);
+        a.focus(row);
+        assert!(a.pie_from.is_some());
+        let pane = a.pane(row, 80, 30);
+        let img = pane.image.expect("actions donut png");
+        let decoded = image::load_from_memory(&img.png).unwrap().to_rgba8();
+        assert_eq!(decoded.dimensions(), (PIE_PX, PIE_PX));
+        let txt = crate::paint::unstyled(&pane.lines.join("\n"));
+        assert!(txt.contains("total minutes"), "{txt}");
+        assert!(txt.contains("4.0 min"), "{txt}");
+        assert!(txt.contains("total job runs"), "{txt}");
+        assert!(txt.contains("2 across 2 runs"), "{txt}");
+        assert!(txt.contains("avg job time"), "{txt}");
+        assert!(txt.contains("2m0s"), "{txt}");
+        assert!(txt.contains("avg job queue time"), "{txt}");
+        assert!(txt.contains("15s"), "{txt}");
+        assert!(txt.contains("job failure rate"), "{txt}");
+        assert!(txt.contains("50.0%"), "{txt}");
+        assert!(txt.contains("failed job usage"), "{txt}");
+        assert!(txt.contains("1.0 min"), "{txt}");
+        assert_eq!(a.url(row), format!("https://github.com/{SLUG}/actions"));
+    }
+
+    #[test]
+    fn contributor_insights_handles_computing_and_renders_gradient_charts() {
+        let mut a = full();
+        let row = a.row_of(At::Person(0));
+        // HTTP 202 empty object => computing notice, not an error.
+        a.fetch
+            .seed(stats_req(SLUG), Got::Json(Arc::new(serde_json::json!({}))));
+        a.sync();
+        let txt = pane_text(&mut a, At::Person(0));
+        assert!(txt.contains("computing insights"), "{txt}");
+
+        // Ready weekly stats => gradient spline PNG + summary.
+        a.fetch.seed(
+            stats_req(SLUG),
+            Got::Json(Arc::new(serde_json::json!([
+                {
+                    "author": {"login": "roest1"},
+                    "total": 42,
+                    "weeks": [
+                        {"w": 1700000000, "a": 120, "d": 30, "c": 4},
+                        {"w": 1700604800, "a": 850, "d": 210, "c": 16},
+                        {"w": 1701209600, "a": 400, "d": 90, "c": 12},
+                        {"w": 1701814400, "a": 620, "d": 140, "c": 10}
+                    ]
+                }
+            ]))),
+        );
+        a.sync();
+        let pane = a.pane(row, 80, 30);
+        let img = pane.image.expect("contributor chart png");
+        let decoded = image::load_from_memory(&img.png).unwrap().to_rgba8();
+        assert_eq!(decoded.dimensions(), (CHART_W, CHART_H));
+        let txt = crate::paint::unstyled(&pane.lines.join("\n"));
+        assert!(txt.contains("+1990"), "{txt}");
+        assert!(txt.contains("-470"), "{txt}");
+        assert!(txt.contains("peak week: 16 commits"), "{txt}");
     }
 }

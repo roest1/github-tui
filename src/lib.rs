@@ -28,6 +28,7 @@
 
 pub mod about;
 pub mod branches;
+pub mod charts;
 pub mod envs;
 pub mod gh;
 pub mod index;

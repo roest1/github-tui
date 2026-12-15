@@ -12,14 +12,14 @@
           ● Rust 71.2%   ● TypeScript 16.8%         │┃ cargo install lighthouse
           ● Shell 7.4%   ● Lua 4.6%                 │┃ lighthouse run --harbor portland
                                                     │
-       👥 5 contributors                            │┃ Tip
-            sam-dev             412 commits         │┃ Add --dry-run to see what the lamp would do without turning it.
+        Actions     7 recent runs                  │┃ Tip
+                                                    │┃ Add --dry-run to see what the lamp would do without turning it.
+       👥 5 contributors                            │
+            sam-dev             412 commits         │What it does
             mika-ito            268 commits         │
-            jo-park              91 commits         │What it does
-            dependabot[bot]      57 commits     bot │
-            ana-reyes            12 commits         │• Turns the lamp once a minute, and says so when it is late
-                                                    │• Sounds the horn every thirty seconds in fog
-                                                    │• Reads tide tables from the harbor API and keeps a day of them on disk
+            jo-park              91 commits         │• Turns the lamp once a minute, and says so when it is late
+            dependabot[bot]      57 commits     bot │• Sounds the horn every thirty seconds in fog
+            ana-reyes            12 commits         │• Reads tide tables from the harbor API and keeps a day of them on disk
                                                     │
                                                     │Pin │ Drives         │ Idle
                                                     │────┼────────────────┼─────

@@ -223,6 +223,41 @@ def people():
                                            ("dependabot[bot]", 57, "Bot"), ("ana-reyes", 12, "User")), 1)]
 
 
+COMMUNITY = {
+    "health_percentage": 85,
+    "description": "Keeps the light on: beam, horn and tide control for small harbors",
+    "files": {
+        "code_of_conduct": {"name": "Contributor Covenant"},
+        "contributing": {"url": f"https://github.com/{REPO}/blob/main/CONTRIBUTING.md"},
+        "issue_template": {"url": f"https://github.com/{REPO}/tree/main/.github/ISSUE_TEMPLATE"},
+        "pull_request_template": None,
+        "license": {"spdx_id": "MIT"},
+        "readme": {"url": f"https://github.com/{REPO}/blob/main/README.md"},
+    },
+}
+
+
+def contributor_stats():
+    end = int(now().timestamp())
+    week = 7 * 86400
+    curves = {
+        ME: [4, 7, 12, 9, 18, 14, 24, 19, 11, 28, 34, 22, 16, 31, 42, 27, 19, 25],
+        "mika-ito": [2, 5, 8, 11, 6, 14, 19, 12, 17, 9, 15, 22, 18, 13, 21, 16, 11, 14],
+        "jo-park": [0, 2, 4, 3, 7, 5, 2, 9, 6, 4, 8, 5, 3, 6, 10, 7, 4, 6],
+        "dependabot[bot]": [2, 3, 4, 2, 3, 5, 3, 2, 4, 3, 3, 4, 2, 3, 4, 3, 3, 4],
+        "ana-reyes": [0, 0, 0, 0, 0, 0, 1, 2, 0, 1, 2, 1, 0, 2, 1, 1, 1, 0],
+    }
+    out = []
+    for login, cs in curves.items():
+        n = len(cs)
+        weeks = []
+        for idx, c in enumerate(cs):
+            w = end - (n - 1 - idx) * week
+            weeks.append({"w": w, "a": c * 85, "d": c * 28, "c": c})
+        out.append({"author": {"login": login}, "total": sum(cs), "weeks": weeks})
+    return out
+
+
 def user(login):
     return {"login": login, "name": login.replace("-", " ").title(), "bio": "Lamps, horns and tides", "company": "@harborworks",
             "location": "Portland, ME", "blog": "lighthouse.example" if login == ME else "", "public_repos": 23,
@@ -312,6 +347,10 @@ def bare(tail):
         return []
     if tail == "readme":
         return ABSENT
+    if tail == "community/profile":
+        return {"health_percentage": 0, "description": None, "files": {}}
+    if tail == "stats/contributors":
+        return []
     return [] if "?" in tail or "/" not in tail else None
 
 
@@ -396,6 +435,10 @@ def api(path):
         return log(int(m[1]))
     if tail == "readme":
         return readme()
+    if tail == "community/profile":
+        return COMMUNITY
+    if tail == "stats/contributors":
+        return contributor_stats()
     if tail.startswith("contributors"):
         return people()
     if tail.startswith("environments"):
