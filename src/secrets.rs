@@ -731,6 +731,13 @@ impl Screen for Secrets {
         // A pending confirm consumes the very next key, as in `Menu`.
         if let Some(set) = self.confirm.take() {
             if matches!(action, Action::Key('y') | Action::Key('Y')) {
+                // Its own menu can have one of the same name on its way. Sent
+                // now this one would be dropped, and the other's answer read as
+                // its own: "set", over a value GitHub never got.
+                if self.fetch.flying(&set.req()) {
+                    self.confirm = Some(set);
+                    return Flow::Dirty;
+                }
                 self.writes.send(&self.fetch, set.req());
                 self.status = format!("setting {}\u{2026}", set.name);
                 self.setting = Some(set);
@@ -855,7 +862,10 @@ impl Screen for Secrets {
     }
 
     fn footer(&self) -> String {
-        if self.confirm.is_some() {
+        if let Some(set) = &self.confirm {
+            if self.fetch.flying(&set.req()) {
+                return format!("{} is still being set from before\u{2026}", set.name);
+            }
             return "y to go ahead \u{b7} any other key leaves it".into();
         }
         if !self.status.is_empty() {
@@ -1432,5 +1442,32 @@ mod tests {
         );
         m.on_action(Action::Key('y'), 0);
         assert_eq!(crate::gh::probe::commands().len(), 1);
+    }
+
+    /// Left while it runs, a secret's own menu still has a set on its way. One
+    /// for the same name from the list was dropped for it, and reported as set.
+    #[test]
+    fn a_value_waits_for_one_its_own_menu_is_still_sending() {
+        let mut s = screen();
+        let Flow::Push(mut m) = s.on_action(Action::Activate, 1) else {
+            panic!("no menu")
+        };
+        m.on_action(Action::Activate, 0);
+        m.answered(Some("from the menu".into()));
+        m.on_action(Action::Key('y'), 0);
+        drop(m);
+
+        crate::gh::probe::commands();
+        typed_in(&mut s, "STATS_TOKEN", "from the list");
+        s.on_action(Action::Key('y'), 3);
+        assert!(crate::gh::probe::commands().is_empty());
+        assert!(s.footer().contains("still being set"), "{}", s.footer());
+        // What was typed is not lost to it: the same `y` sends it afterwards.
+        crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(serde_json::Value::Null)));
+        s.tick();
+        assert!(s.footer().contains("y to go ahead"), "{}", s.footer());
+        s.on_action(Action::Key('y'), 3);
+        assert_eq!(crate::gh::probe::commands().len(), 1);
+        assert!(s.footer().contains("setting STATS_TOKEN"), "{}", s.footer());
     }
 }
