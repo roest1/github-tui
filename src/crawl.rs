@@ -241,9 +241,16 @@ impl Crawl {
     }
 
     fn answer(&self, net: Net, repo: &str, req: &Req, seen: &Mutex<Granted>) -> Got {
-        // `Req::Cmd` and `Req::Do` do not go through `gh api`, so there is no
-        // header to refuse them by: they can only fail.
-        let plain = matches!(req, Req::Cmd { .. } | Req::Do { .. });
+        // `Req::Cmd`, `Req::Do`, and `Req::Exec` do not go through `gh api`, so
+        // there is no header to refuse them by: they can only fail.
+        let plain = matches!(
+            req,
+            Req::Cmd { .. }
+                | Req::Text { .. }
+                | Req::Do { .. }
+                | Req::Exec { .. }
+                | Req::ExecStdin { .. }
+        );
         match net {
             Net::Denied if !plain => Got::Denied(Denied {
                 accepted: vec![SCOPE.into()],
@@ -252,7 +259,9 @@ impl Crawl {
             Net::Answered => match req {
                 // The stand-in answers nothing that writes. It worked, so the
                 // screen goes on to whatever it does after a write.
-                Req::Do { .. } => Got::Json(Arc::new(serde_json::Value::Null)),
+                Req::Do { .. } | Req::Exec { .. } | Req::ExecStdin { .. } => {
+                    Got::Json(Arc::new(serde_json::Value::Null))
+                }
                 _ => self
                     .said
                     .borrow_mut()
@@ -417,6 +426,7 @@ impl Crawl {
         if !on.side {
             screen.pane(on.sel, 88, 36);
         }
+        let was_tab = screen.tabs().map(|t| t.active);
         let flow = if on.side {
             screen.on_sidebar(action, on.sel)
         } else {
@@ -425,11 +435,21 @@ impl Crawl {
         self.presses += 1;
         // Before the flow is followed: a screen it opens has keys of its own.
         let mut wrote = false;
-        for argv in probe::commands() {
-            wrote |= self.ran(&argv, action, may, &at, false);
+        for (argv, placed) in probe::commands() {
+            wrote |= self.ran(&argv, action, may, &at, placed);
         }
         wrote |= self.judge(screen, flow, on, action, may, &at);
         self.settle(on.net, screen);
+        // If a key (e.g. `p` on a branch) switched tabs, step back to the tab
+        // being crawled so the rest of its rows and keys are still exercised.
+        if let Some(target) = was_tab {
+            for _ in 0..8 {
+                if screen.tabs().is_none_or(|t| t.active == target) {
+                    break;
+                }
+                screen.on_action(Action::NextTab, 0);
+            }
+        }
         screen.footer();
         wrote
     }
@@ -453,13 +473,18 @@ impl Crawl {
             }
             Flow::Detach(argv) => self.ran(&argv, action, may, at, false),
             Flow::DetachIn { argv, .. } => self.ran(&argv, action, may, at, true),
-            Flow::Ask { .. } => {
-                // Typed, and taken. What comes back is judged as the key that
-                // asked: an answer is not a `y`.
-                match screen.answered(Some("crawl".into())) {
-                    Flow::Ask { .. } => false,
-                    flow => self.judge(screen, flow, on, action, may, at),
+            Flow::Ask { .. } | Flow::Edit { .. } => {
+                // Typed, and taken, and so is whatever is asked next: a secret's
+                // name, then its value. What comes back is judged as the key
+                // that asked: an answer is not a `y`.
+                for _ in 0..4 {
+                    match screen.answered(Some("crawl".into())) {
+                        Flow::Ask { .. } | Flow::Edit { .. } => {}
+                        flow => return self.judge(screen, flow, on, action, may, at),
+                    }
                 }
+                self.broken.push(format!("{at}: never stopped asking"));
+                false
             }
             Flow::Pop | Flow::Quit if action == Action::Open => {
                 self.broken.push(format!("{at}: `l` closed the screen"));
@@ -701,8 +726,11 @@ const CONFIRMED: &[&str] = &[
     "gh api -X POST branches rename",
     "gh api -X PUT environments",
     "gh pr checkout",
+    "gh pr comment",
+    "gh pr create --head --base --title",
     "gh pr edit --add-label",
     "gh pr edit --add-reviewer",
+    "gh pr edit --title",
     "gh pr merge --merge --delete-branch --match-head-commit",
     "gh pr ready",
     "gh pr ready --undo",
@@ -718,6 +746,8 @@ const CONFIRMED: &[&str] = &[
     "gh run rerun --failed",
     "gh secret delete",
     "gh secret delete --env",
+    "gh secret set",
+    "gh secret set --env",
     "git push --delete",
     "git switch",
 ];
@@ -759,7 +789,11 @@ fn a_screen_that_was_refused_does_not_look_like_one_still_waiting() {
             let Some((_, waiting)) = by[&Net::Waiting].drew.get(trail) else {
                 continue;
             };
-            let quiet = ASKS_NOTHING.contains(kind);
+            let quiet = ASKS_NOTHING.contains(kind)
+                || (*kind == "PrForm" && trail.contains("new pull request"))
+                || (*kind == "Viewer"
+                    && !trail.contains("\u{b7} diff")
+                    && !trail.contains("\u{b7} changed files"));
             if (text == waiting) != quiet {
                 wrong.insert(format!("{other:?}: {trail} [{kind}] drew the same"));
             }

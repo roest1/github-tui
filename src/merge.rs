@@ -351,7 +351,6 @@ impl Merge {
                 }
                 Some(_) => {
                     let msg = flight.done_msg.clone();
-                    self.writes.mark();
                     self.phase = Phase::Done(msg);
                     self.fetch.refresh(self.pr_req());
                 }
@@ -742,7 +741,8 @@ impl Screen for Merge {
                         args,
                     ),
                 };
-                self.fetch.send(Req::Do { args: args.clone() });
+                self.writes
+                    .send(&self.fetch, Req::Do { args: args.clone() });
                 self.phase = Phase::Running(InFlight {
                     verb,
                     done_msg,

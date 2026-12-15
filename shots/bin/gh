@@ -134,7 +134,7 @@ def job(i, run_row, name, end):
                       "started_at": None if status == "queued" else ago(seconds=base - a),
                       "completed_at": ago(seconds=base - b) if status == "completed" else None})
     return {"id": i, "name": name, "status": "in_progress" if live else "completed",
-            "conclusion": None if live else end, "started_at": ago(seconds=base),
+            "conclusion": None if live else end, "created_at": ago(seconds=base + 6), "started_at": ago(seconds=base),
             "completed_at": None if live else ago(seconds=base - 139), "runner_name": "GitHub Actions 4",
             "html_url": f"https://github.com/{REPO}/actions/runs/{run_row[0]}/job/{i}", "steps": steps}
 
@@ -221,6 +221,41 @@ def people():
     return [{"login": l, "avatar_url": f"https://avatars.githubusercontent.com/u/{i}?v=4", "contributions": c, "type": k}
             for i, (l, c, k) in enumerate(((ME, 412, "User"), ("mika-ito", 268, "User"), ("jo-park", 91, "User"),
                                            ("dependabot[bot]", 57, "Bot"), ("ana-reyes", 12, "User")), 1)]
+
+
+COMMUNITY = {
+    "health_percentage": 85,
+    "description": "Keeps the light on: beam, horn and tide control for small harbors",
+    "files": {
+        "code_of_conduct": {"name": "Contributor Covenant"},
+        "contributing": {"url": f"https://github.com/{REPO}/blob/main/CONTRIBUTING.md"},
+        "issue_template": {"url": f"https://github.com/{REPO}/tree/main/.github/ISSUE_TEMPLATE"},
+        "pull_request_template": None,
+        "license": {"spdx_id": "MIT"},
+        "readme": {"url": f"https://github.com/{REPO}/blob/main/README.md"},
+    },
+}
+
+
+def contributor_stats():
+    end = int(now().timestamp())
+    week = 7 * 86400
+    curves = {
+        ME: [4, 7, 12, 9, 18, 14, 24, 19, 11, 28, 34, 22, 16, 31, 42, 27, 19, 25],
+        "mika-ito": [2, 5, 8, 11, 6, 14, 19, 12, 17, 9, 15, 22, 18, 13, 21, 16, 11, 14],
+        "jo-park": [0, 2, 4, 3, 7, 5, 2, 9, 6, 4, 8, 5, 3, 6, 10, 7, 4, 6],
+        "dependabot[bot]": [2, 3, 4, 2, 3, 5, 3, 2, 4, 3, 3, 4, 2, 3, 4, 3, 3, 4],
+        "ana-reyes": [0, 0, 0, 0, 0, 0, 1, 2, 0, 1, 2, 1, 0, 2, 1, 1, 1, 0],
+    }
+    out = []
+    for login, cs in curves.items():
+        n = len(cs)
+        weeks = []
+        for idx, c in enumerate(cs):
+            w = end - (n - 1 - idx) * week
+            weeks.append({"w": w, "a": c * 85, "d": c * 28, "c": c})
+        out.append({"author": {"login": login}, "total": sum(cs), "weeks": weeks})
+    return out
 
 
 def user(login):
@@ -312,6 +347,10 @@ def bare(tail):
         return []
     if tail == "readme":
         return ABSENT
+    if tail == "community/profile":
+        return {"health_percentage": 0, "description": None, "files": {}}
+    if tail == "stats/contributors":
+        return []
     return [] if "?" in tail or "/" not in tail else None
 
 
@@ -384,7 +423,9 @@ def api(path):
         if not p:
             return None
         ms = {214: "clean", 213: "behind", 211: "blocked", 208: "draft", 203: "clean"}.get(num, "clean")
-        return {"number": p["number"], "title": p["title"], "state": "open", "draft": p["isDraft"],
+        return {"number": p["number"], "title": p["title"],
+                "body": f"Updates {p['headRefName']} for the harbor controller.\n\n- Tested on bench hardware\n- Keeps lamp and horn timings deterministic",
+                "state": "open", "draft": p["isDraft"],
                 "merged": False, "mergeable": True, "mergeable_state": ms,
                 "head": {"ref": p["headRefName"], "sha": p["headRefOid"]},
                 "base": {"ref": p["baseRefName"]}}
@@ -396,6 +437,10 @@ def api(path):
         return log(int(m[1]))
     if tail == "readme":
         return readme()
+    if tail == "community/profile":
+        return COMMUNITY
+    if tail == "stats/contributors":
+        return contributor_stats()
     if tail.startswith("contributors"):
         return people()
     if tail.startswith("environments"):
@@ -418,6 +463,34 @@ def main(args):
     here = named(args) in (None, REPO)
     if args[:2] == ["pr", "list"]:
         return json.dumps(prs() if here and "open" in args else []).encode()
+    if args[:2] == ["pr", "diff"]:
+        if "--name-only" in args:
+            return b"src/tide.rs\nsrc/harbor.rs\ntests/tide_tables.rs\n"
+        return (
+            "diff --git a/src/tide.rs b/src/tide.rs\n"
+            "index 8a1f2c1..4d9b03e 100644\n"
+            "--- a/src/tide.rs\n"
+            "+++ b/src/tide.rs\n"
+            "@@ -14,6 +14,10 @@ pub struct TideTable {\n"
+            "     pub harbor: String,\n"
+            "     pub entries: Vec<TideEntry>,\n"
+            "+    pub fetched_at: i64,\n"
+            " }\n"
+            " \n"
+            " pub fn next_high(table: &TideTable, now: i64) -> Option<&TideEntry> {\n"
+            "-    table.entries.first()\n"
+            "+    table.entries.iter().find(|e| e.epoch >= now && e.high)\n"
+            " }\n"
+            "diff --git a/src/harbor.rs b/src/harbor.rs\n"
+            "index 3b0c91a..9e4f112 100644\n"
+            "--- a/src/harbor.rs\n"
+            "+++ b/src/harbor.rs\n"
+            "@@ -42,3 +42,4 @@ pub fn sync(harbor: &str) -> Result<TideTable, Error> {\n"
+            "     let raw = fetch_json(harbor)?;\n"
+            "+    cache::store(harbor, &raw)?;\n"
+            "     parse_table(&raw)\n"
+            " }\n"
+        ).encode()
     if args[:2] == ["secret", "list"] and not here:
         return b"[]"
     if args[:2] == ["secret", "list"]:

@@ -718,20 +718,6 @@ impl Actions {
     }
 }
 
-/// Write `body` somewhere a pager can read it, and return the argv to page it.
-///
-/// A temp FILE rather than a pipe, because `Flow::Detach` runs one command with
-/// arguments and deliberately goes nowhere near a shell -- so there is nothing
-/// to pipe into. `less -R` to keep the ANSI the log already carries.
-pub fn pager(name: &str, body: &str) -> Option<Vec<String>> {
-    let path = temp(&format!("{name}.log"), body)?;
-    Some(vec![
-        "less".into(),
-        "-R".into(),
-        path.to_string_lossy().into_owned(),
-    ])
-}
-
 /// `body` in a temp file of this process's own, for a program that reads one.
 pub fn temp(name: &str, body: &str) -> Option<std::path::PathBuf> {
     let path = temp_path(name);
@@ -998,12 +984,22 @@ impl Screen for Actions {
                 self.ask(Confirm::Cancel, &run)
             }
             Action::Key('L') => {
-                let name = self
+                let (title, url) = self
                     .run(sel)
-                    .map(|r| format!("run-{}", r.id))
-                    .unwrap_or_default();
-                match self.whole_log(sel).and_then(|body| pager(&name, &body)) {
-                    Some(argv) => Flow::Detach(argv),
+                    .map(|r| {
+                        (
+                            format!("run #{} \u{b7} log", r.run_number),
+                            Some(r.html_url.clone()),
+                        )
+                    })
+                    .unwrap_or_else(|| ("run \u{b7} log".into(), None));
+                match self.whole_log(sel) {
+                    Some(body) => {
+                        let lines: Vec<String> = body.lines().map(str::to_string).collect();
+                        Flow::Push(Box::new(crate::viewer::Viewer::from_lines(
+                            title, lines, url,
+                        )))
+                    }
                     None => Flow::Dirty,
                 }
             }

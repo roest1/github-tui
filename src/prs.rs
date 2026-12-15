@@ -52,6 +52,7 @@ use tui_core::{nav::Action, Flow, Pane, Row, Screen, Split, Tick};
 use crate::gh::{Fetcher, Got, Req};
 use crate::menu::{Act, Item, Menu, Writes};
 use crate::paint::{idx, DIM, OFF};
+use crate::root::PrJump;
 use crate::time;
 
 /// Run the command that follows once for each number in the first argument,
@@ -63,6 +64,9 @@ use crate::time;
 /// argument and so does whatever was typed into a field, which is why this
 /// must never contain `{}` -- `Menu` fills that in wherever it finds it.
 const EACH: &str = r#"s=0; for n in $0; do "$@" "$n" || s=1; done; exit $s"#;
+
+/// How many `gh pr list` is asked for.
+const LISTED: usize = 50;
 
 /// Everything `gh pr list` is asked for, in one call.
 const FIELDS: &str = "number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,\
@@ -353,6 +357,12 @@ pub struct Prs {
     /// The sidebar row to put the cursor on after a dropdown closes from one
     /// of its own options. Set for the one `Flow::Retarget` that needs it.
     side_land: Option<usize>,
+    /// Shared hook for jumping directly to a specific PR from `Branches`.
+    pr_jump: PrJump,
+    /// The jump the list was asked again for, because it did not have it.
+    jump_asked: Option<u64>,
+    /// Transient footer message (e.g. `opened https://...`).
+    status: String,
 }
 
 impl Prs {
@@ -417,9 +427,85 @@ impl Prs {
             writes: Writes::default(),
             wrote_seen: 0,
             side_land: None,
+            pr_jump: PrJump::default(),
+            jump_asked: None,
+            status: String::new(),
         };
         me_.ask();
         me_
+    }
+
+    pub(crate) fn with_pr_jump(mut self, jump: PrJump) -> Self {
+        self.pr_jump = jump;
+        self
+    }
+
+    /// If `Branches` asked to jump to a specific PR number, position `self.sel`
+    /// on that PR's row (clearing sidebar filters if needed so it is visible).
+    /// True when that is settled, so the cursor has to go to `self.sel`.
+    ///
+    /// A list without it may only be old, or of another state: Branches reads
+    /// its own. So it is asked for once more, as the open ones, before this says
+    /// it is not there. Until then nothing is listed (see `seeking`), because
+    /// `enter` would be on somebody else's pull request.
+    fn apply_jump(&mut self) -> bool {
+        let Some(target) = self.pr_jump.peek_target() else {
+            return false;
+        };
+        if self.error.is_some() {
+            self.pr_jump.clear_target();
+            self.jump_asked = None;
+            return true;
+        }
+        if !self.shown.iter().any(|&i| self.prs[i].number == target)
+            && self.prs.iter().any(|p| p.number == target)
+        {
+            for ctl in &mut self.controls {
+                if let Control::Many { on, .. } = ctl {
+                    for flag in on.iter_mut() {
+                        *flag = false;
+                    }
+                }
+            }
+            self.apply();
+        }
+        if let Some(pos) = self
+            .shown
+            .iter()
+            .position(|&i| self.prs[i].number == target)
+        {
+            self.sel = pos + 1;
+            self.pr_jump.clear_target();
+            self.jump_asked = None;
+            return true;
+        }
+        self.sel = 1;
+        if self.fetch.flying(&self.req()) {
+            return false;
+        }
+        if self.state() != "open" {
+            if let Control::Pick { chosen, .. } = &mut self.controls[STATE] {
+                *chosen = 0;
+            }
+            self.prs.clear();
+            self.ticked.clear();
+            self.ask();
+            return self.sync();
+        }
+        if self.jump_asked != Some(target) {
+            self.jump_asked = Some(target);
+            self.fetch.refresh(self.req());
+            return false;
+        }
+        self.jump_asked = None;
+        self.pr_jump.clear_target();
+        self.status = format!("#{target} is not one of the {LISTED} newest open pull requests");
+        true
+    }
+
+    /// The pull request another tab asked for, while it is being looked for.
+    fn seeking(&self) -> Option<u64> {
+        self.pr_jump.peek_target()
     }
 
     fn state(&self) -> &str {
@@ -446,7 +532,7 @@ impl Prs {
                 "--state".into(),
                 state.into(),
                 "--limit".into(),
-                "50".into(),
+                LISTED.to_string(),
                 "--json".into(),
                 FIELDS.into(),
             ],
@@ -457,7 +543,9 @@ impl Prs {
         self.fetch.request(self.req());
     }
 
-    fn sync(&mut self) {
+    /// Read whatever has landed. True when that is the pull request another tab
+    /// asked for, so the cursor has to go to it.
+    fn sync(&mut self) -> bool {
         self.refreshing = false;
         match self.fetch.get(&self.req()) {
             Some(Got::Json(v)) => match Vec::<Pr>::deserialize(v.as_ref()) {
@@ -479,6 +567,7 @@ impl Prs {
             _ => {}
         }
         self.apply();
+        self.apply_jump()
     }
 
     /// Fill the user and label dropdowns from the pull requests themselves.
@@ -610,7 +699,7 @@ impl Prs {
     /// counts the ticks -- rather than the one row that says why not, when
     /// the list failed, is empty, or is filtered away.
     fn listed(&self) -> bool {
-        self.error.is_none() && !self.shown.is_empty()
+        self.error.is_none() && !self.shown.is_empty() && self.seeking().is_none()
     }
 
     /// The ticked pull requests a bulk action would touch: the ones on show,
@@ -664,16 +753,14 @@ impl Prs {
     /// anywhere. In the clone, "the current branch" is the one this screen is
     /// about.
     fn create(&self) -> Flow {
-        Flow::DetachIn {
-            dir: self.dir.clone(),
-            argv: vec![
-                "gh".into(),
-                "pr".into(),
-                "create".into(),
-                "--repo".into(),
-                self.repo.clone(),
-            ],
-        }
+        Flow::Push(Box::new(crate::pr_form::PrForm::create(
+            &self.repo,
+            &self.dir,
+            None,
+            None,
+            Arc::clone(&self.fetch),
+            self.writes.clone(),
+        )))
     }
 
     fn pr_menu(&self, pr: &Pr) -> Menu {
@@ -702,14 +789,66 @@ impl Prs {
                 &crate::index::shown(&dir),
                 "to it.",
             ]),
-            Item::new("Diff", "gh pr diff", Act::Run(gh(&["diff", &n]))),
+            Item::new(
+                "Diff",
+                "view diff in github-tui",
+                Act::open({
+                    let (n, repo, fetch) = (n.clone(), repo.clone(), Arc::clone(&self.fetch));
+                    let url = format!("https://github.com/{repo}/pull/{n}/files");
+                    move || {
+                        Box::new(crate::viewer::Viewer::from_cmd(
+                            format!("PR #{n} \u{b7} diff"),
+                            vec![
+                                "pr".into(),
+                                "diff".into(),
+                                n.clone(),
+                                "--repo".into(),
+                                repo.clone(),
+                            ],
+                            crate::viewer::Format::Diff,
+                            Some(url.clone()),
+                            Arc::clone(&fetch),
+                        ))
+                    }
+                }),
+            ),
             Item::new(
                 "Changed files",
-                "gh pr diff --name-only",
-                Act::Run(gh(&["diff", &n, "--name-only"])),
+                "view changed files in github-tui",
+                Act::open({
+                    let (n, repo, fetch) = (n.clone(), repo.clone(), Arc::clone(&self.fetch));
+                    let url = format!("https://github.com/{repo}/pull/{n}/files");
+                    move || {
+                        Box::new(crate::viewer::Viewer::from_cmd(
+                            format!("PR #{n} \u{b7} changed files"),
+                            vec![
+                                "pr".into(),
+                                "diff".into(),
+                                n.clone(),
+                                "--name-only".into(),
+                                "--repo".into(),
+                                repo.clone(),
+                            ],
+                            crate::viewer::Format::Plain,
+                            Some(url.clone()),
+                            Arc::clone(&fetch),
+                        ))
+                    }
+                }),
             ),
-            // gh opens an editor or prompts for the body itself.
-            Item::new("Comment", "gh pr comment", Act::Run(gh(&["comment", &n]))),
+            Item::new(
+                "Comment",
+                "gh pr comment --body",
+                Act::Edit {
+                    title: format!("Comment on PR #{n}"),
+                    initial: String::new(),
+                    multiline: true,
+                    max_len: None,
+                    argv: gh(&["comment", &n, "--body", "{}"]),
+                },
+            )
+            .confirm()
+            .note(&["Opens a multiline textbox and posts the comment in-TUI."]),
         ];
         // The bash screen's ctrl-a, as a row -- a key nobody is told about is
         // a key nobody finds. It sits with the items above it because those
@@ -804,13 +943,25 @@ impl Prs {
                 .confirm()
                 .note(&["Asks them for a review, which notifies them."]),
             );
-            // Interactive: gh asks what to change.
+            let pr_num = pr.number;
+            let pr_title = pr.title.clone();
             items.push(Item::new(
                 "Edit title / body",
-                "gh pr edit",
-                Act::Run(gh(&["edit", &n])),
+                "edit in github-tui",
+                Act::open({
+                    let (repo, fetch, writes) =
+                        (repo.clone(), Arc::clone(&self.fetch), self.writes.clone());
+                    move || {
+                        Box::new(crate::pr_form::PrForm::edit(
+                            &repo,
+                            pr_num,
+                            &pr_title,
+                            Arc::clone(&fetch),
+                            writes.clone(),
+                        ))
+                    }
+                }),
             ));
-            let pr_num = pr.number;
             items.push(Item::new(
                 "Merge",
                 "merge or update branch in github-tui",
@@ -855,10 +1006,12 @@ impl Prs {
         }
         items.push(Item::new(
             "Open in browser",
-            "gh pr view --web",
-            Act::Run(gh(&["view", &n, "--web"])),
+            format!("github.com/{repo}/pull/{n}"),
+            Act::Browse(format!("https://github.com/{repo}/pull/{n}")),
         ));
-        Menu::new("pull request", format!("#{n}  {}", pr.title), items).marks(&self.writes)
+        Menu::new("pull request", format!("#{n}  {}", pr.title), items)
+            .with_fetch(&self.fetch)
+            .marks(&self.writes)
     }
 
     /// The menu for everything ticked and on show.
@@ -917,7 +1070,9 @@ impl Prs {
         // the menu, and neither reaches the set this screen holds -- the row
         // that was here closed the menu and left every tick in place. `space`
         // on the counting row does it, where the set is.
-        Menu::new("selection", format!("{count} pull requests"), items).marks(&self.writes)
+        Menu::new("selection", format!("{count} pull requests"), items)
+            .with_fetch(&self.fetch)
+            .marks(&self.writes)
     }
 }
 
@@ -933,6 +1088,11 @@ impl Screen for Prs {
     }
 
     fn focus(&mut self, sel: usize) {
+        // The app says where it put the cursor too, after a jump that has just
+        // said why it went no further.
+        if sel != self.sel {
+            self.status.clear();
+        }
         self.sel = sel;
     }
 
@@ -949,12 +1109,16 @@ impl Screen for Prs {
         let wrote = self.writes.since(&mut self.wrote_seen);
         if wrote || self.stale {
             self.stale = false;
+            self.epoch_seen = self.fetch.epoch();
             self.fetch.refresh(self.req());
             return Tick::Changed;
         }
         if self.fetch.landed(&mut self.epoch_seen) {
-            self.sync();
-            return Tick::Changed;
+            return if self.sync() {
+                Tick::Retarget
+            } else {
+                Tick::Changed
+            };
         }
         self.fetch.waiting()
     }
@@ -1009,6 +1173,9 @@ impl Screen for Prs {
         let instead = |row: Row| vec![Row::spacer(), row];
         if let Some(e) = &self.error {
             return instead(Row::leaf("could not list pull requests").detail(e.clone()));
+        }
+        if let Some(n) = self.seeking() {
+            return instead(Row::leaf(format!("looking for #{n}\u{2026}")));
         }
         if self.prs.is_empty() {
             return instead(Row::leaf(if self.fetch.pending() {
@@ -1108,7 +1275,6 @@ impl Screen for Prs {
                 // body itself, which is why this needs no field. The list is
                 // re-asked afterwards, since there may be one more in it.
                 if let Control::Action { .. } = self.controls[c] {
-                    self.stale = true;
                     return self.create();
                 }
                 // A dropdown with nothing in it has nothing to open.
@@ -1129,6 +1295,11 @@ impl Screen for Prs {
             (Action::Close, SideAt::Option(c, _)) => self.close_from_inside(c),
             (Action::Activate, SideAt::Option(c, o)) => {
                 let refetch = c == STATE;
+                if refetch {
+                    // Asked for by hand, over a jump that is still looking.
+                    self.pr_jump.clear_target();
+                    self.jump_asked = None;
+                }
                 let mut flow = Flow::Dirty;
                 match &mut self.controls[c] {
                     Control::Pick { chosen, .. } => {
@@ -1199,16 +1370,16 @@ impl Screen for Prs {
             (Action::Activate, At::Bulk) => Flow::Push(Box::new(self.bulk_menu())),
             (Action::Activate, At::Pr(i)) => Flow::Push(Box::new(self.pr_menu(&self.prs[i]))),
             (Action::Key('o'), At::Pr(i)) => {
-                let n = self.prs[i].number.to_string();
-                Flow::Detach(vec![
-                    "gh".into(),
-                    "pr".into(),
-                    "view".into(),
-                    n,
-                    "--repo".into(),
-                    self.repo.clone(),
-                    "--web".into(),
-                ])
+                let url = format!(
+                    "https://github.com/{}/pull/{}",
+                    self.repo, self.prs[i].number
+                );
+                self.status = crate::browse(&url);
+                Flow::Dirty
+            }
+            (Action::Key('\0'), _) if self.pr_jump.peek_target().is_some() => {
+                self.apply_jump();
+                Flow::Retarget
             }
             (Action::Key('r'), _) => {
                 self.fetch.refresh(self.req());
@@ -1220,6 +1391,9 @@ impl Screen for Prs {
     }
 
     fn footer(&self) -> String {
+        if !self.status.is_empty() {
+            return self.status.clone();
+        }
         let legend = format!("{DIM}space tick \u{b7} a tick all \u{b7} h for the filters{OFF}");
         let r = if self.refreshing {
             "refreshing\u{2026}"
@@ -1330,17 +1504,20 @@ mod tests {
                 ));
             }
         }
-        // And the two that are not menu rows.
-        match p.create() {
-            Flow::DetachIn { dir, argv } => {
-                out.push(("new pull request".into(), false, argv, Some(dir)))
-            }
-            _ => panic!("new pull request runs from inside the clone"),
-        }
-        match p.on_action(Action::Key('o'), 1) {
-            Flow::Detach(argv) => out.push(("o".into(), false, argv, None)),
-            _ => panic!("o on a pull request opens it"),
-        }
+        // And the two that are not menu rows: `new pull request` pushes the
+        // in-TUI `PrForm`, and `o` opens the PR URL via `crate::browse`.
+        assert!(
+            matches!(p.create(), Flow::Push(_)),
+            "new pull request opens in-TUI PrForm"
+        );
+        crate::OPENED.with_borrow_mut(Vec::clear);
+        assert!(
+            matches!(p.on_action(Action::Key('o'), 1), Flow::Dirty),
+            "o on a pull request opens it in-TUI without detaching"
+        );
+        crate::OPENED.with_borrow(|opened| {
+            assert!(opened.iter().any(|u| u.ends_with("/pull/70")), "{opened:?}");
+        });
         out
     }
 
@@ -1995,26 +2172,26 @@ mod tests {
                 assert_eq!(dir, None, "{label} has no business in the clone");
             }
         }
-        assert_eq!(local, 4, "checkout on three menus, and new pull request");
+        assert_eq!(local, 3, "checkout on three menus");
 
-        // A row that names a directory hands it over WITH the command, once
-        // the `y` it waits for arrives.
+        // A row that names a directory runs inside it via Req::Exec once `y` arrives.
         let mut m = p.pr_menu(&p.prs[0]);
+        crate::gh::probe::commands();
         m.on_action(Action::Activate, 0);
-        match m.on_action(Action::Key('y'), 0) {
-            Flow::DetachIn { dir, argv } => {
-                assert_eq!(dir, std::path::Path::new(CLONE));
-                assert_eq!(&argv[..3], ["gh", "pr", "checkout"]);
-            }
-            _ => panic!("checkout runs from inside the clone"),
-        }
-        // And the sidebar's enter is the command `create` builds.
+        assert!(
+            matches!(m.on_action(Action::Key('y'), 0), Flow::Dirty),
+            "checkout runs in-TUI without detaching"
+        );
+        let sent = crate::gh::probe::commands();
+        let (argv, placed) = sent.into_iter().last().expect("checkout sent");
+        assert!(placed, "checkout runs from inside the clone");
+        assert_eq!(&argv[..3], ["gh", "pr", "checkout"]);
+        // And the sidebar's enter opens the in-TUI `PrForm` (which marks `writes` on submit).
         let action = p.controls.len() - 1;
         assert!(matches!(
             p.on_sidebar(Action::Activate, action),
-            Flow::DetachIn { .. }
+            Flow::Push(_)
         ));
-        assert!(p.stale, "a new pull request was not followed by a re-read");
     }
 
     /// gh refuses a request for changes with no body, so the row asks for
@@ -2036,14 +2213,18 @@ mod tests {
             m.answered(Some("needs a test".into())),
             Flow::Dirty
         ));
-        match m.on_action(Action::Key('y'), row) {
-            Flow::Detach(argv) => assert!(
-                argv.windows(3)
-                    .any(|w| w == ["--request-changes", "--body", "needs a test"]),
-                "{argv:?}"
-            ),
-            _ => panic!("y must run it"),
-        }
+        crate::gh::probe::commands();
+        assert!(
+            matches!(m.on_action(Action::Key('y'), row), Flow::Dirty),
+            "y must run it in-TUI"
+        );
+        let sent = crate::gh::probe::commands();
+        let (argv, _) = sent.into_iter().last().expect("request-changes sent");
+        assert!(
+            argv.windows(3)
+                .any(|w| w == ["--request-changes", "--body", "needs a test"]),
+            "{argv:?}"
+        );
     }
 
     /// `l` opens a closed dropdown and otherwise does nothing, which is what
@@ -2168,18 +2349,19 @@ mod tests {
     }
 
     /// Run the row called `label` of a pushed menu: enter, then the `y` it
-    /// asks for.
+    /// asks for, and land its async in-TUI command.
     fn run_row(menu: &mut Box<dyn Screen>, label: &str) {
         let row = menu
             .rows()
             .iter()
             .position(|r| r.label == label)
             .unwrap_or_else(|| panic!("no row called {label}"));
+        crate::gh::probe::commands();
         assert!(matches!(menu.on_action(Action::Activate, row), Flow::Dirty));
-        assert!(matches!(
-            menu.on_action(Action::Key('y'), row),
-            Flow::Detach(_) | Flow::DetachIn { .. }
-        ));
+        assert!(matches!(menu.on_action(Action::Key('y'), row), Flow::Dirty));
+        assert!(!crate::gh::probe::commands().is_empty());
+        crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(serde_json::Value::Null)));
+        assert!(matches!(menu.tick(), Tick::Changed));
     }
 
     /// A menu that ran something is followed by a re-read, for one pull
@@ -2221,5 +2403,83 @@ mod tests {
             !matches!(p.tick(), Tick::Changed),
             "re-asked for a menu nothing was run from"
         );
+    }
+
+    #[test]
+    fn pr_jump_targets_the_requested_pr_even_when_hidden_by_a_filter() {
+        let mut p = screen();
+        // Filter to author `someone`, which hides #68 (authored by `roest1`).
+        pick(&mut p, CREATED, "someone");
+        assert_eq!(nums(&p), vec![69]);
+
+        let jump = p.pr_jump.clone();
+        jump.to(68);
+        assert!(matches!(p.on_action(Action::Key('\0'), 0), Flow::Retarget));
+        let sel = p.initial_sel();
+        assert_eq!(nums(&p), vec![70, 69, 68]);
+        assert!(matches!(p.at(sel), At::Pr(i) if p.prs[i].number == 68));
+        assert_eq!(jump.peek_target(), None);
+    }
+
+    /// Branches reads its own list, so it can know of a pull request this one
+    /// was read too early for, or is filtered to another state from. The cursor
+    /// stayed on somebody else's, and nothing said so.
+    #[test]
+    fn a_jump_to_one_that_is_not_listed_asks_again_before_it_gives_up() {
+        for (state, there) in [("open", true), ("open", false), ("closed", true)] {
+            let mut p = screen();
+            p.fetch.settle();
+            if state != "open" {
+                seed(&p, state, RAW);
+                pick(&mut p, STATE, state);
+            }
+            let jump = p.pr_jump.clone();
+            jump.to(215);
+            p.on_action(Action::Key('\0'), 0);
+            // Until it is known, no key is about some other pull request.
+            assert!(p.rows()[1].label.contains("looking for #215"));
+            assert!(matches!(p.at(1), At::Nothing));
+
+            let mut list: serde_json::Value = serde_json::from_str(RAW).unwrap();
+            let mut land = |p: &mut Prs, with: bool| {
+                if with {
+                    list[0]["number"] = 215.into();
+                }
+                crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(list.clone())));
+                p.tick()
+            };
+            // Of another state, the open ones may be in hand or not.
+            if state != "open" && p.jump_asked.is_none() {
+                assert!(matches!(land(&mut p, false), Tick::Changed));
+                assert!(p.seeking().is_some());
+            }
+            assert!(
+                p.fetch.flying(&p.req_for("open")),
+                "{state}: not asked again"
+            );
+            assert!(matches!(land(&mut p, there), Tick::Retarget));
+            assert_eq!(p.state(), "open");
+            assert_eq!(jump.peek_target(), None, "left for a later refresh");
+            p.focus(p.initial_sel());
+            if there {
+                assert!(matches!(p.at(p.sel), At::Pr(i) if p.prs[i].number == 215));
+            } else {
+                assert!(p.footer().contains("#215 is not one of"), "{}", p.footer());
+            }
+        }
+    }
+
+    /// A list that cannot be read ends the search, and does not leave it to move
+    /// the cursor on some later refresh.
+    #[test]
+    fn a_jump_ends_when_the_list_fails() {
+        let mut p = screen();
+        p.fetch.settle();
+        p.pr_jump.to(215);
+        p.on_action(Action::Key('\0'), 0);
+        crate::gh::probe::land(|_, _, _| Got::Failed("HTTP 502".into()));
+        p.tick();
+        assert!(p.rows()[1].label.contains("could not list"));
+        assert_eq!(p.pr_jump.peek_target(), None);
     }
 }

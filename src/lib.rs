@@ -8,13 +8,13 @@
 //!     making a second root that could not connect to the first;
 //!   * the ROOT screen — every clone under `~/github`, grouped by where you
 //!     filed it, read from disk with no API call in front of the first frame;
-//!   * one repo as six tabs — ABOUT (the README, beside the description,
+//!   * one repo as five tabs — ABOUT (the README, beside the description,
 //!     topics, license, counts, languages and contributors, with the
 //!     description and topics editable), BRANCHES (a full-width table, local git
 //!     first), PULL REQUESTS (filters in a sidebar), ACTIONS (workflow runs
 //!     with the failing step's log already in the pane, refreshing itself
-//!     while a run is live), SECRETS (the repo's and each environment's) and
-//!     ENVIRONMENTS (the deployment gates, with a picker for the reviewers);
+//!     while a run is live), and SETTINGS (pinned far-right, holding SECRETS
+//!     and ENVIRONMENTS);
 //!   * the JOBS & STEPS screen — one run as a tree, with a pager on any log.
 //!
 //! The bash implementation is gone: the swap happened on 2026-10-24, and this
@@ -28,6 +28,8 @@
 
 pub mod about;
 pub mod branches;
+pub mod charts;
+pub(crate) mod drafts;
 pub mod envs;
 pub mod gh;
 pub mod index;
@@ -39,6 +41,7 @@ pub mod model;
 pub mod nvim;
 pub mod orgs;
 pub mod paint;
+pub mod pr_form;
 pub mod prs;
 pub mod readme;
 pub mod render;
@@ -51,6 +54,7 @@ pub mod settings;
 pub mod steps;
 pub mod time;
 pub mod user;
+pub mod viewer;
 
 #[cfg(all(test, target_os = "linux"))]
 mod crawl;
@@ -260,6 +264,8 @@ mod tests {
         ("RepoSettings", "25-repo-settings"),
         ("OrgSettings", "26-org-settings"),
         ("Merge", "27-merge-pr"),
+        ("PrForm", "28-pr-form"),
+        ("Viewer", "29-diff-viewer"),
     ];
 
     /// Read off the source, so a screen cannot be added and left out: every
@@ -274,7 +280,11 @@ mod tests {
             let text = std::fs::read_to_string(file.expect("a file").path()).unwrap_or_default();
             for line in text.lines() {
                 if let Some(name) = line.trim().strip_prefix("impl Screen for ") {
-                    screens.push(name.trim_end_matches(" {").to_string());
+                    let name = name.trim_end_matches(" {").to_string();
+                    // Wrapper hosts delegate `name()` to their active tab.
+                    if name != "RepoHost" {
+                        screens.push(name);
+                    }
                 }
             }
         }

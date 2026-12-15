@@ -225,24 +225,20 @@ impl ReadmePane {
         })
     }
 
-    /// What `v` runs, or why it runs nothing. `absent` is said when there is
-    /// no README.
-    pub fn read(&self, absent: &str) -> Result<Vec<String>, String> {
+    /// Open the README in the full-width in-TUI `Viewer`, or say why not.
+    /// `absent` is said when there is no README.
+    pub fn view(&self, absent: &str) -> Result<Box<dyn tui_core::Screen>, String> {
         let readme = match &self.readme {
             Maybe::Got(Some(r)) => r,
             Maybe::Got(None) => return Err(absent.into()),
             Maybe::Waiting => return Err("the README is not here yet".into()),
             Maybe::Cannot(why) => return Err(why.clone()),
         };
-        // Only with the pane's Neovim ready is it known that there is one.
-        if self.reader.as_ref().is_some_and(Reader::ready) {
-            if let Some(argv) = self.file().and_then(|f| crate::nvim::full_screen(&f)) {
-                return Ok(argv);
-            }
-        }
-        let name = format!("{}-readme", self.repo.replace('/', "-"));
-        crate::runs::pager(&name, &readme.lines(READING).join("\n"))
-            .ok_or_else(|| "could not write the README to a file".to_string())
+        Ok(Box::new(crate::viewer::Viewer::from_lines(
+            format!("{} \u{b7} {}", self.repo, readme.name),
+            readme.lines(READING),
+            Some(format!("https://github.com/{}", self.repo)),
+        )))
     }
 
     pub fn canvas(&mut self) -> Option<&mut dyn Canvas> {

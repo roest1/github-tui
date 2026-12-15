@@ -1,5 +1,10 @@
 # 18-rules
 api -i -H Authorization: none https://github.com/sam-dev?tab=achievements
+api -i https://avatars.githubusercontent.com/u/1?v=4&s=96
+api -i https://avatars.githubusercontent.com/u/2?v=4&s=96
+api -i https://avatars.githubusercontent.com/u/3?v=4&s=96
+api -i https://avatars.githubusercontent.com/u/4?v=4&s=96
+api -i https://avatars.githubusercontent.com/u/5?v=4&s=96
 api -i https://avatars.githubusercontent.com/u/90?v=4&s=96
 api -i https://github.githubassets.com/assets/pair-extraordinaire-default-0000.png
 api -i https://github.githubassets.com/assets/pull-shark-default-0000.png
@@ -11,6 +16,7 @@ api -i repos/sam-dev/lighthouse/actions/runs?per_page=40
 api -i repos/sam-dev/lighthouse/branches?per_page=100
 api -i repos/sam-dev/lighthouse/contributors?per_page=100
 api -i repos/sam-dev/lighthouse/pulls?state=open&per_page=100
+api -i repos/sam-dev/lighthouse/readme
 api -i repos/sam-dev/lighthouse/rules/branches/main
 api -i repos/sam-dev/lighthouse/rulesets/77
 api -i repos/sam-dev/sam-dev/readme
@@ -22,6 +28,11 @@ config get user -h github.com
 pr list --repo sam-dev/lighthouse --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
 # 19-pull-request-menu
 api -i repos/sam-dev/lighthouse/actions/runs?per_page=40&head_sha=9c1d8099d7371df0be8f14055e15e7530a02d2a1
+api -i repos/sam-dev/lighthouse/pulls/213
+pr diff 213 --name-only --repo sam-dev/lighthouse
+pr diff 213 --repo sam-dev/lighthouse
+# 28-pr-form
+# 29-diff-viewer
 # 20-bulk-menu
 # 21-steps
 api -i --allow-escape-sequences repos/sam-dev/lighthouse/actions/jobs/90050/logs

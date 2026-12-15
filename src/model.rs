@@ -62,6 +62,10 @@ pub struct Job {
     pub name: String,
     pub status: Option<String>,
     pub conclusion: Option<String>,
+    /// When it became ready to run, which is after the jobs it `needs`, and is
+    /// this attempt's own. The run's is the first attempt's.
+    #[serde(default)]
+    pub created_at: Option<String>,
     pub started_at: Option<String>,
     pub completed_at: Option<String>,
     pub runner_name: Option<String>,

@@ -40,7 +40,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tui_core::Tick;
 
@@ -159,6 +159,36 @@ fn first_line(stderr: &[u8], otherwise: &str) -> String {
         .to_string()
 }
 
+/// What a command that failed said, every line of it up to a screenful.
+///
+/// Not `first_line`: that is `gh`'s habit, and `git` has another. The first
+/// line of a refused push is where it was pushing to, and the files in the way
+/// of a `git switch` are named under its first line.
+fn complaint(stderr: &[u8], otherwise: &str) -> String {
+    const MOST: usize = 12;
+    let text = String::from_utf8_lossy(stderr);
+    let said: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("hint:"))
+        .take(MOST)
+        .collect();
+    if said.is_empty() {
+        otherwise.to_string()
+    } else {
+        said.join("\n")
+    }
+}
+
+/// The line of a complaint to show where there is room for one: the line that
+/// says it is the error, or the first.
+pub(crate) fn headline(why: &str) -> &str {
+    why.lines()
+        .find(|l| l.starts_with("fatal:") || l.starts_with("error:"))
+        .or_else(|| why.lines().next())
+        .unwrap_or_default()
+}
+
 /// Why `gh` could not be started at all.
 fn spawn_error(e: std::io::Error) -> String {
     match e.kind() {
@@ -201,6 +231,44 @@ fn api(args: &[String]) -> Result<Reply, String> {
     })
 }
 
+/// Secret input piped to a child process's stdin (never passed in argv, never
+/// included in cache keys, and redacted in `Debug`).
+#[derive(Clone)]
+pub struct Secret(Arc<String>);
+
+impl Secret {
+    pub fn new(value: String) -> Self {
+        Self(Arc::new(value))
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+
+    /// How much was typed, which is all that may be said about it.
+    pub fn chars(&self) -> usize {
+        self.0.chars().count()
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+impl PartialEq for Secret {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Secret {}
+
+impl std::hash::Hash for Secret {
+    fn hash<H: std::hash::Hasher>(&self, _state: &mut H) {}
+}
+
 /// What a screen can ask for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Req {
@@ -237,6 +305,9 @@ pub enum Req {
     /// That is honest rather than a gap: a `gh pr list` that fails has failed
     /// for its own reasons, and gh says what they were on stderr.
     Cmd { args: Vec<String> },
+    /// A `gh` subcommand that prints plain text (such as `gh pr diff`),
+    /// returned as `Got::Log`.
+    Text { args: Vec<String> },
     /// A `gh` subcommand run for what it DOES, not for what it prints.
     ///
     /// `gh run rerun` and `gh run cancel` are a network round trip each, and
@@ -247,6 +318,21 @@ pub enum Req {
     /// Sent with `Fetcher::send`, never `request`: a command is not something
     /// to answer from the last time it was run.
     Do { args: Vec<String> },
+    /// An arbitrary non-interactive command (`gh`, `git`, `sh`) run off the
+    /// main thread in an optional working directory, returning success (with
+    /// optional first output line) or the first error line — so writes run
+    /// inside the TUI instead of detaching to the shell.
+    Exec {
+        argv: Vec<String>,
+        dir: Option<PathBuf>,
+    },
+    /// Like `Exec`, but pipes a secret value via stdin so it never touches
+    /// process arguments, logs, or cache keys.
+    ExecStdin {
+        argv: Vec<String>,
+        dir: Option<PathBuf>,
+        stdin: Secret,
+    },
     /// Any read-only endpoint whose result the caller parses itself.
     ///
     /// One variant rather than nine. The user and org screens are a dozen flat
@@ -281,7 +367,16 @@ impl Req {
             Req::Log { job } => format!("log:{job}"),
             Req::Json { path } => format!("json:{path}"),
             Req::Cmd { args } => format!("cmd:{}", args.join(" ")),
+            Req::Text { args } => format!("text:{}", args.join(" ")),
             Req::Do { args } => format!("do:{}", args.join(" ")),
+            Req::Exec { argv, dir } => match dir {
+                Some(d) => format!("exec:{}:{}", d.display(), argv.join(" ")),
+                None => format!("exec:{}", argv.join(" ")),
+            },
+            Req::ExecStdin { argv, dir, .. } => match dir {
+                Some(d) => format!("exec-stdin:{}:{}", d.display(), argv.join(" ")),
+                None => format!("exec-stdin:{}", argv.join(" ")),
+            },
             Req::Image { url } => format!("image:{url}"),
             Req::Page { url } => format!("page:{url}"),
         }
@@ -446,7 +541,9 @@ fn parse(req: &Req, bytes: Vec<u8>) -> Got {
         // A log is bytes, not JSON, and is not necessarily valid UTF-8 -- a
         // test printing raw output can put anything in it. Lossy rather than
         // an error: the surrounding lines are still what you came to read.
-        Req::Log { .. } => Got::Log(Arc::new(String::from_utf8_lossy(&bytes).into_owned())),
+        Req::Log { .. } | Req::Text { .. } => {
+            Got::Log(Arc::new(String::from_utf8_lossy(&bytes).into_owned()))
+        }
         Req::Json { path } => match serde_json::from_slice::<serde_json::Value>(&bytes) {
             Ok(v) => Got::Json(Arc::new(v)),
             Err(e) => Got::Failed(format!("unreadable response from {path}: {e}")),
@@ -458,8 +555,139 @@ fn parse(req: &Req, bytes: Vec<u8>) -> Got {
         // It worked, which is the whole answer. What `gh run rerun` prints
         // on the way is prose for a terminal and is not read.
         Req::Do { .. } => Got::Json(Arc::new(serde_json::Value::Null)),
+        Req::Exec { .. } | Req::ExecStdin { .. } => {
+            let line = first_line(&bytes, "");
+            if line.is_empty() {
+                Got::Json(Arc::new(serde_json::Value::Null))
+            } else {
+                Got::Json(Arc::new(serde_json::Value::String(line)))
+            }
+        }
         Req::Image { .. } | Req::Page { .. } => Got::Bytes(Arc::new(bytes)),
     }
+}
+
+/// The longest a command may take. A push over a slow line is minutes; nothing
+/// this program runs is longer, and without a limit a connection that died
+/// would leave its menu running for good.
+const EXEC_LIMIT: Duration = Duration::from_secs(600);
+
+/// One non-interactive command (`gh`, `git`, `sh`) run off the main thread
+/// with stdin closed or piped from `stdin`, where nothing it starts can ask
+/// anything.
+///
+/// Closing stdin is not enough for that. `git` and `ssh` ask for a password on
+/// `/dev/tty`, which is the terminal the TUI is drawing on: the question went
+/// over the screen, and the answer was read from the same keys. So the command
+/// gets a session of its own, which has no terminal to open, and fails with
+/// what it wanted instead.
+fn exec(argv: &[String], dir: Option<&std::path::Path>, stdin: Option<&Secret>) -> Got {
+    exec_within(argv, dir, stdin, EXEC_LIMIT)
+}
+
+fn exec_within(
+    argv: &[String],
+    dir: Option<&std::path::Path>,
+    stdin: Option<&Secret>,
+    limit: Duration,
+) -> Got {
+    use std::io::{Read, Write};
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let Some((prog, args)) = argv.split_first() else {
+        return Got::Failed("empty command".into());
+    };
+    let mut cmd = if prog == "gh" {
+        gh()
+    } else {
+        Command::new(prog)
+    };
+    cmd.args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GH_PROMPT_DISABLED", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
+    if let Some(d) = dir {
+        cmd.current_dir(d);
+    }
+    // SAFETY: `setsid` is async-signal-safe, and it is all that runs between
+    // the fork and the exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) if prog == "gh" => return Got::Failed(spawn_error(e)),
+        Err(e) => return Got::Failed(format!("could not run {prog}: {e}")),
+    };
+    // Read on threads of their own, so neither pipe can fill while the other is
+    // waited on, and the end of the COMMAND is what is waited for: an ssh
+    // connection left open for the next one holds these pipes after it.
+    let (tx, rx) = mpsc::channel();
+    let pipes: [Option<Box<dyn Read + Send>>; 2] = [
+        child.stdout.take().map(|p| Box::new(p) as _),
+        child.stderr.take().map(|p| Box::new(p) as _),
+    ];
+    let said: [Arc<Mutex<Vec<u8>>>; 2] = Default::default();
+    for (pipe, said) in pipes.into_iter().zip(&said) {
+        let (tx, said) = (tx.clone(), Arc::clone(said));
+        thread::spawn(move || {
+            let mut buf = [0; 4096];
+            let Some(mut pipe) = pipe else { return };
+            while let Ok(n @ 1..) = pipe.read(&mut buf) {
+                if let Ok(mut said) = said.lock() {
+                    said.extend_from_slice(&buf[..n]);
+                }
+            }
+            let _ = tx.send(());
+        });
+    }
+    if let (Some(secret), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        let _ = pipe.write_all(secret.as_bytes());
+    }
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Err(e) => return Got::Failed(format!("could not run {prog}: {e}")),
+            Ok(None) if Instant::now() >= deadline => {
+                // The whole session: what hangs is what `git` started.
+                // SAFETY: a signal to a process group this function made, whose
+                // leader has not been waited for, so its id is still its own.
+                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+                let _ = child.wait();
+                return Got::Failed(format!(
+                    "{prog} was stopped after {} seconds without finishing",
+                    limit.as_secs()
+                ));
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(15)),
+        }
+    };
+    for _ in 0..2 {
+        if rx.recv_timeout(Duration::from_millis(500)).is_err() {
+            break;
+        }
+    }
+    let [out, err] = said.map(|s| s.lock().map(|s| s.clone()).unwrap_or_default());
+    if !status.success() {
+        let fallback = first_line(&out, "command failed");
+        return Got::Failed(complaint(&err, &fallback));
+    }
+    let line = first_line(&out, "");
+    Got::Json(Arc::new(if line.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::Value::String(line)
+    }))
 }
 
 /// One `gh <subcommand>` call, for the requests `gh api` never sees.
@@ -498,7 +726,11 @@ fn fetch(repo: &str, req: &Req, seen: &Mutex<Granted>) -> Got {
 fn ask(repo: &str, req: &Req, seen: &Mutex<Granted>) -> (Got, Option<Vec<u8>>) {
     let args: Vec<String> = match req {
         // `gh <subcommand>`, not `gh api`, so they take the other route.
-        Req::Cmd { args } | Req::Do { args } => return (cmd(req, args), None),
+        Req::Cmd { args } | Req::Text { args } | Req::Do { args } => return (cmd(req, args), None),
+        Req::Exec { argv, dir } => return (exec(argv, dir.as_deref(), None), None),
+        Req::ExecStdin { argv, dir, stdin } => {
+            return (exec(argv, dir.as_deref(), Some(stdin)), None)
+        }
         Req::Runs { query } => vec![format!("repos/{repo}/actions/runs?{query}")],
         Req::Jobs { run, .. } => vec![format!("repos/{repo}/actions/runs/{run}/jobs?per_page=100")],
         Req::Log { job } => vec![
@@ -665,9 +897,9 @@ impl Fetcher {
         }
     }
 
-    /// Is this one request on its way? Tests only: `pending` answers for all
-    /// of them at once, and a refresh leaves its old answer in the map.
-    #[cfg(test)]
+    /// Is this one request on its way? `pending` answers for all of them at
+    /// once, and a refresh leaves its old answer in the map, so `get` cannot
+    /// say whether what it has is the answer that was just asked for.
     pub(crate) fn flying(&self, req: &Req) -> bool {
         self.state
             .lock()
@@ -883,7 +1115,7 @@ pub(crate) mod probe {
 
     thread_local! {
         static ALL: RefCell<Vec<Watched>> = const { RefCell::new(Vec::new()) };
-        static SENT: RefCell<Vec<Vec<String>>> = const { RefCell::new(Vec::new()) };
+        static SENT: RefCell<Vec<(Vec<String>, bool)>> = const { RefCell::new(Vec::new()) };
         static STAND_IN: RefCell<Option<StandIn>> = const { RefCell::new(None) };
     }
 
@@ -907,8 +1139,12 @@ pub(crate) mod probe {
         if let Ok(mut s) = state.lock() {
             s.asked.insert(req.key(), req.clone());
         }
-        if let Req::Do { args } = req {
-            SENT.with_borrow_mut(|s| s.push(args.to_vec()));
+        match req {
+            Req::Do { args } => SENT.with_borrow_mut(|s| s.push((args.to_vec(), false))),
+            Req::Exec { argv, dir } | Req::ExecStdin { argv, dir, .. } => {
+                SENT.with_borrow_mut(|s| s.push((argv.to_vec(), dir.is_some())))
+            }
+            _ => {}
         }
     }
 
@@ -971,8 +1207,9 @@ pub(crate) mod probe {
     }
 
     /// Every command sent to change something since this was last asked, in
-    /// order: `Req::Do`'s argv.
-    pub(crate) fn commands() -> Vec<Vec<String>> {
+    /// order: `Req::Do`'s / `Req::Exec`'s argv and whether a working directory
+    /// was supplied alongside it.
+    pub(crate) fn commands() -> Vec<(Vec<String>, bool)> {
         SENT.take()
     }
 }
@@ -980,6 +1217,73 @@ pub(crate) mod probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn failed(argv: &[&str], limit: Duration) -> String {
+        let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+        match exec_within(&argv, None, None, limit) {
+            Got::Failed(why) => why,
+            _ => panic!("{argv:?} did not fail"),
+        }
+    }
+
+    /// With stdin closed, `git` and `ssh` still ask on `/dev/tty`: over the
+    /// screen, and reading its keys. A command here has no terminal to open.
+    #[test]
+    fn a_command_has_no_terminal_to_ask_on() {
+        let script = "(: < /dev/tty) 2>/dev/null && echo has one >&2; echo asked >&2; exit 1";
+        let why = failed(&["sh", "-c", script], Duration::from_secs(10));
+        assert_eq!(why, "asked");
+        // That holds wherever the tests have no terminal either, so also: it
+        // leads a session, which is what leaves it without one.
+        if cfg!(target_os = "linux") {
+            let script = "set -- $(cat /proc/$$/stat); [ \"$6\" = $$ ] && echo leads >&2; exit 1";
+            let why = failed(&["sh", "-c", script], Duration::from_secs(10));
+            assert_eq!(why, "leads");
+        }
+    }
+
+    /// Stopped, with what it started, and said so.
+    #[test]
+    fn a_command_that_never_ends_is_stopped() {
+        let begun = Instant::now();
+        let why = failed(&["sh", "-c", "sleep 60 & wait"], Duration::from_millis(300));
+        assert!(why.contains("sh was stopped"), "{why}");
+        assert!(begun.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A connection `ssh` keeps open for the next command holds the pipes of the
+    /// one that started it.
+    #[test]
+    fn a_command_is_over_when_it_ends_not_when_its_pipes_close() {
+        let begun = Instant::now();
+        let argv = ["sh", "-c", "echo done; sleep 20 &"].map(String::from);
+        let got = exec_within(&argv, None, None, Duration::from_secs(15));
+        assert!(matches!(got, Got::Json(v) if v.as_str() == Some("done")));
+        assert!(begun.elapsed() < Duration::from_secs(10));
+    }
+
+    /// The first line of what `git` says is rarely the one that matters.
+    #[test]
+    fn a_failure_keeps_every_line_and_headlines_the_error() {
+        let script = "printf 'To github.com:a/b\\n ! [rejected] x\\nerror: failed to push\\nhint: pull\\n' >&2; exit 1";
+        let why = failed(&["sh", "-c", script], Duration::from_secs(10));
+        assert_eq!(
+            why,
+            "To github.com:a/b\n! [rejected] x\nerror: failed to push"
+        );
+        assert_eq!(headline(&why), "error: failed to push");
+        assert_eq!(headline("gh: Not Found"), "gh: Not Found");
+        assert_eq!(headline(""), "");
+    }
+
+    /// What is piped arrives, whole.
+    #[test]
+    fn a_secret_goes_to_stdin_as_it_is() {
+        let key = Secret::new("-----BEGIN-----\nabc\n".into());
+        let argv = ["sh", "-c", "wc -c"].map(String::from);
+        let got = exec_within(&argv, None, Some(&key), Duration::from_secs(10));
+        assert!(matches!(got, Got::Json(v) if v.as_str() == Some("20")));
+    }
 
     /// The key is the cache's correctness. Two attempts of one run are two
     /// different sets of jobs, and `persist` must not be part of the key --

@@ -853,8 +853,8 @@ impl Screen for Account {
                 let Some(r) = &self.readme else {
                     return Flow::Continue;
                 };
-                match r.read("you have no profile README") {
-                    Ok(argv) => Flow::Detach(argv),
+                match r.view("you have no profile README") {
+                    Ok(screen) => Flow::Push(screen),
                     Err(why) => {
                         self.status = why;
                         Flow::Dirty

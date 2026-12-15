@@ -26,7 +26,7 @@ use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
 use crate::gh::{Fetcher, Got, Maybe, Req, IN_FLIGHT};
 use crate::model::{Job, Run, Verdict};
 use crate::paint::{DIM, OFF, ORG, RED};
-use crate::runs::{all_completed, arrived, denied, log_answer, pager, refreshed, REFRESHING};
+use crate::runs::{all_completed, arrived, denied, log_answer, refreshed, REFRESHING};
 use crate::{logs, render, time};
 
 const JOBS_EVERY: Duration = Duration::from_secs(5);
@@ -540,14 +540,14 @@ impl Screen for Steps {
                     self.status = "no log until the job completes".into();
                     return Flow::Dirty;
                 }
-                let name = format!("job-{}", job.id);
                 match self.log_now(job.id) {
                     Some(log) => {
-                        let body = logs::fmt_log(log.lines()).join("\n");
-                        match pager(&name, &body) {
-                            Some(argv) => Flow::Detach(argv),
-                            None => Flow::Dirty,
-                        }
+                        let lines = logs::fmt_log(log.lines());
+                        Flow::Push(Box::new(crate::viewer::Viewer::from_lines(
+                            format!("{} \u{b7} log", job.name),
+                            lines,
+                            job.html_url,
+                        )))
                     }
                     None => Flow::Dirty,
                 }
@@ -559,7 +559,6 @@ impl Screen for Steps {
                     self.status = "no log until the job completes".into();
                     return Flow::Dirty;
                 }
-                let name = format!("step-{}-{}", job.id, step.number);
                 match self.log_now(job.id) {
                     Some(log) => {
                         let slice = logs::step_slice(
@@ -568,11 +567,12 @@ impl Screen for Steps {
                             step.completed_at.as_deref().unwrap_or(""),
                             &step.name,
                         );
-                        let body = logs::fmt_log(slice).join("\n");
-                        match pager(&name, &body) {
-                            Some(argv) => Flow::Detach(argv),
-                            None => Flow::Dirty,
-                        }
+                        let lines = logs::fmt_log(slice);
+                        Flow::Push(Box::new(crate::viewer::Viewer::from_lines(
+                            format!("{} / {} \u{b7} log", job.name, step.name),
+                            lines,
+                            job.html_url,
+                        )))
                     }
                     None => Flow::Dirty,
                 }
@@ -584,7 +584,7 @@ impl Screen for Steps {
     fn footer(&self) -> String {
         let what = match self.at(self.sel) {
             At::Job(_) => "enter open/close \u{b7} L whole job log",
-            At::Step(_, _) => "L this step's log in a pager",
+            At::Step(_, _) => "L this step's log",
             At::Nothing => "j/k move",
         };
         format!("{what} \u{b7} o browser \u{b7} r refresh")

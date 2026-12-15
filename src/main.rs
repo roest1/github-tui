@@ -4,16 +4,19 @@ use github::{index, Root};
 use tui_core::app;
 
 fn main() -> std::io::Result<()> {
-    // Same reasoning as font's and dots': Rust ignores SIGPIPE and turns the
-    // write error into a panic, so `github --help | head` would print a
-    // backtrace where every other command on the machine dies quietly.
-    #[cfg(unix)]
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-    }
-
     match std::env::args().nth(1).as_deref() {
         Some("-h") | Some("--help") => {
+            // Rust ignores SIGPIPE and turns the write error into a panic, so
+            // `github --help | head` would print a backtrace where every other
+            // command on the machine dies quietly.
+            //
+            // Here and not for the screens. They write to a Neovim and to `gh`,
+            // and one that was already gone took this program with it: no
+            // message, and the terminal left as it was.
+            #[cfg(unix)]
+            unsafe {
+                libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+            }
             println!("github         your repos, and everything about one");
             println!();
             println!("No flags. Run it anywhere for all your clones under ~/github,");
@@ -25,9 +28,9 @@ fn main() -> std::io::Result<()> {
             println!("and works offline. Set GITHUB_DIR if your clones live");
             println!("elsewhere.");
             println!();
-            println!("Enter on a repo opens it as six tabs: about, branches, pull");
-            println!("requests, workflow runs, secrets and environments. It opens on");
-            println!("branches; about is the tab to its left. The runs");
+            println!("Enter on a repo opens it as five tabs: about, branches, pull");
+            println!("requests, workflow runs and settings (secrets and environments).");
+            println!("It opens on about. The runs");
             println!("open with the failing step's log already in the pane; a run");
             println!("still going refreshes itself until it stops, and completed");
             println!("runs are cached, so last week's failure opens instantly in a");
@@ -77,8 +80,8 @@ fn main() -> std::io::Result<()> {
             };
             // Outside a repo: open on the user's profile tab (`👤 <login>`).
             // Inside a repo: seed the user level underneath on `📂 Repos` with
-            // that repo focused, and land directly on the repo's Branches tab
-            // so `q` walks cleanly back to Repos and the rest of the account.
+            // that repo focused, and land directly on the repo's About tab
+            // so `-` walks cleanly back to Repos and the rest of the account.
             let initial_repo = here.as_ref().and_then(|repo| root.open_for(repo));
             let mut user = github::user::screen(fetch, root, me.as_deref());
             if here.is_some() {

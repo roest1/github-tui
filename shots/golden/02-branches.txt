@@ -1,12 +1,12 @@
- sam-dev/lighthouse  📖 About  [  Branches ]  🔀 Pull Requests  🚀 Actions                                                      ⚙️ Settings
+ sam-dev/lighthouse  📓 About  [  Branches ]   Pull Requests   Actions                                                        ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-     [ ○ [default] ⭐🔒 main ]   Merge pull request #207 from sam-dev/lamp-timer             Sam Dev          1d               ✅ ok
+     [ ○ [default] ⭐🔒 main ]   Merge pull request #207 from sam-dev/lamp-timer          👤 Sam Dev        1d                 ✅ ok
 
-       ▾ 🌱 your branches     2
-         ●   fix/beam-drift     Keep the beam level when the wind shifts                     Sam Dev          2h ↑  1 ↓  0     ✅ ok   #214
-             feat/keeper-dashboard     Sketch a dashboard for the keeper                     Sam Dev          2d ↑  1 ↓  1     ✅ ok   #208
+       ▾ your branches     2
+         ●   fix/beam-drift     Keep the beam level when the wind shifts                  👤 Sam Dev        2h    0 │ 1 ━      ✅ ok   #214
+             feat/keeper-dashboard     Sketch a dashboard for the keeper                  👤 Sam Dev        2d  ━ 1 │ 1 ━      ✅ ok   #208
 
-       ▸ 🌿 all branches     6
+       ▸ all branches     6
 
 
 
@@ -36,5 +36,5 @@
 
 
  enter what you can do to it · f fetch · r refresh
- ● here  ○ local copy  ⭐ default  🔒 protected  ↑ahead ↓behind the default
+ ● here  ○ local copy  ⭐ default  🔒 protected  behind │ ahead vs default
  k at the top row reaches the tabs · - back · ctrl-c quit
