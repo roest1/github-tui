@@ -134,7 +134,7 @@ def job(i, run_row, name, end):
                       "started_at": None if status == "queued" else ago(seconds=base - a),
                       "completed_at": ago(seconds=base - b) if status == "completed" else None})
     return {"id": i, "name": name, "status": "in_progress" if live else "completed",
-            "conclusion": None if live else end, "started_at": ago(seconds=base),
+            "conclusion": None if live else end, "created_at": ago(seconds=base + 6), "started_at": ago(seconds=base),
             "completed_at": None if live else ago(seconds=base - 139), "runner_name": "GitHub Actions 4",
             "html_url": f"https://github.com/{REPO}/actions/runs/{run_row[0]}/job/{i}", "steps": steps}
 

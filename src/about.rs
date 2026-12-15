@@ -544,7 +544,6 @@ impl ActionsMetrics {
                     name: wf_name,
                     ..WorkflowSummary::default()
                 });
-            let run_created = time::epoch(&run.created_at);
             for job in jobs.iter() {
                 m.total_jobs += 1;
                 let verdict = job.verdict();
@@ -582,9 +581,13 @@ impl ActionsMetrics {
                         m.failed_secs += secs;
                     }
                 }
-                if let (Some(created), Some(started)) =
-                    (run_created, job.started_at.as_deref().and_then(time::epoch))
-                {
+                // The job's own. Counted from the RUN's, a job waiting on the
+                // ones it `needs` was queued for as long as they took, and a
+                // rerun for as long as the first attempt is old.
+                if let (Some(created), Some(started)) = (
+                    job.created_at.as_deref().and_then(time::epoch),
+                    job.started_at.as_deref().and_then(time::epoch),
+                ) {
                     m.queue_secs += (started - created).max(0);
                     m.queued_jobs += 1;
                 }
@@ -710,6 +713,8 @@ pub struct About {
     /// Recent workflow runs & jobs for Actions analytics, fetched lazily.
     runs: Maybe<Arc<Vec<Run>>>,
     run_jobs: HashMap<u64, Arc<Vec<Job>>>,
+    /// Runs whose jobs are not coming, and what was said about the last.
+    jobs_lost: Option<(usize, String)>,
     actions_asked: bool,
     /// When the Actions donut started its CCW 12-to-12 sweep animation.
     pie_from: Option<Instant>,
@@ -757,6 +762,7 @@ impl About {
             community_asked: false,
             runs: Maybe::Waiting,
             run_jobs: HashMap::new(),
+            jobs_lost: None,
             actions_asked: false,
             pie_from: None,
             pie_step: Cell::new(0),
@@ -848,6 +854,7 @@ impl About {
             Some(Got::Failed(e)) => Maybe::Cannot(e),
             _ => Maybe::Waiting,
         };
+        self.jobs_lost = None;
         if let Maybe::Got(runs) = &self.runs {
             let runs = Arc::clone(runs);
             for run in runs.iter().take(MAX_ANALYTICS_RUNS) {
@@ -859,9 +866,20 @@ impl About {
                 if self.actions_asked {
                     self.fetch.request(req.clone());
                 }
-                if let Some(Got::Jobs(jobs)) = self.fetch.get(&req) {
-                    self.run_jobs.insert(run.id, jobs);
-                }
+                let why = match self.fetch.get(&req) {
+                    Some(Got::Jobs(jobs)) => {
+                        self.run_jobs.insert(run.id, jobs);
+                        continue;
+                    }
+                    // A run still going is asked about again, and what it said
+                    // last time is still here.
+                    _ if self.run_jobs.contains_key(&run.id) => continue,
+                    Some(Got::Failed(why)) => why,
+                    Some(Got::Denied(d)) => crate::runs::denied(&d),
+                    _ => continue,
+                };
+                let lost = self.jobs_lost.take().map_or(0, |(n, _)| n);
+                self.jobs_lost = Some((lost + 1, why));
             }
         }
         if !had_jobs
@@ -1226,8 +1244,29 @@ impl About {
             Maybe::Got(runs) => ActionsMetrics::compute(runs, &self.run_jobs),
         };
 
+        let lost = self.jobs_lost.as_ref().map_or(0, |(n, _)| *n);
+        let waiting = metrics
+            .runs_seen
+            .saturating_sub(metrics.runs_with_jobs + lost);
+        let refused = self.jobs_lost.as_ref().map(|(n, why)| {
+            let said = format!(
+                "could not read the jobs of {n} of {} runs",
+                metrics.runs_seen
+            );
+            wrap(&format!("{said} \u{2014} {why}"), wide)
+                .into_iter()
+                .map(|l| format!("{RED}{l}{OFF}"))
+        });
         if metrics.total_jobs == 0 {
-            lines.push(format!("{DIM}loading job runs\u{2026}{OFF}"));
+            if waiting > 0 {
+                lines.push(format!("{DIM}loading job runs\u{2026}{OFF}"));
+            } else if let Some(refused) = refused {
+                lines.extend(refused);
+                lines.push(String::new());
+                lines.push(format!("{DIM}r asks again.{OFF}"));
+            } else {
+                lines.push(format!("{DIM}None of these runs has a job.{OFF}"));
+            }
             return None;
         }
 
@@ -1366,12 +1405,16 @@ impl About {
                 ));
             }
         }
-        if metrics.runs_with_jobs < metrics.runs_seen {
+        if waiting > 0 {
             lines.push(String::new());
             lines.push(format!(
                 "{DIM}loading jobs ({}/{} runs)\u{2026}{OFF}",
                 metrics.runs_with_jobs, metrics.runs_seen
             ));
+        }
+        if let Some(refused) = refused {
+            lines.push(String::new());
+            lines.extend(refused);
         }
         lines.push(String::new());
         lines.push(format!("{DIM}o opens {}/actions{OFF}", self.repo));
@@ -2680,6 +2723,7 @@ mod tests {
             "name": "rust",
             "status": "completed",
             "conclusion": "success",
+            "created_at": "2026-12-03T10:00:00Z",
             "started_at": "2026-12-03T10:00:10Z",
             "completed_at": "2026-12-03T10:03:10Z",
             "runner_name": "ubuntu",
@@ -2692,6 +2736,7 @@ mod tests {
             "name": "rust",
             "status": "completed",
             "conclusion": "failure",
+            "created_at": "2026-12-03T11:00:00Z",
             "started_at": "2026-12-03T11:00:20Z",
             "completed_at": "2026-12-03T11:01:20Z",
             "runner_name": "ubuntu",
@@ -2779,5 +2824,80 @@ mod tests {
         assert!(txt.contains("+1990"), "{txt}");
         assert!(txt.contains("-470"), "{txt}");
         assert!(txt.contains("peak week: 16 commits"), "{txt}");
+    }
+
+    fn run_row(id: u64, attempt: u32, created: &str) -> Run {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": "ci", "display_title": "T", "head_branch": "main",
+            "head_sha": "a", "event": "push", "status": "completed",
+            "conclusion": "success", "html_url": "https://github.com/x",
+            "created_at": created, "run_started_at": created, "updated_at": created,
+            "run_number": 1, "run_attempt": attempt, "actor": null
+        }))
+        .unwrap()
+    }
+
+    fn job_row(created: &str, started: &str, completed: &str) -> Job {
+        serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "j", "status": "completed", "conclusion": "success",
+            "created_at": created, "started_at": started, "completed_at": completed,
+            "runner_name": null, "html_url": null, "steps": []
+        }))
+        .unwrap()
+    }
+
+    /// Jobs that could not be read said "loading" for as long as you looked.
+    #[test]
+    fn jobs_that_could_not_be_read_are_not_loading() {
+        let mut a = full();
+        let jobs = |run| Req::Jobs {
+            run,
+            attempt: 1,
+            persist: true,
+        };
+        let runs = vec![
+            run_row(1, 1, "2026-12-03T10:00:00Z"),
+            run_row(2, 1, "2026-12-03T10:00:00Z"),
+        ];
+        a.fetch.seed(actions_runs_req(), Got::Runs(Arc::new(runs)));
+        a.fetch.seed(jobs(1), Got::Failed("HTTP 502".into()));
+        a.sync();
+        assert!(pane_text(&mut a, At::Actions).contains("loading"));
+        a.fetch.seed(jobs(2), Got::Failed("HTTP 502".into()));
+        a.sync();
+        let txt = pane_text(&mut a, At::Actions);
+        assert!(txt.contains("2 of 2 runs") && txt.contains("502"), "{txt}");
+        assert!(!txt.contains("loading"), "{txt}");
+        // One of the two: what there is, and what is missing from it.
+        let job = job_row(
+            "2026-12-03T10:00:00Z",
+            "2026-12-03T10:00:05Z",
+            "2026-12-03T10:01:00Z",
+        );
+        a.fetch.seed(jobs(2), Got::Jobs(Arc::new(vec![job])));
+        a.sync();
+        let txt = pane_text(&mut a, At::Actions);
+        assert!(
+            txt.contains("1 of 2 runs") && txt.contains("passed 1"),
+            "{txt}"
+        );
+        assert!(!txt.contains("loading"), "{txt}");
+    }
+
+    /// A rerun two days on, picked up five seconds after it was asked for. From
+    /// the run's own time it had queued for two days.
+    #[test]
+    fn a_job_queues_from_when_it_was_created_not_its_run() {
+        let runs = [run_row(1, 2, "2026-12-01T10:00:00Z")];
+        let job = job_row(
+            "2026-12-03T10:00:00Z",
+            "2026-12-03T10:00:05Z",
+            "2026-12-03T10:01:00Z",
+        );
+        let jobs = HashMap::from([(1, Arc::new(vec![job]))]);
+        assert_eq!(
+            ActionsMetrics::compute(&runs, &jobs).avg_queue_secs(),
+            Some(5)
+        );
     }
 }
