@@ -874,44 +874,49 @@ mod tests {
 
     /// A menu's "Go to PR" closes the menu before anything here is told, so the
     /// tab is switched from `tick`. The cursor stayed at the branch's position:
-    /// asked for #208, it was on #214, and `enter` opened that one's menu.
+    /// asked for #208, it was on #214, and `enter` opened that one's menu. The
+    /// list may not be in yet, and then it is the list arriving that moves it.
     #[test]
     fn a_jump_from_a_menu_moves_the_cursor_and_not_only_the_tab() {
-        struct Tab(usize);
-        impl Screen for Tab {
-            fn title(&self) -> String {
-                String::new()
+        for listed_first in [true, false] {
+            let jump = PrJump::default();
+            let fetch = Arc::new(crate::gh::Fetcher::new("a/b"));
+            let mut prs =
+                crate::prs::Prs::open("a/b", "me", std::path::Path::new("/nowhere"), fetch)
+                    .with_pr_jump(jump.clone());
+            let list = serde_json::json!([214, 213, 208].map(|n| serde_json::json!({
+                "number": n, "title": "t", "author": {"login": "me"}, "state": "OPEN",
+                "createdAt": format!("2026-12-03T10:{:02}:00Z", n - 200),
+            })));
+            let land = || {
+                crate::gh::probe::land(|_, _, _| crate::gh::Got::Json(Arc::new(list.clone())));
+            };
+            if listed_first {
+                land();
+                prs.tick();
             }
-            fn rows(&mut self) -> Vec<Row> {
-                (0..9).map(|i| Row::leaf(i.to_string())).collect()
+            let tab = |s: Box<dyn Screen>| ("T".to_string(), s);
+            let empty = || Box::new(crate::menu::Menu::new("k", "s", Vec::new()));
+            let mut repo = RepoHost {
+                host: tui_core::Host::new(
+                    None,
+                    vec![tab(empty()), tab(empty()), tab(Box::new(prs))],
+                ),
+                jump: jump.clone(),
+                about_entered: Arc::default(),
+            };
+            repo.on_action(Action::NextTab, 0);
+            repo.focus(1);
+            jump.to(208);
+            assert!(matches!(repo.tick(), Tick::Retarget));
+            assert_eq!(repo.tabs().map(|t| t.active), Some(TAB_PRS));
+            if !listed_first {
+                land();
+                assert!(matches!(repo.tick(), Tick::Retarget));
             }
-            fn footer(&self) -> String {
-                String::new()
-            }
-            fn pane(&mut self, _: usize, _: u16, _: u16) -> Pane {
-                Pane::default()
-            }
-            fn initial_sel(&self) -> usize {
-                self.0
-            }
-            fn on_action(&mut self, action: Action, _: usize) -> Flow {
-                match action {
-                    Action::Key('\0') => Flow::Retarget,
-                    _ => Flow::Continue,
-                }
-            }
+            let at = repo.initial_sel();
+            let row = repo.rows().swap_remove(at);
+            assert!(row.label.contains("#208"), "{listed_first}: {}", row.label);
         }
-        let tab = |at| ("T".to_string(), Box::new(Tab(at)) as Box<dyn Screen>);
-        let mut repo = RepoHost {
-            host: tui_core::Host::new(None, vec![tab(0), tab(1), tab(7)]),
-            jump: PrJump::default(),
-            about_entered: Arc::default(),
-        };
-        repo.on_action(Action::NextTab, 0);
-        repo.focus(4);
-        repo.jump.to(208);
-        assert!(matches!(repo.tick(), Tick::Retarget));
-        assert_eq!(repo.tabs().map(|t| t.active), Some(TAB_PRS));
-        assert_eq!(repo.initial_sel(), 7);
     }
 }
