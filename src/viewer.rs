@@ -154,7 +154,9 @@ impl Viewer {
         fetch: Arc<Fetcher>,
     ) -> Self {
         let req = Req::Text { args };
-        fetch.request(req.clone());
+        // `refresh`, not `request`: a diff the fetcher remembers is from before
+        // the last push, and approving from it approves what nobody has read.
+        fetch.refresh(req.clone());
         let mut me = Self {
             title: title.into(),
             url,
@@ -185,6 +187,8 @@ impl Viewer {
             return;
         };
         *state = match fetch.get(req) {
+            // What is there is the last answer, not the one asked for.
+            _ if fetch.flying(req) => Maybe::Waiting,
             Some(Got::Log(text)) => Maybe::Got(format_text(&text, *format)),
             Some(Got::Failed(why)) => Maybe::Cannot(why),
             Some(Got::Denied(d)) => Maybe::Cannot(crate::runs::denied(&d)),
@@ -494,6 +498,7 @@ diff --git a/src/c.rs b/src/c.rs
         assert_eq!(v.rows()[0].label, "asking github\u{2026}");
 
         fetch.seed(Req::Text { args }, Got::Log(Arc::new(diff.into())));
+        fetch.settle();
         v.sync();
         let rows = v.rows();
         assert!(rows[0].label.contains(ORG));
@@ -516,6 +521,7 @@ diff --git a/src/c.rs b/src/c.rs
         let mut v = Viewer::from_cmd("diff", args.clone(), Format::Diff, None, fetch.clone());
         let waiting = v.rows()[0].label.clone();
         fetch.seed(Req::Text { args }, Got::Failed("HTTP 502".into()));
+        fetch.settle();
         v.sync();
         let failed = &v.rows()[0];
         assert_ne!(failed.label, waiting);
@@ -554,7 +560,9 @@ diff --git a/src/c.rs b/src/c.rs
             "y".repeat(300)
         );
         fetch.seed(Req::Text { args: args.clone() }, Got::Log(Arc::new(diff)));
-        let mut v = Viewer::from_cmd("diff", args, Format::Diff, None, fetch);
+        let mut v = Viewer::from_cmd("diff", args, Format::Diff, None, fetch.clone());
+        fetch.settle();
+        v.sync();
         let rows = v.rows();
         assert_eq!(rows.len(), 7);
         assert!(matches!(v.on_action(Action::Key('n'), 0), Flow::Retarget));
@@ -578,5 +586,29 @@ diff --git a/src/c.rs b/src/c.rs
         assert!(rows[1].starts_with(BOLD) && rows[2].starts_with(BOLD));
         assert!(rows[4].starts_with(RED), "{:?}", rows[4]);
         assert!(rows[5].starts_with(GRN), "{:?}", rows[5]);
+    }
+
+    /// The fetcher remembers the diff from the first time it was opened, and it
+    /// was shown again after a push, with nothing to say it was old.
+    #[test]
+    fn a_diff_opened_again_is_asked_for_again() {
+        let fetch = Arc::new(Fetcher::new("a/b"));
+        let args = vec!["pr".to_string(), "diff".into(), "7".into()];
+        let open = || Viewer::from_cmd("diff", args.clone(), Format::Diff, None, fetch.clone());
+        let land = |text: &str| {
+            crate::gh::probe::land(|_, _, _| Got::Log(Arc::new(text.to_string())));
+        };
+        let mut v = open();
+        land("+before the push");
+        v.tick();
+        assert!(v.rows()[0].label.contains("before"));
+        let mut v = open();
+        assert_eq!(v.rows()[0].label, "asking github\u{2026}");
+        // Something else landing is not this landing.
+        v.sync();
+        assert_eq!(v.rows()[0].label, "asking github\u{2026}");
+        land("+after it");
+        v.tick();
+        assert!(v.rows()[0].label.contains("after"));
     }
 }
