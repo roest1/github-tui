@@ -11,11 +11,12 @@
 //! `Fetcher::send(Req::Do)` after a two-key `y` confirmation.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
 
-use crate::gh::{Fetcher, Got, Req};
+use crate::gh::{Fetcher, Got, Req, IN_FLIGHT};
 use crate::menu::{wrap_argv, Writes};
 use crate::paint::{idx, BOLD, DIM, GRN, GRY, OFF, ORG, PUR, RED, YEL};
 
@@ -23,6 +24,7 @@ const SPINNER: [&str; 10] = [
     "\u{280b}", "\u{2819}", "\u{2839}", "\u{2838}", "\u{283c}", "\u{2834}", "\u{2826}", "\u{2827}",
     "\u{2807}", "\u{280f}",
 ];
+const SPINNER_EVERY: Duration = IN_FLIGHT;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Method {
@@ -180,7 +182,14 @@ struct InFlight {
     verb: &'static str,
     done_msg: String,
     args: Vec<String>,
-    frame: usize,
+    started: Instant,
+}
+
+impl InFlight {
+    fn spinner(&self) -> &'static str {
+        let step = (self.started.elapsed().as_millis() / SPINNER_EVERY.as_millis()) as usize;
+        SPINNER[step % SPINNER.len()]
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -252,6 +261,7 @@ impl Merge {
 
     fn ensure_asked(&mut self) {
         if !std::mem::replace(&mut self.asked, true) {
+            self.epoch_seen = self.fetch.epoch();
             self.fetch.request(self.repo_req());
             self.fetch.request(self.pr_req());
         }
@@ -440,17 +450,17 @@ impl Screen for Merge {
     }
 
     fn tick(&mut self) -> Tick {
-        let mut changed = false;
         if self.fetch.landed(&mut self.epoch_seen) {
             self.sync();
-            changed = true;
-        }
-        if let Phase::Running(flight) = &mut self.phase {
-            flight.frame = (flight.frame + 1) % SPINNER.len();
             return Tick::Changed;
         }
-        if changed {
-            return Tick::Changed;
+        // Never return `Tick::Changed` for spinner motion: `tui-core` handles
+        // `Changed` with an immediate `continue` (no poll wait) and a full
+        // `Clear(All)` pane redraw, which turns an unthrottled spinner into a
+        // 100%-CPU flicker loop that also starves keyboard input. `Tick::Wake`
+        // sleeps between frames and redraws only the rows and footer in place.
+        if matches!(self.phase, Phase::Running(_)) {
+            return Tick::Wake(SPINNER_EVERY);
         }
         self.fetch.waiting()
     }
@@ -678,10 +688,9 @@ impl Screen for Merge {
         match &self.phase {
             Phase::Idle => {}
             Phase::Running(flight) => {
-                let spin = SPINNER[flight.frame % SPINNER.len()];
                 lines.push(String::new());
                 lines.push(format!(
-                    "{ORG}{spin} {} #{}\u{2026}{OFF}",
+                    "{ORG}{} #{}\u{2026}{OFF}",
                     flight.verb, self.number
                 ));
             }
@@ -738,7 +747,7 @@ impl Screen for Merge {
                     verb,
                     done_msg,
                     args,
-                    frame: 0,
+                    started: Instant::now(),
                 });
                 return Flow::Dirty;
             }
@@ -826,7 +835,12 @@ impl Screen for Merge {
             };
         }
         if let Phase::Running(flight) = &self.phase {
-            return format!("{} #{}\u{2026}", flight.verb, self.number);
+            return format!(
+                "{} {} #{}\u{2026}",
+                flight.spinner(),
+                flight.verb,
+                self.number
+            );
         }
         match self.at(self.sel) {
             At::MethodHead => "enter open/close \u{b7} o browser \u{b7} r refresh".into(),
@@ -1056,5 +1070,53 @@ mod tests {
         m.sync();
         assert!(matches!(m.phase, Phase::Done(_)));
         assert_eq!(writes.count(), 1);
+    }
+
+    #[test]
+    fn running_merge_wakes_on_a_timer_instead_of_spinning_changed() {
+        let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
+        seed_repo(&fetch, true, true, true, true, true);
+        seed_pr(&fetch, "open", false, "blocked");
+        let mut m = Merge::open(
+            "sam-dev/lighthouse",
+            214,
+            Arc::clone(&fetch),
+            Writes::default(),
+        );
+        m.rows();
+
+        let merge_row = m.layout().iter().position(|a| *a == At::MergeNow).unwrap();
+        let expected_args = m.merge_args();
+        m.on_action(Action::Activate, merge_row);
+        m.on_action(Action::Key('y'), merge_row);
+        assert!(matches!(m.phase, Phase::Running(_)));
+
+        // Repeated ticks while in flight must return Wake(SPINNER_EVERY), never
+        // Changed: tui-core treats Changed as an immediate Clear(All) + continue
+        // with no poll wait, which causes severe flickering and freezes input.
+        for _ in 0..5 {
+            assert!(
+                matches!(m.tick(), Tick::Wake(d) if d == SPINNER_EVERY),
+                "expected Tick::Wake({SPINNER_EVERY:?}) while running"
+            );
+        }
+        let foot = m.footer();
+        assert!(
+            SPINNER.iter().any(|s| foot.starts_with(s)),
+            "expected spinner in footer: {foot:?}"
+        );
+        assert!(foot.contains("merging #214"), "unexpected footer: {foot:?}");
+
+        // Once the worker lands the result and bumps epoch, tick() reports Changed once.
+        fetch.seed(
+            Req::Do {
+                args: expected_args,
+            },
+            Got::Json(Arc::new(serde_json::Value::Null)),
+        );
+        m.epoch_seen = u64::MAX;
+        assert!(matches!(m.tick(), Tick::Changed));
+        assert!(matches!(m.phase, Phase::Done(_)));
+        assert!(!matches!(m.tick(), Tick::Changed));
     }
 }
