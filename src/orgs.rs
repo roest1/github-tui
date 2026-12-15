@@ -330,12 +330,12 @@ impl Screen for OrgList {
     fn on_action(&mut self, action: Action, sel: usize) -> Flow {
         match action {
             Action::Activate => match self.at(sel) {
-                Some(o) => Flow::Push(Box::new(org_screen_with_clones(
+                Some(o) => Flow::Push(Box::new(crate::lost::Told::new(org_screen_with_clones(
                     Arc::clone(&self.fetch),
                     &o.login,
                     Arc::clone(&self.clones),
                     &self.me,
-                ))),
+                )))),
                 None => Flow::Continue,
             },
             Action::Key('r') => {

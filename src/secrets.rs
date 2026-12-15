@@ -479,6 +479,16 @@ impl Secrets {
     }
 }
 
+/// See `Menu`'s.
+impl Drop for Secrets {
+    fn drop(&mut self) {
+        if let Some(set) = &self.setting {
+            let what = format!("set {}", set.name);
+            crate::lost::leave(&self.fetch, &set.req(), &what);
+        }
+    }
+}
+
 impl Screen for Secrets {
     fn title(&self) -> String {
         "secrets".into()

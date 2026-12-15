@@ -17,7 +17,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   requests: filters in a sidebar, the list beside it), `secrets`, `envs`
   (environments, and the reviewer picker), `rules` (the rulesets that apply to a
   branch, read-only), `menu` (a row's actions — the design's three-dots), `merge` (merging
-  one pull request), `pr_form` (writing or editing one), `drafts` (what was typed and not sent yet), `viewer` (a diff, a log or a README,
+  one pull request), `pr_form` (writing or editing one), `drafts` (what was typed and not sent yet),
+  `lost` (a command that failed after its screen was closed), `viewer` (a diff, a log or a README,
   full width), `charts` (About's donut and sparklines),
   `user` (the user level — the root, and its Account and Keys tabs), `readme` (a
   README in a pane, About's and the profile's), `orgs`
@@ -84,6 +85,10 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
      runs: a wait timer was set, the menu left, and the next change sent the old
      one back. Marking at OPEN refetched everything for a menu that was only
      looked at.
+     A screen closed with its command out also leaves it with `lost`, in its
+     `Drop`: the one that would have said it failed is gone, and an approval
+     GitHub refused looked like one it took. `Told`, around every tabbed screen,
+     says it until `r`.
   6. *The cursor follows the item.* When the screen's own action moves rows —
      a group closes, a dropdown is answered — it returns `Flow::Retarget` and
      says where. With no key to answer, `Tick::Retarget`: "Go to PR #208" closes

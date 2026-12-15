@@ -741,6 +741,20 @@ pub fn untemp(path: &std::path::Path) {
     }
 }
 
+/// See `Menu`'s.
+impl Drop for Actions {
+    fn drop(&mut self) {
+        for asked in &self.sent {
+            let verb = match asked.what {
+                Confirm::Cancel => "cancel",
+                Confirm::Rerun | Confirm::RerunFailed => "rerun",
+            };
+            let what = format!("{verb} run #{}", asked.number);
+            crate::lost::leave(&self.fetch, &self.do_req(asked), &what);
+        }
+    }
+}
+
 impl Screen for Actions {
     fn title(&self) -> String {
         format!("{} \u{b7} actions \u{b7} {}", self.repo, self.scope.label())

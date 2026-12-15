@@ -34,6 +34,7 @@ pub mod envs;
 pub mod gh;
 pub mod index;
 pub mod logs;
+pub mod lost;
 pub mod markdown;
 pub mod menu;
 pub mod merge;
@@ -282,7 +283,7 @@ mod tests {
                 if let Some(name) = line.trim().strip_prefix("impl Screen for ") {
                     let name = name.trim_end_matches(" {").to_string();
                     // Wrapper hosts delegate `name()` to their active tab.
-                    if name != "RepoHost" {
+                    if name != "RepoHost" && name != "Told" {
                         screens.push(name);
                     }
                 }

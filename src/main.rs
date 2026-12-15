@@ -87,7 +87,8 @@ fn main() -> std::io::Result<()> {
             if here.is_some() {
                 user = user.opening_on(1);
             }
-            let mut stack: Vec<Box<dyn tui_core::Screen>> = vec![Box::new(user)];
+            let mut stack: Vec<Box<dyn tui_core::Screen>> =
+                vec![Box::new(github::lost::Told::new(user))];
             if let Some(repo_screen) = initial_repo {
                 stack.push(repo_screen);
             }
