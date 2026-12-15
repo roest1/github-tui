@@ -10,6 +10,7 @@
 //! ROW here is not a LINE, and everything that counts (the jump between files,
 //! "line x of y") goes through `Rows` to say which it means.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use tui_core::{nav::Action, width::width, Flow, Pane, Row, Screen, Split, Tick};
@@ -45,6 +46,9 @@ struct Rows {
     text: Vec<String>,
     /// Which line each row is part of.
     line: Vec<usize>,
+    /// The lines that are more than one row, whole, for `/`. A word the wrap
+    /// went through was not found, and a line that was came back in part.
+    whole: HashMap<usize, Arc<str>>,
 }
 
 impl Rows {
@@ -54,12 +58,27 @@ impl Rows {
             ..Self::default()
         };
         for (n, line) in lines.iter().enumerate() {
-            for piece in wrap_styled(line, cells) {
+            let pieces = wrap_styled(line, cells);
+            if pieces.len() > 1 {
+                rows.whole.insert(n, line.as_str().into());
+            }
+            for piece in pieces {
                 rows.text.push(piece);
                 rows.line.push(n);
             }
         }
         rows
+    }
+
+    fn drawn(&self) -> Vec<Row> {
+        self.text
+            .iter()
+            .zip(&self.line)
+            .map(|(text, n)| match self.whole.get(n) {
+                Some(whole) => Row::leaf(text).part_of(Arc::clone(whole)),
+                None => Row::leaf(text),
+            })
+            .collect()
     }
 
     /// The first row of `line`.
@@ -383,7 +402,7 @@ impl Screen for Viewer {
                 .detail(why.clone())
                 .badged("!", idx::RED)],
             _ if self.rows.text.is_empty() => vec![Row::leaf("nothing to show")],
-            _ => self.rows.text.iter().map(Row::leaf).collect(),
+            _ => self.rows.drawn(),
         }
     }
 
@@ -610,5 +629,29 @@ diff --git a/src/c.rs b/src/c.rs
         land("+after it");
         v.tick();
         assert!(v.rows()[0].label.contains("after"));
+    }
+
+    /// `/` found `38` in every colored line, and not a word that a wrap went
+    /// through.
+    #[test]
+    fn a_search_finds_lines_and_not_colors() {
+        let fetch = Arc::new(Fetcher::new("a/b"));
+        let args = vec!["pr".to_string(), "diff".into()];
+        let diff = format!(
+            "+short\n+{}needle{}\n-other",
+            "x".repeat(76),
+            "y".repeat(20)
+        );
+        let mut v = Viewer::from_cmd("diff", args, Format::Diff, None, fetch);
+        crate::gh::probe::land(|_, _, _| Got::Log(Arc::new(diff.clone())));
+        v.tick();
+        let rows = v.rows();
+        assert_eq!(rows.len(), 4);
+        assert!(!rows.iter().any(|r| r.label.contains("needle")));
+        assert_eq!(tui_core::filter::visible(&rows, "needle"), vec![1, 2]);
+        assert_eq!(tui_core::filter::visible(&rows, "yyy"), vec![1, 2]);
+        for code in ["38", "0m", "["] {
+            assert!(tui_core::filter::visible(&rows, code).is_empty(), "{code}");
+        }
     }
 }
