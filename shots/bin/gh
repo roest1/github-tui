@@ -463,6 +463,34 @@ def main(args):
     here = named(args) in (None, REPO)
     if args[:2] == ["pr", "list"]:
         return json.dumps(prs() if here and "open" in args else []).encode()
+    if args[:2] == ["pr", "diff"]:
+        if "--name-only" in args:
+            return b"src/tide.rs\nsrc/harbor.rs\ntests/tide_tables.rs\n"
+        return (
+            "diff --git a/src/tide.rs b/src/tide.rs\n"
+            "index 8a1f2c1..4d9b03e 100644\n"
+            "--- a/src/tide.rs\n"
+            "+++ b/src/tide.rs\n"
+            "@@ -14,6 +14,10 @@ pub struct TideTable {\n"
+            "     pub harbor: String,\n"
+            "     pub entries: Vec<TideEntry>,\n"
+            "+    pub fetched_at: i64,\n"
+            " }\n"
+            " \n"
+            " pub fn next_high(table: &TideTable, now: i64) -> Option<&TideEntry> {\n"
+            "-    table.entries.first()\n"
+            "+    table.entries.iter().find(|e| e.epoch >= now && e.high)\n"
+            " }\n"
+            "diff --git a/src/harbor.rs b/src/harbor.rs\n"
+            "index 3b0c91a..9e4f112 100644\n"
+            "--- a/src/harbor.rs\n"
+            "+++ b/src/harbor.rs\n"
+            "@@ -42,3 +42,4 @@ pub fn sync(harbor: &str) -> Result<TideTable, Error> {\n"
+            "     let raw = fetch_json(harbor)?;\n"
+            "+    cache::store(harbor, &raw)?;\n"
+            "     parse_table(&raw)\n"
+            " }\n"
+        ).encode()
     if args[:2] == ["secret", "list"] and not here:
         return b"[]"
     if args[:2] == ["secret", "list"]:

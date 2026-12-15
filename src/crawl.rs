@@ -245,7 +245,11 @@ impl Crawl {
         // there is no header to refuse them by: they can only fail.
         let plain = matches!(
             req,
-            Req::Cmd { .. } | Req::Do { .. } | Req::Exec { .. } | Req::ExecStdin { .. }
+            Req::Cmd { .. }
+                | Req::Text { .. }
+                | Req::Do { .. }
+                | Req::Exec { .. }
+                | Req::ExecStdin { .. }
         );
         match net {
             Net::Denied if !plain => Got::Denied(Denied {
@@ -779,7 +783,10 @@ fn a_screen_that_was_refused_does_not_look_like_one_still_waiting() {
                 continue;
             };
             let quiet = ASKS_NOTHING.contains(kind)
-                || (*kind == "PrForm" && trail.contains("new pull request"));
+                || (*kind == "PrForm" && trail.contains("new pull request"))
+                || (*kind == "Viewer"
+                    && !trail.contains("\u{b7} diff")
+                    && !trail.contains("\u{b7} changed files"));
             if (text == waiting) != quiet {
                 wrong.insert(format!("{other:?}: {trail} [{kind}] drew the same"));
             }

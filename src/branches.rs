@@ -912,21 +912,30 @@ impl Branches {
                     format!("github.com/{repo}/pull/{n}"),
                     Act::Browse(format!("https://github.com/{repo}/pull/{n}")),
                 ));
-                items.push(
-                    Item::new(
-                        format!("Diff PR #{n}"),
-                        "gh pr diff | less",
-                        Act::Run(vec![
-                            "gh".into(),
-                            "pr".into(),
-                            "diff".into(),
-                            n.to_string(),
-                            "--repo".into(),
-                            repo.clone(),
-                        ]),
-                    )
-                    .detaches(),
-                );
+                items.push(Item::new(
+                    format!("Diff PR #{n}"),
+                    "view diff in github-tui",
+                    Act::open({
+                        let (n, repo, fetch) =
+                            (n.to_string(), repo.clone(), Arc::clone(&self.fetch));
+                        let url = format!("https://github.com/{repo}/pull/{n}/files");
+                        move || {
+                            Box::new(crate::viewer::Viewer::from_cmd(
+                                format!("PR #{n} \u{b7} diff"),
+                                vec![
+                                    "pr".into(),
+                                    "diff".into(),
+                                    n.clone(),
+                                    "--repo".into(),
+                                    repo.clone(),
+                                ],
+                                crate::viewer::Format::Diff,
+                                Some(url.clone()),
+                                Arc::clone(&fetch),
+                            ))
+                        }
+                    }),
+                ));
             }
             None if !self.is_default(&name) => {
                 let head = name.clone();

@@ -53,6 +53,7 @@ pub mod settings;
 pub mod steps;
 pub mod time;
 pub mod user;
+pub mod viewer;
 
 #[cfg(all(test, target_os = "linux"))]
 mod crawl;
@@ -263,6 +264,7 @@ mod tests {
         ("OrgSettings", "26-org-settings"),
         ("Merge", "27-merge-pr"),
         ("PrForm", "28-pr-form"),
+        ("Viewer", "29-diff-viewer"),
     ];
 
     /// Read off the source, so a screen cannot be added and left out: every

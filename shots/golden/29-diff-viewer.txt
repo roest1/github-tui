@@ -1,0 +1,40 @@
+PR #213 · diff
+     [ diff --git a/src/tide.rs b/src/tide.rs ]
+       index 8a1f2c1..4d9b03e 100644
+       --- a/src/tide.rs
+       +++ b/src/tide.rs
+       @@ -14,6 +14,10 @@ pub struct TideTable {
+            pub harbor: String,
+            pub entries: Vec<TideEntry>,
+       +    pub fetched_at: i64,
+        }
+
+        pub fn next_high(table: &TideTable, now: i64) -> Option<&TideEntry> {
+       -    table.entries.first()
+       +    table.entries.iter().find(|e| e.epoch >= now && e.high)
+        }
+       diff --git a/src/harbor.rs b/src/harbor.rs
+       index 3b0c91a..9e4f112 100644
+       --- a/src/harbor.rs
+       +++ b/src/harbor.rs
+       @@ -42,3 +42,4 @@ pub fn sync(harbor: &str) -> Result<TideTable, Error> {
+            let raw = fetch_json(harbor)?;
+       +    cache::store(harbor, &raw)?;
+            parse_table(&raw)
+        }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ line 1 of 23 · n/N next/prev file · / filter · o browser · r refresh · - back · ctrl-c quit

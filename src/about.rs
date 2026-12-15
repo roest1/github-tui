@@ -2074,8 +2074,8 @@ impl Screen for About {
                 };
                 Flow::Push(Box::new(menu))
             }
-            (Action::Key('v'), _) => match self.readme.read("this repository has no README") {
-                Ok(argv) => Flow::Detach(argv),
+            (Action::Key('v'), _) => match self.readme.view("this repository has no README") {
+                Ok(screen) => Flow::Push(screen),
                 Err(why) => {
                     self.status = why;
                     Flow::Dirty

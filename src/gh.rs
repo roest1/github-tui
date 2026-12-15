@@ -270,6 +270,9 @@ pub enum Req {
     /// That is honest rather than a gap: a `gh pr list` that fails has failed
     /// for its own reasons, and gh says what they were on stderr.
     Cmd { args: Vec<String> },
+    /// A `gh` subcommand that prints plain text (such as `gh pr diff`),
+    /// returned as `Got::Log`.
+    Text { args: Vec<String> },
     /// A `gh` subcommand run for what it DOES, not for what it prints.
     ///
     /// `gh run rerun` and `gh run cancel` are a network round trip each, and
@@ -329,6 +332,7 @@ impl Req {
             Req::Log { job } => format!("log:{job}"),
             Req::Json { path } => format!("json:{path}"),
             Req::Cmd { args } => format!("cmd:{}", args.join(" ")),
+            Req::Text { args } => format!("text:{}", args.join(" ")),
             Req::Do { args } => format!("do:{}", args.join(" ")),
             Req::Exec { argv, dir } => match dir {
                 Some(d) => format!("exec:{}:{}", d.display(), argv.join(" ")),
@@ -502,7 +506,9 @@ fn parse(req: &Req, bytes: Vec<u8>) -> Got {
         // A log is bytes, not JSON, and is not necessarily valid UTF-8 -- a
         // test printing raw output can put anything in it. Lossy rather than
         // an error: the surrounding lines are still what you came to read.
-        Req::Log { .. } => Got::Log(Arc::new(String::from_utf8_lossy(&bytes).into_owned())),
+        Req::Log { .. } | Req::Text { .. } => {
+            Got::Log(Arc::new(String::from_utf8_lossy(&bytes).into_owned()))
+        }
         Req::Json { path } => match serde_json::from_slice::<serde_json::Value>(&bytes) {
             Ok(v) => Got::Json(Arc::new(v)),
             Err(e) => Got::Failed(format!("unreadable response from {path}: {e}")),
@@ -618,7 +624,7 @@ fn fetch(repo: &str, req: &Req, seen: &Mutex<Granted>) -> Got {
 fn ask(repo: &str, req: &Req, seen: &Mutex<Granted>) -> (Got, Option<Vec<u8>>) {
     let args: Vec<String> = match req {
         // `gh <subcommand>`, not `gh api`, so they take the other route.
-        Req::Cmd { args } | Req::Do { args } => return (cmd(req, args), None),
+        Req::Cmd { args } | Req::Text { args } | Req::Do { args } => return (cmd(req, args), None),
         Req::Exec { argv, dir } => return (exec(argv, dir.as_deref(), None), None),
         Req::ExecStdin { argv, dir, stdin } => {
             return (exec(argv, dir.as_deref(), Some(stdin)), None)

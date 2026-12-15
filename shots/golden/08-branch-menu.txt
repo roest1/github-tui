@@ -3,7 +3,7 @@ branch · fix/beam-drift
        Merge PR #214     merge or update branch in… │fix/beam-drift
        Go to PR #214     Pull Requests tab          │────────────────────────────────────────────────────────────────────────
        Open PR #214     github.com/sam-dev/lightho… │opens a screen
-       Diff PR #214     gh pr diff | less           │
+       Diff PR #214     view diff in github-tui     │
        Rename branch     gh api -X POST .../rename  │
        Set as default branch     gh repo edit --de… │
        Open in browser     github.com/sam-dev/ligh… │

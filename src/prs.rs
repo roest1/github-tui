@@ -743,13 +743,53 @@ impl Prs {
                 &crate::index::shown(&dir),
                 "to it.",
             ]),
-            Item::new("Diff", "gh pr diff", Act::Run(gh(&["diff", &n]))).detaches(),
+            Item::new(
+                "Diff",
+                "view diff in github-tui",
+                Act::open({
+                    let (n, repo, fetch) = (n.clone(), repo.clone(), Arc::clone(&self.fetch));
+                    let url = format!("https://github.com/{repo}/pull/{n}/files");
+                    move || {
+                        Box::new(crate::viewer::Viewer::from_cmd(
+                            format!("PR #{n} \u{b7} diff"),
+                            vec![
+                                "pr".into(),
+                                "diff".into(),
+                                n.clone(),
+                                "--repo".into(),
+                                repo.clone(),
+                            ],
+                            crate::viewer::Format::Diff,
+                            Some(url.clone()),
+                            Arc::clone(&fetch),
+                        ))
+                    }
+                }),
+            ),
             Item::new(
                 "Changed files",
-                "gh pr diff --name-only",
-                Act::Run(gh(&["diff", &n, "--name-only"])),
-            )
-            .detaches(),
+                "view changed files in github-tui",
+                Act::open({
+                    let (n, repo, fetch) = (n.clone(), repo.clone(), Arc::clone(&self.fetch));
+                    let url = format!("https://github.com/{repo}/pull/{n}/files");
+                    move || {
+                        Box::new(crate::viewer::Viewer::from_cmd(
+                            format!("PR #{n} \u{b7} changed files"),
+                            vec![
+                                "pr".into(),
+                                "diff".into(),
+                                n.clone(),
+                                "--name-only".into(),
+                                "--repo".into(),
+                                repo.clone(),
+                            ],
+                            crate::viewer::Format::Plain,
+                            Some(url.clone()),
+                            Arc::clone(&fetch),
+                        ))
+                    }
+                }),
+            ),
             Item::new(
                 "Comment",
                 "gh pr comment --body",

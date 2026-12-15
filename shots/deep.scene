@@ -29,6 +29,10 @@ keys /Edit title<cr><cr>
 wait Save changes
 shot 28-pr-form
 
+keys -<esc>ggj<cr>
+wait diff --git
+shot 29-diff-viewer
+
 keys --
 wait 0 of 5 ticked
 keys <space>j<space>gg
