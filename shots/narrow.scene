@@ -7,5 +7,8 @@ wait public
 keys j
 shot 09-narrow-repos
 keys j<cr>/lighthouse<cr><cr>
+wait Keeps the light on
+keys ggkl
 wait fix/beam-drift
+keys j
 shot 10-narrow-branches

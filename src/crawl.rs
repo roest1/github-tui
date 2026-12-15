@@ -417,6 +417,7 @@ impl Crawl {
         if !on.side {
             screen.pane(on.sel, 88, 36);
         }
+        let was_tab = screen.tabs().map(|t| t.active);
         let flow = if on.side {
             screen.on_sidebar(action, on.sel)
         } else {
@@ -430,6 +431,16 @@ impl Crawl {
         }
         wrote |= self.judge(screen, flow, on, action, may, &at);
         self.settle(on.net, screen);
+        // If a key (e.g. `p` on a branch) switched tabs, step back to the tab
+        // being crawled so the rest of its rows and keys are still exercised.
+        if let Some(target) = was_tab {
+            for _ in 0..8 {
+                if screen.tabs().is_none_or(|t| t.active == target) {
+                    break;
+                }
+                screen.on_action(Action::NextTab, 0);
+            }
+        }
         screen.footer();
         wrote
     }

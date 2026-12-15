@@ -1,12 +1,12 @@
- sam-dev/lighthouse  📖 About  [  Branches ]  🔀 Pull Requests…     ⚙️ Settings
+ sam-dev/lighthouse  📓 About  [  Branches ]   Pull Requests…      ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────
-     [ ○ [default] ⭐🔒 main ]   Sam Dev          1d               ✅ ok
+     [ ○ [default] ⭐🔒 main ]👤 Sam Dev        1d                 ✅ ok
 
-       ▾ 🌱 your branches     2
-         ●   fix/beam-drift      Sam Dev          2h ↑  1 ↓  0     ✅ ok   #214
-             feat/keeper-dashb…  Sam Dev          2d ↑  1 ↓  1     ✅ ok   #208
+       ▾ your branches     2
+         ●   fix/beam-drift   👤 Sam Dev        2h    0 │ 1 ━      ✅ ok   #214
+             feat/keeper-da…  👤 Sam Dev        2d  ━ 1 │ 1 ━      ✅ ok   #208
 
-       ▸ 🌿 all branches     6
+       ▸ all branches     6
 
 
 
@@ -20,5 +20,5 @@
 
 
  enter what you can do to it · f fetch · r refresh
- ● here  ○ local copy  ⭐ default  🔒 protected  ↑ahead ↓behind the default
+ ● here  ○ local copy  ⭐ default  🔒 protected  behind │ ahead vs default
  k at the top row reaches the tabs · - back · ctrl-c quit

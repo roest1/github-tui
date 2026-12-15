@@ -6,8 +6,10 @@ wait Pair Extraordinaire
 keys ggkl
 wait public
 keys jj<cr>/lighthouse<cr><cr>
+wait Keeps the light on
+keys ggkl
 wait fix/beam-drift
-keys <cr>
+keys j<cr>
 wait Effective rules
 keys j<cr>
 wait can bypass

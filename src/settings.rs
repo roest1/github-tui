@@ -296,7 +296,7 @@ impl Screen for RepoSettings {
 
     fn rows(&mut self) -> Vec<Row> {
         vec![
-            Row::leaf("\u{1f511} Secrets").detail("Actions & environment secrets"),
+            Row::leaf("\u{1f5dd}\u{fe0f} Secrets").detail("Actions & environment secrets"),
             Row::leaf("\u{1f3af} Environments").detail("deployment gates & reviewers"),
         ]
     }
@@ -305,7 +305,7 @@ impl Screen for RepoSettings {
         let mut lines = Vec::new();
         match self.at(sel) {
             Some(RepoRow::Secrets) => {
-                lines.push(format!("{BOLD}\u{1f511} Secrets{OFF}"));
+                lines.push(format!("{BOLD}\u{1f5dd}\u{fe0f} Secrets{OFF}"));
                 lines.push(crate::paint::rule(cols));
                 lines.push(format!(
                     "Actions secrets for {} and each deployment",

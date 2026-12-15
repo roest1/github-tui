@@ -83,7 +83,7 @@ impl Lane {
 
     fn title(&self) -> String {
         match &self.env {
-            None => "\u{1f511} repository".into(),
+            None => "\u{1f5dd}\u{fe0f} repository".into(),
             Some(e) => format!("\u{1f3af} {e}"),
         }
     }

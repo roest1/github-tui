@@ -52,6 +52,7 @@ use crate::gh::{Fetcher, Got, Req, PAGE};
 use crate::menu::{Act, Item, Menu, Writes};
 use crate::model::Verdict;
 use crate::paint::{idx, DIM, GRY, OFF, ORG, RED};
+use crate::root::PrJump;
 use crate::time;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -350,6 +351,8 @@ pub struct Branches {
     /// leaves the two equal, and nothing is asked again for it.
     writes: Writes,
     wrote_seen: u64,
+    /// Shared hook to jump straight to the Pull Requests tab focused on a PR.
+    pr_jump: PrJump,
 }
 
 /// Each asks for a full page, spelt out because a `const` cannot be built
@@ -391,12 +394,18 @@ impl Branches {
             stale: false,
             writes: Writes::default(),
             wrote_seen: 0,
+            pr_jump: PrJump::default(),
         };
         me.ask();
         // Drawn from local git immediately, so the table is on screen before
         // any of the four requests land.
         me.rebuild();
         me
+    }
+
+    pub(crate) fn with_pr_jump(mut self, jump: PrJump) -> Self {
+        self.pr_jump = jump;
+        self
     }
 
     fn req(&self, tail: &str) -> Req {
@@ -591,10 +600,10 @@ impl Branches {
         let keep = |v: Vec<usize>| !v.is_empty();
         let mut groups: Vec<(Group, &'static str, Vec<usize>)> = Vec::new();
         if keep(mine.clone()) {
-            groups.push((Group::Mine, "\u{1f331} your branches", mine));
+            groups.push((Group::Mine, "your branches", mine));
         }
         if keep(all.clone()) {
-            groups.push((Group::All, "\u{1f33f} all branches", all));
+            groups.push((Group::All, "all branches", all));
         }
         // Open state follows the group COUNT, so a group appearing after the
         // API answers does not shift which ones were collapsed.
@@ -766,10 +775,16 @@ impl Branches {
                 .unwrap_or_else(|| "not fetched yet".into()),
         );
 
-        // Badges in reading order, each padded to a FIXED width so they line up
-        // as columns -- `app` packs them right but does not align them.
+        // Badges in reading order, each padded to a FIXED width in cells so
+        // they line up as columns -- `app` packs them right but does not align
+        // them.
         let who = f.map(|f| f.who.as_str()).unwrap_or("");
-        row = row.badged(format!("{:<14}", trunc(who, 14)), idx::GRY);
+        let author = if who.is_empty() {
+            " ".repeat(15)
+        } else {
+            tui_core::width::pad(&format!("\u{1f464} {}", trunc(who, 12)), 15)
+        };
+        row = row.badged(author, idx::GRY);
 
         let age = f
             .map(|f| time::age((time::now() - f.when).max(0)))
@@ -777,22 +792,27 @@ impl Branches {
         row = row.badged(format!("{age:>4}"), idx::DIM);
 
         // The default branch is what the others are measured against, so it has
-        // no ahead/behind of its own -- blanks rather than two zeros, which
+        // no behind/ahead of its own -- blanks rather than two zeros, which
         // would read as a fact.
         let ab = if self.is_default(&b.name) {
-            " ".repeat(9)
+            [
+                (" ".repeat(4), idx::DIM),
+                (" ".into(), idx::DIM),
+                (" ".repeat(4), idx::DIM),
+            ]
         } else {
             match f.and_then(|f| f.ahead_behind) {
-                Some((a, d)) => format!("\u{2191}{a:>3} \u{2193}{d:>3}"),
-                None => " ".repeat(9),
+                Some((a, d)) => behind_ahead_badges(a, d),
+                None => [
+                    (" ".repeat(4), idx::DIM),
+                    (" ".into(), idx::DIM),
+                    (" ".repeat(4), idx::DIM),
+                ],
             }
         };
-        let ab_colour = match f.and_then(|f| f.ahead_behind) {
-            Some((_, d)) if d > 0 => idx::YEL,
-            Some(_) => idx::GRN,
-            None => idx::DIM,
-        };
-        row = row.badged(ab, ab_colour);
+        for (text, color) in ab {
+            row = row.badged(text, color);
+        }
 
         // Padded in CELLS. `{:>9}` counts characters, so every checked row
         // would come out one column narrower than the blank ones -- the exact
@@ -880,6 +900,12 @@ impl Branches {
                             ))
                         }
                     }),
+                ));
+                let jump = self.pr_jump.clone();
+                items.push(Item::new(
+                    format!("Go to PR #{pr_num}"),
+                    "Pull Requests tab",
+                    Act::Switch(Box::new(move || jump.to(pr_num))),
                 ));
                 items.push(Item::new(
                     format!("Open PR #{n}"),
@@ -1032,6 +1058,49 @@ fn trunc(s: &str, w: usize) -> String {
     s.chars().take(w.saturating_sub(1)).collect::<String>() + "\u{2026}"
 }
 
+/// Format `behind │ ahead` as three fixed-width badges (4, 1, 4 cells) so
+/// `tui_core` paints behind amber, the divider dim, and ahead green, while
+/// keeping branch names legible down to 80 columns.
+fn behind_ahead_badges(ahead: u32, behind: u32) -> [(String, u8); 3] {
+    let bar_len = |n: u32, digits: usize| -> usize {
+        let room = 4usize.saturating_sub(digits + 1);
+        if n == 0 || room == 0 {
+            0
+        } else {
+            match n {
+                1..=2 => 1,
+                _ => 2,
+            }
+            .min(room)
+        }
+    };
+    let left = if behind == 0 {
+        ("   0".to_string(), idx::DIM)
+    } else {
+        let num = behind.to_string();
+        let w = bar_len(behind, num.len());
+        let text = if w > 0 {
+            format!("{} {num}", "\u{2501}".repeat(w))
+        } else {
+            num
+        };
+        (tui_core::width::rpad(&text, 4), idx::YEL)
+    };
+    let right = if ahead == 0 {
+        ("0   ".to_string(), idx::DIM)
+    } else {
+        let num = ahead.to_string();
+        let w = bar_len(ahead, num.len());
+        let text = if w > 0 {
+            format!("{num} {}", "\u{2501}".repeat(w))
+        } else {
+            num
+        };
+        (tui_core::width::pad(&text, 4), idx::GRN)
+    };
+    [left, ("\u{2502}".into(), idx::DIM), right]
+}
+
 impl Screen for Branches {
     fn title(&self) -> String {
         format!("{} \u{b7} branches", self.repo)
@@ -1157,6 +1226,16 @@ impl Screen for Branches {
                 // the menu counts each one: see `tick`.
                 Flow::Push(Box::new(menu))
             }
+            (Action::Key('p'), At::Default(_) | At::Branch(..)) => {
+                let Some(pr) = self
+                    .branch_at(sel)
+                    .and_then(|b| self.prs.get(&b.name).map(|(n, _)| *n))
+                else {
+                    return Flow::Continue;
+                };
+                self.pr_jump.to(pr);
+                Flow::Dirty
+            }
             (Action::Key('r'), _) => {
                 self.reread();
                 self.status = "refreshing\u{2026}".into();
@@ -1182,16 +1261,23 @@ impl Screen for Branches {
 
     fn footer(&self) -> String {
         let legend = format!(
-            "{DIM}\u{25cf} here  \u{25cb} local copy  \u{2b50} default  \u{1f512} protected  \u{2191}ahead \u{2193}behind the default{OFF}"
+            "{DIM}\u{25cf} here  \u{25cb} local copy  \u{2b50} default  \u{1f512} protected  behind \u{2502} ahead vs default{OFF}"
         );
-        let mut keys = match self.at(self.sel) {
-            At::Head(_) => "enter open/close \u{b7} f fetch \u{b7} r refresh",
-            At::Default(_) | At::Branch(..) => {
-                "enter what you can do to it \u{b7} f fetch \u{b7} r refresh"
+        let pr_hint = self
+            .branch_at(self.sel)
+            .and_then(|b| self.prs.get(&b.name).map(|(n, _)| *n));
+        let mut keys = match (self.at(self.sel), pr_hint) {
+            (At::Head(_), _) => "enter open/close \u{b7} f fetch \u{b7} r refresh".to_string(),
+            (At::Default(_) | At::Branch(..), Some(n)) => {
+                format!(
+                    "enter what you can do to it \u{b7} p PR #{n} \u{b7} f fetch \u{b7} r refresh"
+                )
             }
-            At::Nothing => "f fetch \u{b7} r refresh",
-        }
-        .to_string();
+            (At::Default(_) | At::Branch(..), None) => {
+                "enter what you can do to it \u{b7} f fetch \u{b7} r refresh".to_string()
+            }
+            (At::Nothing, _) => "f fetch \u{b7} r refresh".to_string(),
+        };
         // On the keys' own line, so the footer does not grow and shrink by a
         // row around every refresh. The footer because there is no pane: the
         // word used to be set and shown nowhere.
@@ -1244,6 +1330,7 @@ mod tests {
             stale: false,
             writes: Writes::default(),
             wrote_seen: 0,
+            pr_jump: PrJump::default(),
         };
         // Two of mine, authored under DIFFERENT names but one email -- the
         // real shape on this machine, and what makes name-matching wrong.
@@ -1276,11 +1363,7 @@ mod tests {
         let b = screen();
         let def = b.default_idx.expect("default branch present");
         assert_eq!(b.branches[def].name, "main", "default is alone");
-        let names: Vec<String> = b
-            .groups
-            .iter()
-            .map(|(_, n, _)| n.split_whitespace().skip(1).collect::<Vec<_>>().join(" "))
-            .collect();
+        let names: Vec<&str> = b.groups.iter().map(|(_, n, _)| *n).collect();
         assert_eq!(names, vec!["your branches", "all branches"]);
         // Both of mine, despite the two different author NAMES.
         assert_eq!(b.groups[0].2.len(), 2, "two of mine");
@@ -1360,10 +1443,23 @@ mod tests {
         assert!(branch_rows.len() >= 4);
         let widths: Vec<Vec<usize>> = branch_rows
             .iter()
-            .map(|r| r.badges.iter().map(|(t, _)| t.chars().count()).collect())
+            .map(|r| {
+                r.badges
+                    .iter()
+                    .map(|(t, _)| tui_core::width::width(t))
+                    .collect()
+            })
             .collect();
         for w in &widths {
             assert_eq!(*w, widths[0], "columns differ across rows");
+        }
+        // Every non-empty author carries the profile icon beside the name.
+        for r in &branch_rows {
+            assert!(
+                r.badges[0].0.starts_with("\u{1f464} "),
+                "author badge missing profile icon: {:?}",
+                r.badges[0].0
+            );
         }
     }
 
@@ -1378,14 +1474,17 @@ mod tests {
             .iter()
             .find(|r| r.label.contains("main"))
             .expect("main");
-        let ab = &main.badges[2].0;
-        assert!(ab.trim().is_empty(), "default shows {ab:?}");
-        // And a non-default one does carry it.
+        for (ab, _) in &main.badges[2..=4] {
+            assert!(ab.trim().is_empty(), "default shows {ab:?}");
+        }
+        // And a non-default one carries behind │ ahead (feat/x is ahead=3, behind=1).
         let x = rows
             .iter()
             .find(|r| r.label.contains("feat/x"))
             .expect("feat/x");
-        assert!(x.badges[2].0.contains('\u{2191}'), "{:?}", x.badges[2].0);
+        assert!(x.badges[2].0.contains('1'), "behind: {:?}", x.badges[2].0);
+        assert_eq!(x.badges[3].0, "\u{2502}");
+        assert!(x.badges[4].0.contains('3'), "ahead: {:?}", x.badges[4].0);
     }
 
     /// The marker column is two cells whether or not anything is in it, or
@@ -1567,7 +1666,9 @@ mod tests {
             .iter()
             .find(|r| r.label.contains("feat/x"))
             .expect("feat/x");
-        assert!(x.badges[2].0.trim().is_empty());
+        for (ab, _) in &x.badges[2..=4] {
+            assert!(ab.trim().is_empty());
+        }
         // The author and subject still arrive, which is the point.
         assert!(x.detail.as_deref().unwrap_or("").contains("work on"));
     }
@@ -1664,7 +1765,7 @@ mod tests {
         let rows = b.rows();
         let x = rows.iter().find(|r| r.label.contains("feat/x")).unwrap();
         assert_eq!(x.detail.as_deref(), Some("a newer commit"));
-        assert!(x.badges[2].0.contains('9'), "{:?}", x.badges[2].0);
+        assert!(x.badges[4].0.contains('9'), "{:?}", x.badges[4].0);
 
         // A delete: `git push --delete` drops the remote-tracking ref too.
         let mut now = reading(&b);
@@ -1985,5 +2086,27 @@ mod tests {
             b.fetch.get(&b.req(BRANCHES)).is_none(),
             "asked for a menu nothing was run from"
         );
+    }
+
+    #[test]
+    fn p_on_a_branch_with_an_open_pr_requests_a_jump_to_that_pr() {
+        let mut b = screen();
+        b.prs.insert("feat/x".into(), (214, false));
+        let row_x = row_of(&mut b, "feat/x");
+        let row_y = row_of(&mut b, "feat/y");
+
+        // Branch without a PR ignores `p`.
+        assert!(matches!(
+            b.on_action(Action::Key('p'), row_y),
+            Flow::Continue
+        ));
+        assert!(!b.pr_jump.take_switch());
+
+        // Branch with PR #214 signals a jump to #214 and hints it in the footer.
+        b.focus(row_x);
+        assert!(b.footer().contains("p PR #214"), "{}", b.footer());
+        assert!(matches!(b.on_action(Action::Key('p'), row_x), Flow::Dirty));
+        assert!(b.pr_jump.take_switch());
+        assert_eq!(b.pr_jump.peek_target(), Some(214));
     }
 }

@@ -61,6 +61,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -435,11 +436,17 @@ pub struct About {
     /// The grey disc a row wears until its avatar arrives, so the names do
     /// not shift sideways as faces land one by one.
     no_face: Option<Arc<Vec<u8>>>,
-    /// When the bar started lighting, while it is.
+    /// When the right-pane bar started lighting, while it is.
     bar_from: Option<Instant>,
     /// Its width the last time it was drawn, and how many blocks were lit.
     bar_cells: Cell<usize>,
     bar_lit: Cell<usize>,
+    /// When the left-pane language bar started lighting (on opening/switching
+    /// to About), and how many blocks were lit on its last draw.
+    list_bar_from: Option<Instant>,
+    list_bar_lit: Cell<usize>,
+    /// Flag set by `RepoHost` when switching back to the About tab.
+    tab_enter: Arc<AtomicBool>,
 }
 
 /// One avatar, cut to a circle twice over: for the pane, and in the shape of
@@ -469,11 +476,34 @@ impl About {
             bar_from: None,
             bar_cells: Cell::new(0),
             bar_lit: Cell::new(0),
+            list_bar_from: None,
+            list_bar_lit: Cell::new(0),
+            tab_enter: Arc::new(AtomicBool::new(false)),
         }
     }
 
+    pub(crate) fn with_tab_enter(mut self, flag: Arc<AtomicBool>) -> Self {
+        self.tab_enter = flag;
+        self
+    }
+
+    fn start_list_bar(&mut self) {
+        // Under deterministic screenshot capture (`SHOTS_NOW`), render the bar
+        // whole immediately so golden captures do not race the animation clock.
+        if std::env::var_os("SHOTS_NOW").is_some() {
+            self.list_bar_from = None;
+            return;
+        }
+        self.list_bar_from = Some(Instant::now());
+        self.list_bar_lit.set(0);
+    }
+
     fn sync(&mut self) {
+        let had_info = self.got_info().is_some();
         self.info = Maybe::of(self.fetch.get(&about_req(&self.repo)), parse_info);
+        if !had_info && self.got_info().is_some() {
+            self.start_list_bar();
+        }
         self.people = Maybe::of(self.fetch.get(&contributors_req(&self.repo)), |v| {
             Vec::<Person>::deserialize(v)
         });
@@ -639,6 +669,24 @@ impl About {
                 None => repo,
             },
             _ => repo,
+        }
+    }
+
+    /// The block counts of the left-pane language bar.
+    fn list_bar_counts(&self) -> Vec<usize> {
+        let sizes: Vec<u64> = self
+            .got_info()
+            .map(|i| i.langs().iter().map(|l| l.size).collect())
+            .unwrap_or_default();
+        blocks(&sizes, LIST - ICON)
+    }
+
+    /// How many of the left-pane bar's blocks are lit right now.
+    fn list_lit(&self, counts: &[usize]) -> usize {
+        let all = counts.iter().sum();
+        match self.list_bar_from {
+            Some(t) => lit_at(counts, t.elapsed().as_millis()).min(all),
+            None => all,
         }
     }
 
@@ -974,8 +1022,24 @@ impl Screen for About {
             self.sync();
             return Tick::Changed;
         }
-        // The bar, while it lights: a redraw each time another block is due,
-        // and a frame's wait otherwise -- never a redraw that changes nothing.
+        if self.tab_enter.swap(false, Ordering::Relaxed) && self.got_info().is_some() {
+            self.start_list_bar();
+            return Tick::Changed;
+        }
+        // The bars, while either lights: redraw only when another block is due,
+        // and settle back to idle once whole.
+        let mut animating = false;
+        if let Some(t) = self.list_bar_from {
+            let counts = self.list_bar_counts();
+            if counts.is_empty() || t.elapsed().as_millis() > lit_ms(&counts) {
+                self.list_bar_from = None;
+                return Tick::Changed;
+            }
+            if lit_at(&counts, t.elapsed().as_millis()) != self.list_bar_lit.get() {
+                return Tick::Changed;
+            }
+            animating = true;
+        }
         if let Some(t) = self.bar_from {
             let counts = self.bar_counts();
             if self.bar_cells.get() == 0 || t.elapsed().as_millis() > lit_ms(&counts) {
@@ -985,6 +1049,9 @@ impl Screen for About {
             if lit_at(&counts, t.elapsed().as_millis()) != self.bar_lit.get() {
                 return Tick::Changed;
             }
+            animating = true;
+        }
+        if animating {
             return Tick::Busy;
         }
         if let Some(t) = self.readme.tick() {
@@ -994,6 +1061,9 @@ impl Screen for About {
     }
 
     fn rows(&mut self) -> Vec<Row> {
+        if self.tab_enter.swap(false, Ordering::Relaxed) && self.got_info().is_some() {
+            self.start_list_bar();
+        }
         let info = self.got_info();
         let people = self.got_people();
         // The second line on of something, under where its first one began.
@@ -1048,10 +1118,12 @@ impl Screen for About {
                 (At::Langs, Some(i)) => {
                     let sizes: Vec<u64> = i.langs().iter().map(|l| l.size).collect();
                     let counts = blocks(&sizes, LIST - ICON);
+                    let lit = self.list_lit(&counts);
+                    self.list_bar_lit.set(lit);
                     Row::leaf(if sizes.is_empty() {
                         "\u{1f9ec} no languages detected".into()
                     } else {
-                        format!("\u{1f9ec} {}", bar(i.langs(), &counts, LIST))
+                        format!("\u{1f9ec} {}", bar(i.langs(), &counts, lit))
                     })
                 }
                 (At::More(More::Legend, n), Some(i)) => more(i.legend(), n, ICON),
@@ -1698,6 +1770,25 @@ mod tests {
         assert!(a.bar_from.is_some());
         a.focus(a.row_of(At::Description));
         assert!(a.bar_from.is_none());
+    }
+
+    /// The left-pane language bar animates on open and on switching back to
+    /// About, while keeping its constant `■` block width unchanged.
+    #[test]
+    fn the_list_language_bar_animates_on_open_and_tab_switch() {
+        let mut a = full();
+        assert!(a.list_bar_from.is_some());
+        let rows = a.rows();
+        let lang_row = &rows[a.row_of(At::Langs)];
+        let plain = crate::paint::unstyled(&lang_row.label);
+        let squares = plain.chars().filter(|&c| c == '\u{25a0}').count();
+        assert_eq!(squares, LIST - ICON);
+
+        a.list_bar_from = None;
+        let enter = Arc::clone(&a.tab_enter);
+        enter.store(true, Ordering::Relaxed);
+        assert!(matches!(a.tick(), Tick::Changed));
+        assert!(a.list_bar_from.is_some());
     }
 
     /// `-f`, so a repository named like a number or a boolean stays a string.

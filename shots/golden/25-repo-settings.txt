@@ -1,6 +1,6 @@
- sam-dev/lighthouse  📖 About   Branches  🔀 Pull Requests  🚀 Actions                                                      [ ⚙️ Settings ]
+ sam-dev/lighthouse  📓 About   Branches   Pull Requests   Actions                                                        [ ⚙️ Settings ]
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-     [ 🔑 Secrets ]   Actions & environment secrets │🔑 Secrets
+     [ 🗝️ Secrets ]   Actions & environment secrets  │🗝️ Secrets
        🎯 Environments     deployment gates & revi… │────────────────────────────────────────────────────────────────────────
                                                     │Actions secrets for sam-dev/lighthouse and each deployment
                                                     │environment.

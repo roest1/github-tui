@@ -1,4 +1,4 @@
- sam-dev/lighthouse  [ 📖 About ]   Branches  🔀 Pull Requests  🚀 Actions                                                      ⚙️ Settings
+ sam-dev/lighthouse  [ 📓 About ]   Branches   Pull Requests   Actions                                                        ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
      [ Keeps the light on: beam, horn and tide ]    │README.md
        control for small harbors                    │────────────────────────────────────────────────────────────────────────

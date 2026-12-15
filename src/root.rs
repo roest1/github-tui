@@ -14,9 +14,133 @@
 //! cannot answer, and this answers it offline.
 
 use std::path::PathBuf;
-use tui_core::{nav::Action, Flow, Pane, Row, Screen};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use tui_core::{nav::Action, Canvas, Flow, Pane, Row, Screen, Split, Tabs, Tick};
 
 use crate::index::{self, Remote, Repo};
+
+/// Shared one-shot request from `Branches` to jump to the `Pull Requests` tab
+/// focused on a specific PR number.
+#[derive(Clone, Default)]
+pub(crate) struct PrJump {
+    switch: Arc<AtomicBool>,
+    target: Arc<AtomicU64>,
+}
+
+impl PrJump {
+    pub(crate) fn to(&self, pr: u64) {
+        self.target.store(pr, Ordering::Relaxed);
+        self.switch.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn take_switch(&self) -> bool {
+        self.switch.swap(false, Ordering::Relaxed)
+    }
+
+    pub(crate) fn peek_target(&self) -> Option<u64> {
+        let n = self.target.load(Ordering::Relaxed);
+        (n > 0).then_some(n)
+    }
+
+    pub(crate) fn clear_target(&self) {
+        self.target.store(0, Ordering::Relaxed);
+    }
+}
+
+/// Thin wrapper around `tui_core::Host` for a repository's tabs.
+///
+/// Handles cross-tab signals that `Host` itself does not know about:
+/// - jumping from a branch's `#N` badge straight to the Pull Requests tab
+///   focused on PR `#N`, and
+/// - notifying `About` when switching back onto it so its language bar animates.
+struct RepoHost {
+    host: tui_core::Host,
+    jump: PrJump,
+    about_entered: Arc<AtomicBool>,
+}
+
+const TAB_ABOUT: usize = 0;
+const TAB_PRS: usize = 2;
+
+impl RepoHost {
+    fn switch_to_prs(&mut self) -> Flow {
+        for _ in 0..5 {
+            if self.host.tabs().is_some_and(|t| t.active == TAB_PRS) {
+                break;
+            }
+            self.host.on_action(Action::NextTab, 0);
+        }
+        // Clear any remembered mark on Pull Requests so `Host::initial_sel`
+        // asks `Prs::initial_sel()` for the jumped-to PR row.
+        let _ = self.host.on_action(Action::Key('\0'), 0);
+        Flow::Retarget
+    }
+}
+
+impl Screen for RepoHost {
+    fn title(&self) -> String {
+        self.host.title()
+    }
+    fn tabs(&self) -> Option<Tabs> {
+        self.host.tabs()
+    }
+    fn rows(&mut self) -> Vec<Row> {
+        self.host.rows()
+    }
+    fn split(&self) -> Split {
+        self.host.split()
+    }
+    fn sidebar(&mut self) -> Vec<Row> {
+        self.host.sidebar()
+    }
+    fn on_sidebar(&mut self, action: Action, sel: usize) -> Flow {
+        self.host.on_sidebar(action, sel)
+    }
+    fn answered(&mut self, text: Option<String>) -> Flow {
+        self.host.answered(text)
+    }
+    fn footer(&self) -> String {
+        self.host.footer()
+    }
+    fn pane(&mut self, sel: usize, cols: u16, rows: u16) -> Pane {
+        self.host.pane(sel, cols, rows)
+    }
+    fn canvas(&mut self) -> Option<&mut dyn Canvas> {
+        self.host.canvas()
+    }
+    fn tick(&mut self) -> Tick {
+        if self.jump.take_switch() {
+            let _ = self.switch_to_prs();
+            return Tick::Changed;
+        }
+        self.host.tick()
+    }
+    fn focus(&mut self, sel: usize) {
+        self.host.focus(sel);
+    }
+    fn initial_sel(&self) -> usize {
+        self.host.initial_sel()
+    }
+    fn initial_side_sel(&self) -> Option<usize> {
+        self.host.initial_side_sel()
+    }
+    fn name(&self) -> &'static str {
+        self.host.name()
+    }
+    fn on_action(&mut self, action: Action, sel: usize) -> Flow {
+        let was = self.host.tabs().map(|t| t.active);
+        let flow = self.host.on_action(action, sel);
+        if self.jump.take_switch() {
+            return self.switch_to_prs();
+        }
+        let now = self.host.tabs().map(|t| t.active);
+        if now == Some(TAB_ABOUT) && was != Some(TAB_ABOUT) {
+            self.about_entered.store(true, Ordering::Relaxed);
+        }
+        flow
+    }
+}
 
 pub struct Root {
     /// The signed-in login, for the pull request screen's "me at the top".
@@ -303,7 +427,7 @@ impl Root {
     /// is nothing to show.
     /// Build the repo-level tabbed host for `repo`, or `None` if it has no
     /// GitHub remote. Used both when pressing Enter on a row and when `github`
-    /// is launched inside a repo to land directly on its Branches tab.
+    /// is launched inside a repo to land directly on its About tab.
     pub fn open_for(&self, repo: &Repo) -> Option<Box<dyn Screen>> {
         open_repo_screen(repo, &self.me)
     }
@@ -338,27 +462,32 @@ impl Root {
 pub(crate) fn open_repo_screen(repo: &Repo, me: &str) -> Option<Box<dyn Screen>> {
     let actions = crate::Actions::open(repo)?;
     let slug = repo.slug();
-    let branches = crate::branches::Branches::open(&slug, &repo.path, actions.fetcher());
-    let prs = crate::prs::Prs::open(&slug, me, &repo.path, actions.fetcher());
-    let about = crate::about::About::open(&slug, &repo.path, actions.fetcher());
+    let jump = PrJump::default();
+    let about_entered = Arc::new(AtomicBool::new(false));
+    let branches = crate::branches::Branches::open(&slug, &repo.path, actions.fetcher())
+        .with_pr_jump(jump.clone());
+    let prs =
+        crate::prs::Prs::open(&slug, me, &repo.path, actions.fetcher()).with_pr_jump(jump.clone());
+    let about = crate::about::About::open(&slug, &repo.path, actions.fetcher())
+        .with_tab_enter(Arc::clone(&about_entered));
     let settings = crate::settings::RepoSettings::open(&slug, actions.fetcher());
-    Some(Box::new(
-        tui_core::Host::new(
-            Some(slug),
-            vec![
-                // About first, where github.com puts it -- but the repo still
-                // OPENS on Branches (`opening_on` below), which draws from
-                // local git before any request lands.
-                ("\u{1f4d6} About".into(), Box::new(about) as Box<dyn Screen>),
-                ("\u{f418} Branches".into(), Box::new(branches)),
-                ("\u{1f500} Pull Requests".into(), Box::new(prs)),
-                ("\u{1f680} Actions".into(), Box::new(actions)),
-                (crate::settings::TAB.into(), Box::new(settings)),
-            ],
-        )
-        .opening_on(1)
-        .pin_last(),
-    ))
+    let host = tui_core::Host::new(
+        Some(slug),
+        vec![
+            ("\u{1f4d3} About".into(), Box::new(about) as Box<dyn Screen>),
+            ("\u{f418} Branches".into(), Box::new(branches)),
+            ("\u{f407} Pull Requests".into(), Box::new(prs)),
+            ("\u{f500} Actions".into(), Box::new(actions)),
+            (crate::settings::TAB.into(), Box::new(settings)),
+        ],
+    )
+    .opening_on(TAB_ABOUT)
+    .pin_last();
+    Some(Box::new(RepoHost {
+        host,
+        jump,
+        about_entered,
+    }))
 }
 
 impl Screen for Root {

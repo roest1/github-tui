@@ -82,6 +82,8 @@ pub enum Act {
     Run(Vec<String>),
     /// Open another screen on top. Built with `Act::open`.
     Open(Opens),
+    /// Run a local UI action (such as switching tabs) and close the menu.
+    Switch(Box<dyn Fn()>),
     /// Ask for one line, then run `argv` with the answer appended.
     ///
     /// For the handful of actions `gh` cannot prompt for itself: it will ask
@@ -402,6 +404,7 @@ impl Screen for Menu {
                 lines.push(format!("{DIM}its own output.{OFF}"));
             }
             Act::Open(_) => lines.push(format!("{DIM}opens a screen{OFF}")),
+            Act::Switch(_) => lines.push(format!("{DIM}switches to the pull requests tab{OFF}")),
             Act::Prompt { argv, label, .. } => {
                 lines.push(format!("{GRY}asks:{OFF}"));
                 lines.push(format!("  {ORG}{label}{OFF}"));
@@ -442,6 +445,10 @@ impl Screen for Menu {
             }
             // The one built ahead of time, the first time; a new one after.
             Act::Open(opens) => Flow::Push(opens.ready.take().unwrap_or_else(|| (opens.make)())),
+            Act::Switch(go) => {
+                go();
+                Flow::Pop
+            }
             Act::Prompt { label, initial, .. } => {
                 let (label, initial) = (label.clone(), initial.clone());
                 self.asking = Some(sel);
@@ -498,8 +505,8 @@ pub(crate) mod check {
     pub(crate) fn argv_of(item: &Item) -> Option<&Vec<String>> {
         match &item.act {
             Act::Run(argv) | Act::Prompt { argv, .. } => Some(argv),
-            // Another screen, which answers for its own commands.
-            Act::Open(_) => None,
+            // Another screen or tab switch, which runs no external command.
+            Act::Open(_) | Act::Switch(_) => None,
         }
     }
 

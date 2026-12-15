@@ -52,6 +52,7 @@ use tui_core::{nav::Action, Flow, Pane, Row, Screen, Split, Tick};
 use crate::gh::{Fetcher, Got, Req};
 use crate::menu::{Act, Item, Menu, Writes};
 use crate::paint::{idx, DIM, OFF};
+use crate::root::PrJump;
 use crate::time;
 
 /// Run the command that follows once for each number in the first argument,
@@ -353,6 +354,8 @@ pub struct Prs {
     /// The sidebar row to put the cursor on after a dropdown closes from one
     /// of its own options. Set for the one `Flow::Retarget` that needs it.
     side_land: Option<usize>,
+    /// Shared hook for jumping directly to a specific PR from `Branches`.
+    pr_jump: PrJump,
 }
 
 impl Prs {
@@ -417,9 +420,45 @@ impl Prs {
             writes: Writes::default(),
             wrote_seen: 0,
             side_land: None,
+            pr_jump: PrJump::default(),
         };
         me_.ask();
         me_
+    }
+
+    pub(crate) fn with_pr_jump(mut self, jump: PrJump) -> Self {
+        self.pr_jump = jump;
+        self
+    }
+
+    /// If `Branches` asked to jump to a specific PR number, position `self.sel`
+    /// on that PR's row (clearing sidebar filters if needed so it is visible).
+    fn apply_jump(&mut self) -> bool {
+        let Some(target) = self.pr_jump.peek_target() else {
+            return false;
+        };
+        if !self.shown.iter().any(|&i| self.prs[i].number == target)
+            && self.prs.iter().any(|p| p.number == target)
+        {
+            for ctl in &mut self.controls {
+                if let Control::Many { on, .. } = ctl {
+                    for flag in on.iter_mut() {
+                        *flag = false;
+                    }
+                }
+            }
+            self.apply();
+        }
+        if let Some(pos) = self
+            .shown
+            .iter()
+            .position(|&i| self.prs[i].number == target)
+        {
+            self.sel = pos + 1;
+            self.pr_jump.clear_target();
+            return true;
+        }
+        false
     }
 
     fn state(&self) -> &str {
@@ -479,6 +518,7 @@ impl Prs {
             _ => {}
         }
         self.apply();
+        self.apply_jump();
     }
 
     /// Fill the user and label dropdowns from the pull requests themselves.
@@ -1209,6 +1249,10 @@ impl Screen for Prs {
                     self.repo.clone(),
                     "--web".into(),
                 ])
+            }
+            (Action::Key('\0'), _) if self.pr_jump.peek_target().is_some() => {
+                self.apply_jump();
+                Flow::Retarget
             }
             (Action::Key('r'), _) => {
                 self.fetch.refresh(self.req());
@@ -2221,5 +2265,21 @@ mod tests {
             !matches!(p.tick(), Tick::Changed),
             "re-asked for a menu nothing was run from"
         );
+    }
+
+    #[test]
+    fn pr_jump_targets_the_requested_pr_even_when_hidden_by_a_filter() {
+        let mut p = screen();
+        // Filter to author `someone`, which hides #68 (authored by `roest1`).
+        pick(&mut p, CREATED, "someone");
+        assert_eq!(nums(&p), vec![69]);
+
+        let jump = p.pr_jump.clone();
+        jump.to(68);
+        assert!(matches!(p.on_action(Action::Key('\0'), 0), Flow::Retarget));
+        let sel = p.initial_sel();
+        assert_eq!(nums(&p), vec![70, 69, 68]);
+        assert!(matches!(p.at(sel), At::Pr(i) if p.prs[i].number == 68));
+        assert_eq!(jump.peek_target(), None);
     }
 }
