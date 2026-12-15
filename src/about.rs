@@ -172,6 +172,14 @@ pub fn stats_req(repo: &str) -> Req {
     }
 }
 
+fn jobs_req(run: &Run) -> Req {
+    Req::Jobs {
+        run: run.id,
+        attempt: run.run_attempt,
+        persist: run.verdict().done(),
+    }
+}
+
 fn actions_runs_req() -> Req {
     Req::Runs {
         query: "per_page=40".into(),
@@ -812,12 +820,20 @@ impl About {
         }
         if let Maybe::Got(runs) = &self.runs {
             for run in runs.iter().take(MAX_ANALYTICS_RUNS) {
-                self.fetch.request(Req::Jobs {
-                    run: run.id,
-                    attempt: run.run_attempt,
-                    persist: run.verdict().done(),
-                });
+                self.ask_jobs(jobs_req(run));
             }
+        }
+    }
+
+    /// Ask for a run's jobs, unless they were asked for and refused.
+    ///
+    /// Called for every answer that lands, and the fetcher asks for a finished
+    /// run's jobs again until it has them. A refusal is an answer that lands, so
+    /// each one sent the next: ten runs, back to back, into a rate limit. `r`
+    /// asks again.
+    fn ask_jobs(&self, req: Req) {
+        if !matches!(self.fetch.get(&req), Some(Got::Failed(_) | Got::Denied(_))) {
+            self.fetch.request(req);
         }
     }
 
@@ -858,13 +874,9 @@ impl About {
         if let Maybe::Got(runs) = &self.runs {
             let runs = Arc::clone(runs);
             for run in runs.iter().take(MAX_ANALYTICS_RUNS) {
-                let req = Req::Jobs {
-                    run: run.id,
-                    attempt: run.run_attempt,
-                    persist: run.verdict().done(),
-                };
+                let req = jobs_req(run);
                 if self.actions_asked {
-                    self.fetch.request(req.clone());
+                    self.ask_jobs(req.clone());
                 }
                 let why = match self.fetch.get(&req) {
                     Some(Got::Jobs(jobs)) => {
@@ -935,6 +947,17 @@ impl About {
         }
         if self.actions_asked {
             self.fetch.refresh(actions_runs_req());
+            // And the jobs that are not known for good: of a run still going,
+            // and those that were refused.
+            if let Maybe::Got(runs) = &self.runs {
+                for run in runs.iter().take(MAX_ANALYTICS_RUNS) {
+                    let req = jobs_req(run);
+                    let known = matches!(self.fetch.get(&req), Some(Got::Jobs(_)));
+                    if !known || !run.verdict().done() {
+                        self.fetch.refresh(req);
+                    }
+                }
+            }
             self.pie_cache = None;
         }
         if self.stats_asked {
@@ -2899,5 +2922,46 @@ mod tests {
             ActionsMetrics::compute(&runs, &jobs).avg_queue_secs(),
             Some(5)
         );
+    }
+
+    /// Each refusal landed, and landing asked again: ten runs, back to back, for
+    /// as long as About was open. `r` is what asks again.
+    #[test]
+    fn jobs_that_were_refused_are_asked_for_again_by_r_alone() {
+        let mut a = full();
+        let mut live = run_row(2, 1, "2026-12-03T10:00:00Z");
+        live.status = Some("in_progress".into());
+        live.conclusion = None;
+        let runs = vec![run_row(1, 1, "2026-12-03T10:00:00Z"), live];
+        let (done, live) = (jobs_req(&runs[0]), jobs_req(&runs[1]));
+        let job = job_row(
+            "2026-12-03T10:00:00Z",
+            "2026-12-03T10:00:05Z",
+            "2026-12-03T10:01:00Z",
+        );
+        let land = |a: &mut About, refuse: bool| {
+            let n = crate::gh::probe::land(|_, req, _| match req {
+                Req::Jobs { .. } if refuse => Got::Failed("HTTP 403".into()),
+                Req::Jobs { .. } => Got::Jobs(Arc::new(vec![job.clone()])),
+                Req::Runs { .. } => Got::Runs(Arc::new(runs.clone())),
+                _ => Got::Json(Arc::new(measured())),
+            });
+            a.tick();
+            pane_text(a, At::Actions);
+            n
+        };
+        pane_text(&mut a, At::Actions);
+        land(&mut a, true);
+        assert!(a.fetch.flying(&done) && a.fetch.flying(&live));
+        land(&mut a, true);
+        assert_eq!(land(&mut a, true), 0, "a refusal was asked about again");
+
+        a.refresh();
+        assert!(a.fetch.flying(&done) && a.fetch.flying(&live));
+        land(&mut a, false);
+        land(&mut a, false);
+        // Known for good, and known for now.
+        a.refresh();
+        assert!(!a.fetch.flying(&done) && a.fetch.flying(&live));
     }
 }
