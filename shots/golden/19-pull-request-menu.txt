@@ -10,9 +10,9 @@ pull request · #213  Read tide tables from the harbor API
        Add a reviewer     gh pr edit --add-reviewer │  gh pr checkout 213 --repo sam-dev/lighthouse
        Edit title / body     gh pr edit             │  in ~/github/public/lighthouse
        Merge     merge or update branch in github-… │
-       Mark draft     gh pr ready --undo            │on the real terminal, so it can prompt and you see
-       Close     gh pr close                      ! │its own output.
-       Open in browser     gh pr view --web         │
+       Mark draft     gh pr ready --undo            │runs in github-tui without leaving the terminal.
+       Close     gh pr close                      ! │
+       Open in browser     github.com/sam-dev/ligh… │
                                                     │
                                                     │
                                                     │

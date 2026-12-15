@@ -344,8 +344,8 @@ pub struct Branches {
     /// Where the cursor is -- and, straight after this screen has moved the
     /// rows under it, where it belongs. `initial_sel` answers with it.
     sel: usize,
-    /// `f` handed the terminal to a fetch, so the next tick re-asks.
-    stale: bool,
+    /// `f` is running `git fetch --prune origin` asynchronously in-TUI.
+    fetching: Option<Req>,
     /// Counted up by a branch's menu each time it runs something, and the
     /// count this table was last read at. A menu that was only looked at
     /// leaves the two equal, and nothing is asked again for it.
@@ -391,7 +391,7 @@ impl Branches {
             unknown: Unknown::default(),
             status: String::new(),
             sel: 0,
-            stale: false,
+            fetching: None,
             writes: Writes::default(),
             wrote_seen: 0,
             pr_jump: PrJump::default(),
@@ -909,29 +909,24 @@ impl Branches {
                 ));
                 items.push(Item::new(
                     format!("Open PR #{n}"),
-                    "gh pr view --web",
-                    Act::Run(vec![
-                        "gh".into(),
-                        "pr".into(),
-                        "view".into(),
-                        n.to_string(),
-                        "--repo".into(),
-                        repo.clone(),
-                        "--web".into(),
-                    ]),
+                    format!("github.com/{repo}/pull/{n}"),
+                    Act::Browse(format!("https://github.com/{repo}/pull/{n}")),
                 ));
-                items.push(Item::new(
-                    format!("Diff PR #{n}"),
-                    "gh pr diff | less",
-                    Act::Run(vec![
-                        "gh".into(),
-                        "pr".into(),
-                        "diff".into(),
-                        n.to_string(),
-                        "--repo".into(),
-                        repo.clone(),
-                    ]),
-                ));
+                items.push(
+                    Item::new(
+                        format!("Diff PR #{n}"),
+                        "gh pr diff | less",
+                        Act::Run(vec![
+                            "gh".into(),
+                            "pr".into(),
+                            "diff".into(),
+                            n.to_string(),
+                            "--repo".into(),
+                            repo.clone(),
+                        ]),
+                    )
+                    .detaches(),
+                );
             }
             None if !self.is_default(&name) => {
                 // `gh pr create` with no flags PROMPTS for title and body on a
@@ -958,6 +953,7 @@ impl Branches {
                             name.clone(),
                         ]),
                     )
+                    .detaches()
                     .note(&[
                         "gh asks for the title and body itself, so this",
                         "needs no text entry of its own.",
@@ -1022,15 +1018,11 @@ impl Branches {
         }
         items.push(Item::new(
             "Open in browser",
-            "gh browse --branch",
-            Act::Run(vec![
-                "gh".into(),
-                "browse".into(),
-                "--repo".into(),
-                repo.clone(),
-                "--branch".into(),
-                name.clone(),
-            ]),
+            format!("github.com/{repo}/tree/{name}"),
+            Act::Browse(format!(
+                "https://github.com/{repo}/tree/{}",
+                crate::gh::percent(&name, b"/")
+            )),
         ));
         if !self.is_default(&name) {
             items.push(
@@ -1047,7 +1039,9 @@ impl Branches {
                 ]),
             );
         }
-        Menu::new("branch", name, items).marks(&self.writes)
+        Menu::new("branch", name, items)
+            .with_fetch(&self.fetch)
+            .marks(&self.writes)
     }
 }
 
@@ -1126,17 +1120,31 @@ impl Screen for Branches {
     fn tick(&mut self) -> Tick {
         // Only the top screen ticks, so what a menu ran is first noticed
         // here once that menu has closed.
-        let wrote = self.writes.since(&mut self.wrote_seen);
-        if wrote || self.stale {
-            self.stale = false;
+        if self.writes.since(&mut self.wrote_seen) {
             self.reread();
             return Tick::Changed;
         }
         if self.fetch.landed(&mut self.epoch_seen) {
+            if let Some(req) = self.fetching.clone() {
+                match self.fetch.get(&req) {
+                    Some(Got::Json(_)) => {
+                        self.fetching = None;
+                        self.reread();
+                        self.status = "fetched origin".into();
+                        return Tick::Changed;
+                    }
+                    Some(Got::Failed(why)) => {
+                        self.fetching = None;
+                        self.status = format!("git fetch failed: {why}");
+                        return Tick::Changed;
+                    }
+                    _ => {}
+                }
+            }
             self.sync();
             // "refreshing" until the last answer is in, and not after: the
             // word is in the footer, which nothing else would ever clear.
-            if !self.fetch.pending() {
+            if !self.fetch.pending() && self.fetching.is_none() {
                 self.status.clear();
             }
             return Tick::Changed;
@@ -1242,18 +1250,23 @@ impl Screen for Branches {
                 Flow::Dirty
             }
             (Action::Key('f'), _) => {
-                // A real fetch, on the real terminal: it can prompt for a key
-                // passphrase, and it is the thing that makes ahead/behind true
-                // again.
-                self.stale = true;
-                Flow::Detach(vec![
-                    "git".into(),
-                    "-C".into(),
-                    self.dir.to_string_lossy().into_owned(),
-                    "fetch".into(),
-                    "--prune".into(),
-                    "origin".into(),
-                ])
+                // Run `git fetch --prune origin` asynchronously inside the TUI
+                // so refreshing remote-tracking refs never exits the terminal.
+                let req = Req::Exec {
+                    argv: vec![
+                        "git".into(),
+                        "-C".into(),
+                        self.dir.to_string_lossy().into_owned(),
+                        "fetch".into(),
+                        "--prune".into(),
+                        "origin".into(),
+                    ],
+                    dir: None,
+                };
+                self.fetch.send(req.clone());
+                self.fetching = Some(req);
+                self.status = "fetching origin\u{2026}".into();
+                Flow::Dirty
             }
             _ => Flow::Continue,
         }
@@ -1327,7 +1340,7 @@ mod tests {
             unknown: Unknown::default(),
             status: String::new(),
             sel: 0,
-            stale: false,
+            fetching: None,
             writes: Writes::default(),
             wrote_seen: 0,
             pr_jump: PrJump::default(),
@@ -2055,10 +2068,22 @@ mod tests {
         // It asks first, and asking is not running.
         assert!(matches!(menu.on_action(Action::Activate, 0), Flow::Dirty));
         assert!(!matches!(b.tick(), Tick::Changed), "re-read before a `y`");
-        assert!(matches!(
-            menu.on_action(Action::Key('y'), 0),
-            Flow::Detach(_)
-        ));
+        assert!(matches!(menu.on_action(Action::Key('y'), 0), Flow::Dirty));
+        // Complete the async in-TUI `git switch` command.
+        b.fetch.seed(
+            Req::Exec {
+                argv: vec![
+                    "git".into(),
+                    "-C".into(),
+                    b.dir.to_string_lossy().into_owned(),
+                    "switch".into(),
+                    "chore/z".into(),
+                ],
+                dir: None,
+            },
+            Got::Json(Arc::new(serde_json::Value::Null)),
+        );
+        assert!(matches!(menu.tick(), Tick::Changed));
         assert!(matches!(b.tick(), Tick::Changed));
         assert!(
             b.fetch.get(&b.req(BRANCHES)).is_some(),
@@ -2078,7 +2103,7 @@ mod tests {
         let mut b = screen();
         let row = row_of(&mut b, "chore/z");
         assert!(matches!(b.on_action(Action::Activate, row), Flow::Push(_)));
-        assert!(!b.stale);
+        assert!(b.fetching.is_none());
         // The menu's own rules screen is on its way, so this is not idle.
         // What it must not be is a re-read.
         assert!(!matches!(b.tick(), Tick::Changed));

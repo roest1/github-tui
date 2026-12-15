@@ -247,6 +247,14 @@ pub enum Req {
     /// Sent with `Fetcher::send`, never `request`: a command is not something
     /// to answer from the last time it was run.
     Do { args: Vec<String> },
+    /// An arbitrary non-interactive command (`gh`, `git`, `sh`) run off the
+    /// main thread in an optional working directory, returning success (with
+    /// optional first output line) or the first error line — so writes run
+    /// inside the TUI instead of detaching to the shell.
+    Exec {
+        argv: Vec<String>,
+        dir: Option<PathBuf>,
+    },
     /// Any read-only endpoint whose result the caller parses itself.
     ///
     /// One variant rather than nine. The user and org screens are a dozen flat
@@ -282,6 +290,10 @@ impl Req {
             Req::Json { path } => format!("json:{path}"),
             Req::Cmd { args } => format!("cmd:{}", args.join(" ")),
             Req::Do { args } => format!("do:{}", args.join(" ")),
+            Req::Exec { argv, dir } => match dir {
+                Some(d) => format!("exec:{}:{}", d.display(), argv.join(" ")),
+                None => format!("exec:{}", argv.join(" ")),
+            },
             Req::Image { url } => format!("image:{url}"),
             Req::Page { url } => format!("page:{url}"),
         }
@@ -458,7 +470,48 @@ fn parse(req: &Req, bytes: Vec<u8>) -> Got {
         // It worked, which is the whole answer. What `gh run rerun` prints
         // on the way is prose for a terminal and is not read.
         Req::Do { .. } => Got::Json(Arc::new(serde_json::Value::Null)),
+        Req::Exec { .. } => {
+            let line = first_line(&bytes, "");
+            if line.is_empty() {
+                Got::Json(Arc::new(serde_json::Value::Null))
+            } else {
+                Got::Json(Arc::new(serde_json::Value::String(line)))
+            }
+        }
         Req::Image { .. } | Req::Page { .. } => Got::Bytes(Arc::new(bytes)),
+    }
+}
+
+/// One non-interactive command (`gh`, `git`, `sh`) run off the main thread
+/// with stdin closed so it can never hang waiting for a terminal prompt.
+fn exec(argv: &[String], dir: Option<&std::path::Path>) -> Got {
+    let Some((prog, args)) = argv.split_first() else {
+        return Got::Failed("empty command".into());
+    };
+    let mut cmd = if prog == "gh" {
+        gh()
+    } else {
+        Command::new(prog)
+    };
+    cmd.args(args).stdin(std::process::Stdio::null());
+    if let Some(d) = dir {
+        cmd.current_dir(d);
+    }
+    match cmd.output() {
+        Ok(o) if o.status.success() => {
+            let line = first_line(&o.stdout, "");
+            if line.is_empty() {
+                Got::Json(Arc::new(serde_json::Value::Null))
+            } else {
+                Got::Json(Arc::new(serde_json::Value::String(line)))
+            }
+        }
+        Ok(o) => {
+            let fallback = first_line(&o.stdout, "command failed");
+            Got::Failed(first_line(&o.stderr, &fallback))
+        }
+        Err(e) if prog == "gh" => Got::Failed(spawn_error(e)),
+        Err(e) => Got::Failed(format!("could not run {prog}: {e}")),
     }
 }
 
@@ -499,6 +552,7 @@ fn ask(repo: &str, req: &Req, seen: &Mutex<Granted>) -> (Got, Option<Vec<u8>>) {
     let args: Vec<String> = match req {
         // `gh <subcommand>`, not `gh api`, so they take the other route.
         Req::Cmd { args } | Req::Do { args } => return (cmd(req, args), None),
+        Req::Exec { argv, dir } => return (exec(argv, dir.as_deref()), None),
         Req::Runs { query } => vec![format!("repos/{repo}/actions/runs?{query}")],
         Req::Jobs { run, .. } => vec![format!("repos/{repo}/actions/runs/{run}/jobs?per_page=100")],
         Req::Log { job } => vec![
@@ -883,7 +937,7 @@ pub(crate) mod probe {
 
     thread_local! {
         static ALL: RefCell<Vec<Watched>> = const { RefCell::new(Vec::new()) };
-        static SENT: RefCell<Vec<Vec<String>>> = const { RefCell::new(Vec::new()) };
+        static SENT: RefCell<Vec<(Vec<String>, bool)>> = const { RefCell::new(Vec::new()) };
         static STAND_IN: RefCell<Option<StandIn>> = const { RefCell::new(None) };
     }
 
@@ -907,8 +961,12 @@ pub(crate) mod probe {
         if let Ok(mut s) = state.lock() {
             s.asked.insert(req.key(), req.clone());
         }
-        if let Req::Do { args } = req {
-            SENT.with_borrow_mut(|s| s.push(args.to_vec()));
+        match req {
+            Req::Do { args } => SENT.with_borrow_mut(|s| s.push((args.to_vec(), false))),
+            Req::Exec { argv, dir } => {
+                SENT.with_borrow_mut(|s| s.push((argv.to_vec(), dir.is_some())))
+            }
+            _ => {}
         }
     }
 
@@ -971,8 +1029,9 @@ pub(crate) mod probe {
     }
 
     /// Every command sent to change something since this was last asked, in
-    /// order: `Req::Do`'s argv.
-    pub(crate) fn commands() -> Vec<Vec<String>> {
+    /// order: `Req::Do`'s / `Req::Exec`'s argv and whether a working directory
+    /// was supplied alongside it.
+    pub(crate) fn commands() -> Vec<(Vec<String>, bool)> {
         SENT.take()
     }
 }

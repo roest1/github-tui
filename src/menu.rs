@@ -38,10 +38,19 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use tui_core::{nav::Action, Flow, Pane, Row, Screen};
+use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
 
-use crate::paint::{BOLD, DIM, GRY, OFF, ORG, RED};
+use crate::gh::{Fetcher, Got, Req, IN_FLIGHT};
+use crate::paint::{BOLD, DIM, GRN, GRY, OFF, ORG, RED};
+
+const SPINNER: [&str; 10] = [
+    "\u{280b}", "\u{2819}", "\u{2839}", "\u{2838}", "\u{283c}", "\u{2834}", "\u{2826}", "\u{2827}",
+    "\u{2807}", "\u{280f}",
+];
+const SPINNER_EVERY: Duration = IN_FLIGHT;
 
 /// How many times something may have written: to GitHub, or to a clone.
 ///
@@ -77,21 +86,32 @@ impl Writes {
 
 /// What an item does when chosen.
 pub enum Act {
-    /// Hand over the terminal and run this, then come back. The program is
-    /// first; nothing goes through a shell.
+    /// Run this command asynchronously inside the TUI (via `Fetcher::send(Req::Exec)`)
+    /// when the menu has a `Fetcher` attached and the item is not marked
+    /// `.detaches()`. The program is first; nothing goes through a shell.
     Run(Vec<String>),
+    /// Open a URL in the desktop browser via `crate::browse` without leaving
+    /// the TUI.
+    Browse(String),
     /// Open another screen on top. Built with `Act::open`.
     Open(Opens),
     /// Run a local UI action (such as switching tabs) and close the menu.
     Switch(Box<dyn Fn()>),
-    /// Ask for one line, then run `argv` with the answer appended.
-    ///
-    /// For the handful of actions `gh` cannot prompt for itself: it will ask
-    /// for a PR's title and body, but `gh api -X POST .../rename` wants a
-    /// `new_name` as an argument. The template holds everything up to it.
+    /// Ask for one line via `Flow::Ask`, then run `argv` with `{}` replaced by
+    /// the answer.
     Prompt {
         label: String,
         initial: String,
+        /// The command, with `{}` standing for the answer.
+        argv: Vec<String>,
+    },
+    /// Open a centered bordered in-TUI `TextBox` modal via `Flow::Edit`, then
+    /// run `argv` with `{}` replaced by the answer.
+    Edit {
+        title: String,
+        initial: String,
+        multiline: bool,
+        max_len: Option<usize>,
         /// The command, with `{}` standing for the answer.
         argv: Vec<String>,
     },
@@ -147,6 +167,9 @@ pub struct Item {
     /// Run the command from inside this directory, where it would otherwise
     /// run wherever `github` happened to be started. See `Item::in_dir`.
     pub dir: Option<std::path::PathBuf>,
+    /// True only for commands that still require an interactive terminal or
+    /// external pager (`gh pr diff`, `gh pr create`, `gh secret set`).
+    pub detach: bool,
     pub act: Act,
 }
 
@@ -168,8 +191,16 @@ impl Item {
             destructive: false,
             asks: false,
             dir: None,
+            detach: false,
             act,
         }
+    }
+
+    /// Mark an item as still needing the real terminal (interactive prompt or
+    /// external pager). All other items run asynchronously inside the TUI.
+    pub fn detaches(mut self) -> Self {
+        self.detach = true;
+        self
     }
 
     pub fn note(mut self, lines: &[&str]) -> Self {
@@ -248,13 +279,39 @@ pub(crate) fn wrap_argv(argv: &[String], width: usize) -> Vec<String> {
     out
 }
 
+struct Running {
+    item: usize,
+    label: String,
+    argv: Vec<String>,
+    req: Req,
+    started: Instant,
+    spin_frame: usize,
+}
+
+enum Outcome {
+    Ok {
+        item: usize,
+        label: String,
+        output: Option<String>,
+    },
+    Err {
+        item: usize,
+        label: String,
+        why: String,
+    },
+}
+
 pub struct Menu {
     subject: String,
     kind: String,
     items: Vec<Item>,
     sel: usize,
-    /// Counted up each time a command is handed to the terminal, for the
-    /// screen underneath to read once this menu is gone. See `marks`.
+    /// Optional fetcher for running non-interactive commands asynchronously
+    /// inside the TUI instead of detaching to the terminal shell.
+    fetch: Option<Arc<Fetcher>>,
+    epoch_seen: u64,
+    /// Counted up each time a command writes, for the screen underneath to
+    /// read once this menu is gone. See `marks`.
     marks: Option<Writes>,
     /// The item whose question is outstanding. The screen has to remember
     /// what it asked -- `app` carries the text and nothing else.
@@ -263,6 +320,12 @@ pub struct Menu {
     /// prompt can show exactly what is about to run, including whatever was
     /// typed into a field a moment ago.
     pending: Option<(usize, Vec<String>)>,
+    /// An in-TUI command currently executing off the main thread.
+    running: Option<Running>,
+    /// Result of the most recent in-TUI command.
+    outcome: Option<Outcome>,
+    /// Transient footer message (e.g. `opened https://...`).
+    status: String,
 }
 
 impl Menu {
@@ -272,10 +335,23 @@ impl Menu {
             kind: kind.into(),
             items,
             sel: 0,
+            fetch: None,
+            epoch_seen: 0,
             marks: None,
             asking: None,
             pending: None,
+            running: None,
+            outcome: None,
+            status: String::new(),
         }
+    }
+
+    /// Run non-interactive items asynchronously in-TUI via `fetch` instead of
+    /// detaching to the terminal shell.
+    pub fn with_fetch(mut self, fetch: &Arc<Fetcher>) -> Self {
+        self.epoch_seen = fetch.epoch();
+        self.fetch = Some(Arc::clone(fetch));
+        self
     }
 
     /// Count every command this menu runs in `writes`.
@@ -289,6 +365,16 @@ impl Menu {
         self
     }
 
+    /// Whether an in-TUI command is currently running off the main thread.
+    pub(crate) fn is_running(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// Whether item `i` runs asynchronously in-TUI rather than detaching.
+    fn runs_in_tui(&self, i: usize) -> bool {
+        self.fetch.is_some() && self.items.get(i).is_some_and(|it| !it.detach)
+    }
+
     /// Either run it, or ask first.
     fn go(&mut self, i: usize, argv: Vec<String>) -> Flow {
         if self.items.get(i).is_some_and(|it| it.asks) {
@@ -298,17 +384,40 @@ impl Menu {
         self.run(i, argv)
     }
 
-    /// Hand the command to the terminal, and count it.
-    ///
-    /// Counted as it leaves, not when it comes back: nothing here learns how
-    /// it went. A command that failed costs the screen underneath one
-    /// re-read; one that worked and went uncounted would leave it showing
-    /// what is no longer there.
+    /// Execute the command: asynchronously in-TUI when possible, or via
+    /// `Flow::Detach` for the remaining interactive prompts / pagers.
     fn run(&mut self, i: usize, argv: Vec<String>) -> Flow {
+        let dir = self.items.get(i).and_then(|item| item.dir.clone());
+        if self.runs_in_tui(i) {
+            let Some(fetch) = &self.fetch else {
+                return Flow::Dirty;
+            };
+            let label = self
+                .items
+                .get(i)
+                .map(|it| it.label.clone())
+                .unwrap_or_default();
+            let req = Req::Exec {
+                argv: argv.clone(),
+                dir,
+            };
+            self.outcome = None;
+            self.status.clear();
+            fetch.send(req.clone());
+            self.running = Some(Running {
+                item: i,
+                label,
+                argv,
+                req,
+                started: Instant::now(),
+                spin_frame: 0,
+            });
+            return Flow::Dirty;
+        }
         if let Some(writes) = &self.marks {
             writes.mark();
         }
-        match self.items.get(i).and_then(|item| item.dir.clone()) {
+        match dir {
             Some(dir) => Flow::DetachIn { dir, argv },
             None => Flow::Detach(argv),
         }
@@ -327,7 +436,61 @@ impl Screen for Menu {
         // about -- and the guarded version's subtlety is exactly the sort of
         // thing that leaves a delete armed.
         self.pending = None;
+        self.status.clear();
         self.sel = sel;
+    }
+
+    fn tick(&mut self) -> Tick {
+        let Some(fetch) = self.fetch.as_ref().map(Arc::clone) else {
+            return Tick::Idle;
+        };
+        let _ = fetch.landed(&mut self.epoch_seen);
+        let Some(run) = self.running.as_mut() else {
+            return Tick::Idle;
+        };
+        match fetch.get(&run.req) {
+            Some(Got::Json(v)) => {
+                let output = v.as_str().map(str::to_string);
+                let finished = self.running.take().unwrap();
+                if let Some(writes) = &self.marks {
+                    writes.mark();
+                }
+                self.outcome = Some(Outcome::Ok {
+                    item: finished.item,
+                    label: finished.label,
+                    output,
+                });
+                Tick::Changed
+            }
+            Some(Got::Failed(why)) => {
+                let finished = self.running.take().unwrap();
+                self.outcome = Some(Outcome::Err {
+                    item: finished.item,
+                    label: finished.label,
+                    why,
+                });
+                Tick::Changed
+            }
+            Some(Got::Denied(d)) => {
+                let finished = self.running.take().unwrap();
+                self.outcome = Some(Outcome::Err {
+                    item: finished.item,
+                    label: finished.label,
+                    why: crate::runs::denied(&d),
+                });
+                Tick::Changed
+            }
+            Some(Got::Pending) | None => {
+                let step = (run.started.elapsed().as_millis() / SPINNER_EVERY.as_millis()) as usize;
+                if step != run.spin_frame {
+                    run.spin_frame = step;
+                    Tick::Changed
+                } else {
+                    Tick::Wake(SPINNER_EVERY)
+                }
+            }
+            _ => Tick::Wake(SPINNER_EVERY),
+        }
     }
 
     fn rows(&mut self) -> Vec<Row> {
@@ -346,10 +509,14 @@ impl Screen for Menu {
 
     fn pane(&mut self, sel: usize, cols: u16, _rows: u16) -> Pane {
         let mut lines = Vec::new();
-        // The item a `y` is waiting on, not the one under the cursor. They
-        // differ when the arrows moved it while a field was open, and the
-        // prompt then named one action above the command for another.
-        let about = self.pending.as_ref().map_or(sel, |(i, _)| *i);
+        // The item a `y` is waiting on, or currently running, takes precedence
+        // over cursor movement.
+        let about = self
+            .running
+            .as_ref()
+            .map(|r| r.item)
+            .or_else(|| self.pending.as_ref().map(|(i, _)| *i))
+            .unwrap_or(sel);
         let Some(item) = self.items.get(about) else {
             return Pane { image: None, lines };
         };
@@ -362,6 +529,16 @@ impl Screen for Menu {
         lines.push(format!("{BOLD}{}{OFF}", item.label));
         lines.push(format!("{GRY}{}{OFF}", self.subject));
         lines.push(crate::paint::rule(cols));
+        if let Some(run) = &self.running {
+            let spin = SPINNER[run.spin_frame % SPINNER.len()];
+            lines.push(format!("{ORG}{spin} Running in github-tui\u{2026}{OFF}"));
+            lines.push(String::new());
+            for line in wrap_argv(&run.argv, wide) {
+                lines.push(format!("  {DIM}{line}{OFF}"));
+            }
+            lines.extend(inside);
+            return Pane { image: None, lines };
+        }
         if let Some((_, argv)) = &self.pending {
             lines.push(format!("{ORG}About to run:{OFF}"));
             lines.push(String::new());
@@ -379,6 +556,35 @@ impl Screen for Menu {
             ));
             return Pane { image: None, lines };
         }
+        if let Some(outcome) = &self.outcome {
+            match outcome {
+                Outcome::Ok {
+                    item: idx,
+                    label,
+                    output,
+                } if *idx == about => {
+                    lines.push(format!("{GRN}\u{2713} {label} succeeded{OFF}"));
+                    if let Some(out) = output {
+                        for line in crate::about::wrap(out, wide) {
+                            lines.push(format!("  {GRY}{line}{OFF}"));
+                        }
+                    }
+                    lines.push(String::new());
+                }
+                Outcome::Err {
+                    item: idx,
+                    label,
+                    why,
+                } if *idx == about => {
+                    lines.push(format!("{RED}\u{2717} {label} failed{OFF}"));
+                    for line in crate::about::wrap(why, wide) {
+                        lines.push(format!("  {RED}{line}{OFF}"));
+                    }
+                    lines.push(String::new());
+                }
+                _ => {}
+            }
+        }
         if item.destructive {
             lines.push(format!("{RED}This cannot be undone.{OFF}"));
             lines.push(String::new());
@@ -387,6 +593,7 @@ impl Screen for Menu {
         if !item.note.is_empty() {
             lines.push(String::new());
         }
+        let in_tui = self.runs_in_tui(about);
         match &item.act {
             // Showing the command is the honest version of a confirmation: you
             // can see exactly what is about to run, in the words you would
@@ -398,10 +605,20 @@ impl Screen for Menu {
                 }
                 lines.extend(inside);
                 lines.push(String::new());
-                lines.push(format!(
-                    "{DIM}on the real terminal, so it can prompt and you see{OFF}"
-                ));
-                lines.push(format!("{DIM}its own output.{OFF}"));
+                if in_tui {
+                    lines.push(format!(
+                        "{DIM}runs in github-tui without leaving the terminal.{OFF}"
+                    ));
+                } else {
+                    lines.push(format!(
+                        "{DIM}on the real terminal, so it can prompt and you see{OFF}"
+                    ));
+                    lines.push(format!("{DIM}its own output.{OFF}"));
+                }
+            }
+            Act::Browse(url) => {
+                lines.push(format!("{GRY}opens:{OFF}"));
+                lines.push(format!("  {ORG}{url}{OFF}"));
             }
             Act::Open(_) => lines.push(format!("{DIM}opens a screen{OFF}")),
             Act::Switch(_) => lines.push(format!("{DIM}switches to the pull requests tab{OFF}")),
@@ -414,11 +631,25 @@ impl Screen for Menu {
                     lines.push(format!("  {ORG}{line}{OFF}"));
                 }
             }
+            Act::Edit { argv, title, .. } => {
+                lines.push(format!("{GRY}opens textbox:{OFF}"));
+                lines.push(format!("  {ORG}{title}{OFF}"));
+                lines.push(String::new());
+                lines.push(format!("{GRY}then runs:{OFF}"));
+                for line in wrap_argv(argv, wide) {
+                    lines.push(format!("  {ORG}{line}{OFF}"));
+                }
+            }
         }
         Pane { image: None, lines }
     }
 
     fn on_action(&mut self, action: Action, sel: usize) -> Flow {
+        self.status.clear();
+        // Do not start a second write while one is already in flight.
+        if self.running.is_some() {
+            return Flow::Continue;
+        }
         // A pending confirm consumes the very next key, whatever it is. Only
         // `y` acts; everything else withdraws. Safe by construction rather
         // than by bookkeeping -- a stale prompt cannot turn a later keystroke
@@ -443,6 +674,11 @@ impl Screen for Menu {
                 let argv = argv.clone();
                 self.go(sel, argv)
             }
+            Act::Browse(url) => {
+                let url = url.clone();
+                self.status = crate::browse(&url);
+                Flow::Dirty
+            }
             // The one built ahead of time, the first time; a new one after.
             Act::Open(opens) => Flow::Push(opens.ready.take().unwrap_or_else(|| (opens.make)())),
             Act::Switch(go) => {
@@ -453,6 +689,23 @@ impl Screen for Menu {
                 let (label, initial) = (label.clone(), initial.clone());
                 self.asking = Some(sel);
                 Flow::Ask { label, initial }
+            }
+            Act::Edit {
+                title,
+                initial,
+                multiline,
+                max_len,
+                ..
+            } => {
+                let (title, initial, multiline, max_len) =
+                    (title.clone(), initial.clone(), *multiline, *max_len);
+                self.asking = Some(sel);
+                Flow::Edit {
+                    title,
+                    initial,
+                    multiline,
+                    max_len,
+                }
             }
         }
     }
@@ -468,8 +721,9 @@ impl Screen for Menu {
         let Some(text) = text.filter(|t| !t.trim().is_empty()) else {
             return Flow::Dirty;
         };
-        let Some(Act::Prompt { argv, .. }) = self.items.get(i).map(|it| &it.act) else {
-            return Flow::Continue;
+        let argv = match self.items.get(i).map(|it| &it.act) {
+            Some(Act::Prompt { argv, .. }) | Some(Act::Edit { argv, .. }) => argv,
+            _ => return Flow::Continue,
         };
         let filled: Vec<String> = argv.iter().map(|a| a.replace("{}", text.trim())).collect();
         // The confirm comes AFTER the field, so what it shows is the command
@@ -479,8 +733,25 @@ impl Screen for Menu {
     }
 
     fn footer(&self) -> String {
+        if let Some(run) = &self.running {
+            let spin = SPINNER[run.spin_frame % SPINNER.len()];
+            return format!("{spin} running {}\u{2026}", run.label);
+        }
         if self.pending.is_some() {
             return "y to go ahead \u{b7} any other key leaves it".into();
+        }
+        if !self.status.is_empty() {
+            return self.status.clone();
+        }
+        if let Some(outcome) = &self.outcome {
+            match outcome {
+                Outcome::Ok { label, .. } => {
+                    return format!("\u{2713} {label} done \u{b7} - back");
+                }
+                Outcome::Err { label, why, .. } => {
+                    return format!("\u{2717} {label}: {why}");
+                }
+            }
         }
         match self.items.get(self.sel) {
             Some(i) if i.destructive => "enter asks, then y \u{b7} cannot be undone".into(),
@@ -504,9 +775,9 @@ pub(crate) mod check {
     /// for. `None` for an item that runs nothing.
     pub(crate) fn argv_of(item: &Item) -> Option<&Vec<String>> {
         match &item.act {
-            Act::Run(argv) | Act::Prompt { argv, .. } => Some(argv),
-            // Another screen or tab switch, which runs no external command.
-            Act::Open(_) | Act::Switch(_) => None,
+            Act::Run(argv) | Act::Prompt { argv, .. } | Act::Edit { argv, .. } => Some(argv),
+            // Another screen, browser open, or tab switch — runs no external command.
+            Act::Browse(_) | Act::Open(_) | Act::Switch(_) => None,
         }
     }
 
@@ -918,5 +1189,94 @@ mod tests {
             assert!(matches!(m.on_action(a, 1), Flow::Continue), "{a:?} acted");
         }
         assert_eq!(ran.count(), 0);
+    }
+
+    #[test]
+    fn in_tui_menu_runs_async_exec_shows_outcome_and_marks_writes() {
+        let fetch = Arc::new(Fetcher::new("roest1/dotfiles"));
+        let writes = Writes::default();
+        let argv = vec![
+            "gh".into(),
+            "repo".into(),
+            "edit".into(),
+            "roest1/dotfiles".into(),
+            "--description".into(),
+            "hello".into(),
+        ];
+        let mut m = Menu::new(
+            "description",
+            "roest1/dotfiles",
+            vec![Item::new(
+                "Edit description",
+                "gh repo edit",
+                Act::Edit {
+                    title: "Edit description".into(),
+                    initial: "old".into(),
+                    multiline: false,
+                    max_len: Some(350),
+                    argv: vec![
+                        "gh".into(),
+                        "repo".into(),
+                        "edit".into(),
+                        "roest1/dotfiles".into(),
+                        "--description".into(),
+                        "{}".into(),
+                    ],
+                },
+            )
+            .confirm()],
+        )
+        .with_fetch(&fetch)
+        .marks(&writes);
+
+        // Enter opens the TextBox modal (`Flow::Edit`).
+        match m.on_action(Action::Activate, 0) {
+            Flow::Edit {
+                title,
+                initial,
+                multiline,
+                max_len,
+            } => {
+                assert_eq!(title, "Edit description");
+                assert_eq!(initial, "old");
+                assert!(!multiline);
+                assert_eq!(max_len, Some(350));
+            }
+            _ => panic!("expected Flow::Edit"),
+        }
+        // Submitting text shows the `y` confirmation with the filled command.
+        assert!(matches!(m.answered(Some("hello".into())), Flow::Dirty));
+        assert_eq!(writes.count(), 0);
+        // `y` executes in-TUI without detaching.
+        assert!(matches!(m.on_action(Action::Key('y'), 0), Flow::Dirty));
+        assert!(m.is_running());
+        assert!(m.footer().contains("running Edit description"));
+
+        // Completing the async command marks writes and shows green outcome.
+        fetch.seed(
+            Req::Exec { argv, dir: None },
+            Got::Json(Arc::new(serde_json::Value::Null)),
+        );
+        assert!(matches!(m.tick(), Tick::Changed));
+        assert!(!m.is_running());
+        assert_eq!(writes.count(), 1);
+        assert!(m.pane(0, 80, 20).lines.join("\n").contains("succeeded"));
+    }
+
+    #[test]
+    fn browse_item_opens_url_without_detaching() {
+        crate::OPENED.with_borrow_mut(Vec::clear);
+        let mut m = Menu::new(
+            "branch",
+            "main",
+            vec![Item::new(
+                "Open in browser",
+                "github.com/a/b",
+                Act::Browse("https://github.com/a/b".into()),
+            )],
+        );
+        assert!(matches!(m.on_action(Action::Activate, 0), Flow::Dirty));
+        assert!(m.footer().contains("opened https://github.com/a/b"));
+        crate::OPENED.with_borrow(|o| assert_eq!(o.as_slice(), ["https://github.com/a/b"]));
     }
 }

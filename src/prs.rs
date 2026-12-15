@@ -356,6 +356,8 @@ pub struct Prs {
     side_land: Option<usize>,
     /// Shared hook for jumping directly to a specific PR from `Branches`.
     pr_jump: PrJump,
+    /// Transient footer message (e.g. `opened https://...`).
+    status: String,
 }
 
 impl Prs {
@@ -421,6 +423,7 @@ impl Prs {
             wrote_seen: 0,
             side_land: None,
             pr_jump: PrJump::default(),
+            status: String::new(),
         };
         me_.ask();
         me_
@@ -742,14 +745,15 @@ impl Prs {
                 &crate::index::shown(&dir),
                 "to it.",
             ]),
-            Item::new("Diff", "gh pr diff", Act::Run(gh(&["diff", &n]))),
+            Item::new("Diff", "gh pr diff", Act::Run(gh(&["diff", &n]))).detaches(),
             Item::new(
                 "Changed files",
                 "gh pr diff --name-only",
                 Act::Run(gh(&["diff", &n, "--name-only"])),
-            ),
+            )
+            .detaches(),
             // gh opens an editor or prompts for the body itself.
-            Item::new("Comment", "gh pr comment", Act::Run(gh(&["comment", &n]))),
+            Item::new("Comment", "gh pr comment", Act::Run(gh(&["comment", &n]))).detaches(),
         ];
         // The bash screen's ctrl-a, as a row -- a key nobody is told about is
         // a key nobody finds. It sits with the items above it because those
@@ -845,11 +849,14 @@ impl Prs {
                 .note(&["Asks them for a review, which notifies them."]),
             );
             // Interactive: gh asks what to change.
-            items.push(Item::new(
-                "Edit title / body",
-                "gh pr edit",
-                Act::Run(gh(&["edit", &n])),
-            ));
+            items.push(
+                Item::new(
+                    "Edit title / body",
+                    "gh pr edit",
+                    Act::Run(gh(&["edit", &n])),
+                )
+                .detaches(),
+            );
             let pr_num = pr.number;
             items.push(Item::new(
                 "Merge",
@@ -895,10 +902,12 @@ impl Prs {
         }
         items.push(Item::new(
             "Open in browser",
-            "gh pr view --web",
-            Act::Run(gh(&["view", &n, "--web"])),
+            format!("github.com/{repo}/pull/{n}"),
+            Act::Browse(format!("https://github.com/{repo}/pull/{n}")),
         ));
-        Menu::new("pull request", format!("#{n}  {}", pr.title), items).marks(&self.writes)
+        Menu::new("pull request", format!("#{n}  {}", pr.title), items)
+            .with_fetch(&self.fetch)
+            .marks(&self.writes)
     }
 
     /// The menu for everything ticked and on show.
@@ -957,7 +966,9 @@ impl Prs {
         // the menu, and neither reaches the set this screen holds -- the row
         // that was here closed the menu and left every tick in place. `space`
         // on the counting row does it, where the set is.
-        Menu::new("selection", format!("{count} pull requests"), items).marks(&self.writes)
+        Menu::new("selection", format!("{count} pull requests"), items)
+            .with_fetch(&self.fetch)
+            .marks(&self.writes)
     }
 }
 
@@ -974,6 +985,7 @@ impl Screen for Prs {
 
     fn focus(&mut self, sel: usize) {
         self.sel = sel;
+        self.status.clear();
     }
 
     /// Where the cursor belongs after `Flow::Retarget`: wherever it was last
@@ -989,6 +1001,7 @@ impl Screen for Prs {
         let wrote = self.writes.since(&mut self.wrote_seen);
         if wrote || self.stale {
             self.stale = false;
+            self.epoch_seen = self.fetch.epoch();
             self.fetch.refresh(self.req());
             return Tick::Changed;
         }
@@ -1239,16 +1252,12 @@ impl Screen for Prs {
             (Action::Activate, At::Bulk) => Flow::Push(Box::new(self.bulk_menu())),
             (Action::Activate, At::Pr(i)) => Flow::Push(Box::new(self.pr_menu(&self.prs[i]))),
             (Action::Key('o'), At::Pr(i)) => {
-                let n = self.prs[i].number.to_string();
-                Flow::Detach(vec![
-                    "gh".into(),
-                    "pr".into(),
-                    "view".into(),
-                    n,
-                    "--repo".into(),
-                    self.repo.clone(),
-                    "--web".into(),
-                ])
+                let url = format!(
+                    "https://github.com/{}/pull/{}",
+                    self.repo, self.prs[i].number
+                );
+                self.status = crate::browse(&url);
+                Flow::Dirty
             }
             (Action::Key('\0'), _) if self.pr_jump.peek_target().is_some() => {
                 self.apply_jump();
@@ -1264,6 +1273,9 @@ impl Screen for Prs {
     }
 
     fn footer(&self) -> String {
+        if !self.status.is_empty() {
+            return self.status.clone();
+        }
         let legend = format!("{DIM}space tick \u{b7} a tick all \u{b7} h for the filters{OFF}");
         let r = if self.refreshing {
             "refreshing\u{2026}"
@@ -1381,10 +1393,14 @@ mod tests {
             }
             _ => panic!("new pull request runs from inside the clone"),
         }
-        match p.on_action(Action::Key('o'), 1) {
-            Flow::Detach(argv) => out.push(("o".into(), false, argv, None)),
-            _ => panic!("o on a pull request opens it"),
-        }
+        crate::OPENED.with_borrow_mut(Vec::clear);
+        assert!(
+            matches!(p.on_action(Action::Key('o'), 1), Flow::Dirty),
+            "o on a pull request opens it in-TUI without detaching"
+        );
+        crate::OPENED.with_borrow(|opened| {
+            assert!(opened.iter().any(|u| u.ends_with("/pull/70")), "{opened:?}");
+        });
         out
     }
 
@@ -2041,17 +2057,18 @@ mod tests {
         }
         assert_eq!(local, 4, "checkout on three menus, and new pull request");
 
-        // A row that names a directory hands it over WITH the command, once
-        // the `y` it waits for arrives.
+        // A row that names a directory runs inside it via Req::Exec once `y` arrives.
         let mut m = p.pr_menu(&p.prs[0]);
+        crate::gh::probe::commands();
         m.on_action(Action::Activate, 0);
-        match m.on_action(Action::Key('y'), 0) {
-            Flow::DetachIn { dir, argv } => {
-                assert_eq!(dir, std::path::Path::new(CLONE));
-                assert_eq!(&argv[..3], ["gh", "pr", "checkout"]);
-            }
-            _ => panic!("checkout runs from inside the clone"),
-        }
+        assert!(
+            matches!(m.on_action(Action::Key('y'), 0), Flow::Dirty),
+            "checkout runs in-TUI without detaching"
+        );
+        let sent = crate::gh::probe::commands();
+        let (argv, placed) = sent.into_iter().last().expect("checkout sent");
+        assert!(placed, "checkout runs from inside the clone");
+        assert_eq!(&argv[..3], ["gh", "pr", "checkout"]);
         // And the sidebar's enter is the command `create` builds.
         let action = p.controls.len() - 1;
         assert!(matches!(
@@ -2080,14 +2097,18 @@ mod tests {
             m.answered(Some("needs a test".into())),
             Flow::Dirty
         ));
-        match m.on_action(Action::Key('y'), row) {
-            Flow::Detach(argv) => assert!(
-                argv.windows(3)
-                    .any(|w| w == ["--request-changes", "--body", "needs a test"]),
-                "{argv:?}"
-            ),
-            _ => panic!("y must run it"),
-        }
+        crate::gh::probe::commands();
+        assert!(
+            matches!(m.on_action(Action::Key('y'), row), Flow::Dirty),
+            "y must run it in-TUI"
+        );
+        let sent = crate::gh::probe::commands();
+        let (argv, _) = sent.into_iter().last().expect("request-changes sent");
+        assert!(
+            argv.windows(3)
+                .any(|w| w == ["--request-changes", "--body", "needs a test"]),
+            "{argv:?}"
+        );
     }
 
     /// `l` opens a closed dropdown and otherwise does nothing, which is what
@@ -2212,18 +2233,19 @@ mod tests {
     }
 
     /// Run the row called `label` of a pushed menu: enter, then the `y` it
-    /// asks for.
+    /// asks for, and land its async in-TUI command.
     fn run_row(menu: &mut Box<dyn Screen>, label: &str) {
         let row = menu
             .rows()
             .iter()
             .position(|r| r.label == label)
             .unwrap_or_else(|| panic!("no row called {label}"));
+        crate::gh::probe::commands();
         assert!(matches!(menu.on_action(Action::Activate, row), Flow::Dirty));
-        assert!(matches!(
-            menu.on_action(Action::Key('y'), row),
-            Flow::Detach(_) | Flow::DetachIn { .. }
-        ));
+        assert!(matches!(menu.on_action(Action::Key('y'), row), Flow::Dirty));
+        assert!(!crate::gh::probe::commands().is_empty());
+        crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(serde_json::Value::Null)));
+        assert!(matches!(menu.tick(), Tick::Changed));
     }
 
     /// A menu that ran something is followed by a re-read, for one pull

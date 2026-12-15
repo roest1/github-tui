@@ -981,16 +981,18 @@ impl About {
         let mut items = vec![Item::new(
             "Edit description",
             "gh repo edit --description",
-            Act::Prompt {
-                label: "description".into(),
+            Act::Edit {
+                title: "Edit description".into(),
                 initial: info.description().unwrap_or_default().to_string(),
+                multiline: false,
+                max_len: Some(350),
                 argv: self.edit("--description", "{}"),
             },
         )
         .confirm()
         .note(&[
-            "Opens on what it says now. The confirm shows the",
-            "command with the new text in it.",
+            "Opens a wrapped textbox on what it says now, with full",
+            "cursor editing. Saves in-TUI after confirming.",
         ])];
         if info.description().is_some() {
             // `--description=` rather than `--description ""`: an empty
@@ -1007,7 +1009,9 @@ impl About {
                 .confirm(),
             );
         }
-        Menu::new("description", &self.repo, items).marks(&self.writes)
+        Menu::new("description", &self.repo, items)
+            .with_fetch(&self.fetch)
+            .marks(&self.writes)
     }
 
     /// Add some, or remove any: one menu for the one row the topics have.
@@ -1035,7 +1039,9 @@ impl About {
             )
             .confirm()
         }));
-        Menu::new("topics", &self.repo, items).marks(&self.writes)
+        Menu::new("topics", &self.repo, items)
+            .with_fetch(&self.fetch)
+            .marks(&self.writes)
     }
 
     /// The browser's answer to `o`: the thing under the cursor where it has a

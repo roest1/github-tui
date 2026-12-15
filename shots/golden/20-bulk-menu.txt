@@ -11,8 +11,8 @@ selection · 2 pull requests
                                                     │  sh -c s=0; for n in $0; do "$@" "$n" || s=1; done; exit $s 213 211 gh pr close
                                                     │  --repo sam-dev/lighthouse
                                                     │
-                                                    │on the real terminal, so it can prompt and you see
-                                                    │its own output.
+                                                    │runs in github-tui without leaving the terminal.
+                                                    │
                                                     │
                                                     │
                                                     │

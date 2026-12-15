@@ -401,11 +401,13 @@ impl Secrets {
             // Not a `confirm()`: `gh` stops and asks for the value, which is
             // both the prompt and the chance to back out, and a second
             // question before it would be one too many.
-            Item::new("Set a new value", "gh secret set", Act::Run(set)).note(&[
-                "gh asks for the value with echo off and encrypts it",
-                "before it leaves this machine. Setting it again is the",
-                "only way to change one -- the old value is unreadable.",
-            ]),
+            Item::new("Set a new value", "gh secret set", Act::Run(set))
+                .detaches()
+                .note(&[
+                    "gh asks for the value with echo off and encrypts it",
+                    "before it leaves this machine. Setting it again is the",
+                    "only way to change one -- the old value is unreadable.",
+                ]),
             Item::new("Delete", "gh secret delete", Act::Run(del))
                 .danger()
                 .note(&[
@@ -418,7 +420,9 @@ impl Secrets {
             Some(e) => format!("{e} secret"),
             None => "repository secret".into(),
         };
-        Menu::new(kind, name, items).marks(&self.writes)
+        Menu::new(kind, name, items)
+            .with_fetch(&self.fetch)
+            .marks(&self.writes)
     }
 }
 
@@ -438,6 +442,7 @@ impl Screen for Secrets {
         let wrote = self.writes.since(&mut self.wrote_seen);
         if wrote || self.stale {
             self.stale = false;
+            self.epoch_seen = self.fetch.epoch();
             self.refresh();
             return Tick::Changed;
         }
@@ -965,12 +970,13 @@ mod tests {
             panic!("enter on a secret opens its menu");
         };
         // Delete asks first, and asking is not running.
+        crate::gh::probe::commands();
         assert!(matches!(menu.on_action(Action::Activate, 1), Flow::Dirty));
         assert!(!matches!(s.tick(), Tick::Changed), "re-asked before a `y`");
-        assert!(matches!(
-            menu.on_action(Action::Key('y'), 1),
-            Flow::Detach(_)
-        ));
+        assert!(matches!(menu.on_action(Action::Key('y'), 1), Flow::Dirty));
+        assert!(!crate::gh::probe::commands().is_empty());
+        crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(serde_json::Value::Null)));
+        assert!(matches!(menu.tick(), Tick::Changed));
         assert!(
             matches!(s.tick(), Tick::Changed),
             "the list was not re-asked after the delete"
@@ -1213,6 +1219,7 @@ mod tests {
             Flow::Push(_) => "Push",
             Flow::Pop => "Pop",
             Flow::Ask { .. } => "Ask",
+            Flow::Edit { .. } => "Edit",
             Flow::Retarget => "Retarget",
             Flow::Detach(_) => "Detach",
             Flow::DetachIn { .. } => "DetachIn",

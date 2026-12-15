@@ -241,9 +241,9 @@ impl Crawl {
     }
 
     fn answer(&self, net: Net, repo: &str, req: &Req, seen: &Mutex<Granted>) -> Got {
-        // `Req::Cmd` and `Req::Do` do not go through `gh api`, so there is no
-        // header to refuse them by: they can only fail.
-        let plain = matches!(req, Req::Cmd { .. } | Req::Do { .. });
+        // `Req::Cmd`, `Req::Do`, and `Req::Exec` do not go through `gh api`, so
+        // there is no header to refuse them by: they can only fail.
+        let plain = matches!(req, Req::Cmd { .. } | Req::Do { .. } | Req::Exec { .. });
         match net {
             Net::Denied if !plain => Got::Denied(Denied {
                 accepted: vec![SCOPE.into()],
@@ -252,7 +252,7 @@ impl Crawl {
             Net::Answered => match req {
                 // The stand-in answers nothing that writes. It worked, so the
                 // screen goes on to whatever it does after a write.
-                Req::Do { .. } => Got::Json(Arc::new(serde_json::Value::Null)),
+                Req::Do { .. } | Req::Exec { .. } => Got::Json(Arc::new(serde_json::Value::Null)),
                 _ => self
                     .said
                     .borrow_mut()
@@ -426,8 +426,8 @@ impl Crawl {
         self.presses += 1;
         // Before the flow is followed: a screen it opens has keys of its own.
         let mut wrote = false;
-        for argv in probe::commands() {
-            wrote |= self.ran(&argv, action, may, &at, false);
+        for (argv, placed) in probe::commands() {
+            wrote |= self.ran(&argv, action, may, &at, placed);
         }
         wrote |= self.judge(screen, flow, on, action, may, &at);
         self.settle(on.net, screen);
@@ -464,11 +464,11 @@ impl Crawl {
             }
             Flow::Detach(argv) => self.ran(&argv, action, may, at, false),
             Flow::DetachIn { argv, .. } => self.ran(&argv, action, may, at, true),
-            Flow::Ask { .. } => {
+            Flow::Ask { .. } | Flow::Edit { .. } => {
                 // Typed, and taken. What comes back is judged as the key that
                 // asked: an answer is not a `y`.
                 match screen.answered(Some("crawl".into())) {
-                    Flow::Ask { .. } => false,
+                    Flow::Ask { .. } | Flow::Edit { .. } => false,
                     flow => self.judge(screen, flow, on, action, may, at),
                 }
             }
