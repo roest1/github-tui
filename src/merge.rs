@@ -433,6 +433,19 @@ impl Merge {
     }
 }
 
+/// See `Menu`'s.
+impl Drop for Merge {
+    fn drop(&mut self) {
+        if let Phase::Running(flight) = &self.phase {
+            let req = Req::Do {
+                args: flight.args.clone(),
+            };
+            let what = format!("{} #{}", flight.verb, self.number);
+            crate::lost::leave(&self.fetch, &req, &what);
+        }
+    }
+}
+
 impl Screen for Merge {
     fn title(&self) -> String {
         format!("merge \u{b7} {} #{}", self.repo, self.number)

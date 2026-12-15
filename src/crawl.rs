@@ -126,7 +126,11 @@ impl World {
     fn root(&self) -> Box<dyn Screen> {
         let fetch = Arc::new(crate::gh::Fetcher::new(""));
         let root = crate::Root::rooted(self.0.join("github")).as_me("sam-dev");
-        Box::new(crate::user::screen(fetch, root, Some("sam-dev")))
+        Box::new(crate::lost::Told::new(crate::user::screen(
+            fetch,
+            root,
+            Some("sam-dev"),
+        )))
     }
 
     /// What the stand-in was asked for and had no answer to.

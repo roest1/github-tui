@@ -98,6 +98,7 @@ impl Writes {
 
     /// Send a command that changes something, to be counted when it lands.
     pub(crate) fn send(&self, fetch: &Arc<Fetcher>, req: Req) {
+        crate::lost::back(fetch, &req);
         fetch.send(req.clone());
         self.0.out.borrow_mut().push((Arc::clone(fetch), req));
     }
@@ -552,6 +553,16 @@ impl Menu {
         match dir {
             Some(dir) => Flow::DetachIn { dir, argv },
             None => Flow::Detach(argv),
+        }
+    }
+}
+
+/// Closed with its command still out, which it was the one to hear about.
+impl Drop for Menu {
+    fn drop(&mut self) {
+        if let (Some(run), Some(fetch)) = (&self.running, &self.fetch) {
+            let what = format!("{} \u{b7} {}", run.label, self.subject);
+            crate::lost::leave(fetch, &run.req, &what);
         }
     }
 }

@@ -69,7 +69,10 @@ impl RepoHost {
             if self.host.tabs().is_some_and(|t| t.active == TAB_PRS) {
                 break;
             }
-            self.host.on_action(Action::NextTab, 0);
+            // The host keeps the row it is given here as where the tab was
+            // left. Given 0, Branches came back on its first row.
+            let at = self.host.initial_sel();
+            self.host.on_action(Action::NextTab, at);
         }
         // Clear any remembered mark on Pull Requests so `Host::initial_sel`
         // asks `Prs::initial_sel()` for the jumped-to PR row.
@@ -485,11 +488,11 @@ pub(crate) fn open_repo_screen(repo: &Repo, me: &str) -> Option<Box<dyn Screen>>
     )
     .opening_on(TAB_ABOUT)
     .pin_last();
-    Some(Box::new(RepoHost {
+    Some(Box::new(crate::lost::Told::new(RepoHost {
         host,
         jump,
         about_entered,
-    }))
+    })))
 }
 
 impl Screen for Root {
@@ -917,6 +920,45 @@ mod tests {
             let at = repo.initial_sel();
             let row = repo.rows().swap_remove(at);
             assert!(row.label.contains("#208"), "{listed_first}: {}", row.label);
+        }
+    }
+
+    /// The tab a jump leaves was told it had been left on row 0, so Branches
+    /// came back on its first row and not on the branch jumped from.
+    #[test]
+    fn a_jump_to_a_pull_request_keeps_the_place_it_left() {
+        for from_a_menu in [true, false] {
+            let jump = PrJump::default();
+            let fetch = Arc::new(crate::gh::Fetcher::new("a/b"));
+            let prs = crate::prs::Prs::open("a/b", "me", std::path::Path::new("/nowhere"), fetch)
+                .with_pr_jump(jump.clone());
+            let tab = |s: Box<dyn Screen>| ("T".to_string(), s);
+            let lines = |n: usize| {
+                let lines = (0..n).map(|i| i.to_string()).collect();
+                Box::new(crate::viewer::Viewer::from_lines("t", lines, None))
+            };
+            let mut repo = RepoHost {
+                host: tui_core::Host::new(
+                    None,
+                    vec![tab(lines(9)), tab(lines(9)), tab(Box::new(prs))],
+                ),
+                jump: jump.clone(),
+                about_entered: Arc::default(),
+            };
+            repo.focus(3);
+            repo.on_action(Action::NextTab, 3);
+            repo.focus(5);
+            jump.to(208);
+            if from_a_menu {
+                repo.tick();
+            } else {
+                repo.on_action(Action::Key('p'), 5);
+            }
+            assert_eq!(repo.tabs().map(|t| t.active), Some(TAB_PRS));
+            repo.on_action(Action::PrevTab, 1);
+            assert_eq!(repo.initial_sel(), 5);
+            repo.on_action(Action::PrevTab, 5);
+            assert_eq!(repo.initial_sel(), 3);
         }
     }
 }

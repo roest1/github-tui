@@ -36,6 +36,8 @@ enum Mode {
     Create {
         dir: PathBuf,
         head: String,
+        /// The branch it was opened on, for `drop_unsent`.
+        given_head: String,
         /// Only once it was picked here. Without one gh takes the branch GitHub
         /// has as the default now, and nothing on this disk is sure of that:
         /// `origin/HEAD` can be missing, and stays when the default moves.
@@ -165,6 +167,7 @@ impl PrForm {
             writes,
             mode: Mode::Create {
                 dir: dir.to_path_buf(),
+                given_head: head.clone(),
                 head,
                 base: None,
                 likely_base,
@@ -239,6 +242,7 @@ impl PrForm {
             return;
         };
         if let Some(req) = drafts.sending(&self.key) {
+            crate::lost::back(&self.fetch, &req);
             if let Req::Exec { argv, .. } = &req {
                 self.running = Some(Running {
                     argv: argv.clone(),
@@ -309,7 +313,14 @@ impl PrForm {
         self.body.clear();
         self.title = self.given_title.clone();
         match &mut self.mode {
-            Mode::Create { base, draft, .. } => {
+            Mode::Create {
+                head,
+                given_head,
+                base,
+                draft,
+                ..
+            } => {
+                head.clone_from(given_head);
                 *base = None;
                 *draft = false;
             }
@@ -528,6 +539,19 @@ fn short_preview(s: &str, max_chars: usize) -> String {
         let mut out: String = flat.chars().take(max_chars.saturating_sub(1)).collect();
         out.push('\u{2026}');
         out
+    }
+}
+
+/// See `Menu`'s. Opened again, the form takes its command back: see `take_up`.
+impl Drop for PrForm {
+    fn drop(&mut self) {
+        if let Some(run) = &self.running {
+            let what = match &self.mode {
+                Mode::Create { head, .. } => format!("new pull request from {head}"),
+                Mode::Edit { number, .. } => format!("edit of #{number}"),
+            };
+            crate::lost::leave(&self.fetch, &run.req, &what);
+        }
     }
 }
 
@@ -1312,6 +1336,50 @@ mod tests {
             let argv = f.command_argv().expect("complete").0;
             let at = argv.iter().position(|a| a == "--base");
             assert_eq!(at.map(|i| argv[i + 1].as_str()), base);
+        }
+    }
+
+    /// `u` put back everything but the branch, and the next pull request was for
+    /// the one that had been typed and dropped.
+    #[test]
+    fn dropping_what_was_typed_puts_the_branch_back_too() {
+        let writes = Writes::default();
+        let retype = |f: &mut PrForm, head: &str| {
+            assert!(matches!(f.on_action(Action::Activate, 0), Flow::Ask { .. }));
+            f.answered(Some(head.into()));
+        };
+        let mut f = creating(&writes);
+        retype(&mut f, "other");
+        drop(f);
+        // The branch it was opened on, also when it opens on a draft.
+        let mut f = creating(&writes);
+        assert_eq!(f.rows()[0].detail.as_deref(), Some("other"));
+        f.on_action(Action::Key('u'), 0);
+        f.on_action(Action::Key('y'), 0);
+        assert_eq!(f.rows()[0].detail.as_deref(), Some("a"));
+    }
+
+    /// A form left while it saves says nothing if it is opened again, and is
+    /// spoken for if it is not.
+    #[test]
+    fn a_save_that_fails_behind_a_closed_form_is_said() {
+        for reopened in [true, false] {
+            let (mut f, fetch, writes) = editing();
+            loads(&mut f, "Old title", "old body");
+            write(&mut f, At::Title, "New title");
+            assert!(argv_sent(&mut f).is_some());
+            drop(f);
+            let again = reopened
+                .then(|| PrForm::edit(SLUG, 42, "Old title", fetch.clone(), writes.clone()));
+            crate::gh::probe::land(|_, _, _| Got::Failed("HTTP 502".into()));
+            let lines = crate::viewer::Viewer::from_lines("t", Vec::new(), None);
+            let mut under = crate::lost::Told::new(lines);
+            under.tick();
+            assert_eq!(under.footer().contains("edit of #42"), !reopened);
+            if let Some(mut f) = again {
+                f.tick();
+                assert!(f.footer().contains("502"), "{}", f.footer());
+            }
         }
     }
 }

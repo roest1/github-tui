@@ -360,7 +360,7 @@ pub enum Req {
 }
 
 impl Req {
-    fn key(&self) -> String {
+    pub(crate) fn key(&self) -> String {
         match self {
             Req::Runs { query } => format!("runs?{query}"),
             Req::Jobs { run, attempt, .. } => format!("jobs:{run}:{attempt}"),
@@ -833,6 +833,11 @@ impl Fetcher {
     /// request proving otherwise is still in flight.
     pub fn granted(&self) -> Granted {
         self.granted.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    /// The repository this asks about. Empty for the account's own.
+    pub(crate) fn repo(&self) -> &str {
+        &self.repo
     }
 
     pub fn epoch(&self) -> u64 {
