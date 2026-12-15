@@ -48,7 +48,7 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use tui_core::{nav::Action, Flow, Pane, Row, Screen, Split, Tick};
 
-use crate::gh::{Fetcher, Got, Req, PAGE};
+use crate::gh::{headline, Fetcher, Got, Req, PAGE};
 use crate::menu::{Act, Item, Menu, Writes};
 use crate::model::Verdict;
 use crate::paint::{idx, DIM, GRY, OFF, ORG, RED};
@@ -361,6 +361,8 @@ const BRANCHES: &str = "branches?per_page=100";
 const PULLS: &str = "pulls?state=open&per_page=100";
 const RUNS: &str = "actions/runs?per_page=100";
 const REPO: &str = "";
+/// How a fetch that failed starts. Kept on show when something else lands.
+const FETCH_FAILED: &str = "git fetch failed: ";
 
 /// `a`, `a and b`, `a, b and c`.
 fn listed(items: &[&str]) -> String {
@@ -1135,7 +1137,11 @@ impl Screen for Branches {
                     }
                     Some(Got::Failed(why)) => {
                         self.fetching = None;
-                        self.status = format!("git fetch failed: {why}");
+                        // It may have done some of it. And whatever else landed
+                        // with it is taken here: the next landing may be never,
+                        // and the table was left without it.
+                        self.adopt(read_local(&self.dir));
+                        self.status = format!("{FETCH_FAILED}{}", headline(&why));
                         return Tick::Changed;
                     }
                     _ => {}
@@ -1144,7 +1150,10 @@ impl Screen for Branches {
             self.sync();
             // "refreshing" until the last answer is in, and not after: the
             // word is in the footer, which nothing else would ever clear.
-            if !self.fetch.pending() && self.fetching.is_none() {
+            if !self.fetch.pending()
+                && self.fetching.is_none()
+                && !self.status.starts_with(FETCH_FAILED)
+            {
                 self.status.clear();
             }
             return Tick::Changed;
@@ -2133,5 +2142,30 @@ mod tests {
         assert!(matches!(b.on_action(Action::Key('p'), row_x), Flow::Dirty));
         assert!(b.pr_jump.take_switch());
         assert_eq!(b.pr_jump.peek_target(), Some(214));
+    }
+
+    /// A fetch that failed was the only thing read of what had landed, so the
+    /// list GitHub sent at the same moment was never drawn. Why it failed is
+    /// still on show when the next answer is.
+    #[test]
+    fn a_fetch_that_failed_does_not_lose_what_landed_with_it() {
+        let mut b = screen();
+        b.dir = std::path::PathBuf::from("/nowhere");
+        b.on_action(Action::Key('f'), 0);
+        b.fetch.refresh(b.req(BRANCHES));
+        crate::gh::probe::land(|_, req, _| match req {
+            Req::Exec { .. } => Got::Failed("From github.com:a/b\nfatal: no route".into()),
+            _ => Got::Json(Arc::new(listing(&["main", "feat/new"]))),
+        });
+        assert!(matches!(b.tick(), Tick::Changed));
+        assert!(names(&b).contains(&"feat/new"), "{:?}", names(&b));
+        assert!(b.footer().contains("git fetch failed: fatal: no route"));
+
+        b.fetch.refresh(b.req(BRANCHES));
+        crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(listing(&["main"]))));
+        b.tick();
+        assert!(b.footer().contains("git fetch failed"), "{}", b.footer());
+        b.focus(0);
+        assert!(!b.footer().contains("git fetch failed"));
     }
 }
