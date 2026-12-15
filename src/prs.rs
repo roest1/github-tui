@@ -65,6 +65,9 @@ use crate::time;
 /// must never contain `{}` -- `Menu` fills that in wherever it finds it.
 const EACH: &str = r#"s=0; for n in $0; do "$@" "$n" || s=1; done; exit $s"#;
 
+/// How many `gh pr list` is asked for.
+const LISTED: usize = 50;
+
 /// Everything `gh pr list` is asked for, in one call.
 const FIELDS: &str = "number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,\
 isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees";
@@ -356,6 +359,8 @@ pub struct Prs {
     side_land: Option<usize>,
     /// Shared hook for jumping directly to a specific PR from `Branches`.
     pr_jump: PrJump,
+    /// The jump the list was asked again for, because it did not have it.
+    jump_asked: Option<u64>,
     /// Transient footer message (e.g. `opened https://...`).
     status: String,
 }
@@ -423,6 +428,7 @@ impl Prs {
             wrote_seen: 0,
             side_land: None,
             pr_jump: PrJump::default(),
+            jump_asked: None,
             status: String::new(),
         };
         me_.ask();
@@ -436,10 +442,21 @@ impl Prs {
 
     /// If `Branches` asked to jump to a specific PR number, position `self.sel`
     /// on that PR's row (clearing sidebar filters if needed so it is visible).
+    /// True when that is settled, so the cursor has to go to `self.sel`.
+    ///
+    /// A list without it may only be old, or of another state: Branches reads
+    /// its own. So it is asked for once more, as the open ones, before this says
+    /// it is not there. Until then nothing is listed (see `seeking`), because
+    /// `enter` would be on somebody else's pull request.
     fn apply_jump(&mut self) -> bool {
         let Some(target) = self.pr_jump.peek_target() else {
             return false;
         };
+        if self.error.is_some() {
+            self.pr_jump.clear_target();
+            self.jump_asked = None;
+            return true;
+        }
         if !self.shown.iter().any(|&i| self.prs[i].number == target)
             && self.prs.iter().any(|p| p.number == target)
         {
@@ -459,9 +476,36 @@ impl Prs {
         {
             self.sel = pos + 1;
             self.pr_jump.clear_target();
+            self.jump_asked = None;
             return true;
         }
-        false
+        self.sel = 1;
+        if self.fetch.flying(&self.req()) {
+            return false;
+        }
+        if self.state() != "open" {
+            if let Control::Pick { chosen, .. } = &mut self.controls[STATE] {
+                *chosen = 0;
+            }
+            self.prs.clear();
+            self.ticked.clear();
+            self.ask();
+            return self.sync();
+        }
+        if self.jump_asked != Some(target) {
+            self.jump_asked = Some(target);
+            self.fetch.refresh(self.req());
+            return false;
+        }
+        self.jump_asked = None;
+        self.pr_jump.clear_target();
+        self.status = format!("#{target} is not one of the {LISTED} newest open pull requests");
+        true
+    }
+
+    /// The pull request another tab asked for, while it is being looked for.
+    fn seeking(&self) -> Option<u64> {
+        self.pr_jump.peek_target()
     }
 
     fn state(&self) -> &str {
@@ -488,7 +532,7 @@ impl Prs {
                 "--state".into(),
                 state.into(),
                 "--limit".into(),
-                "50".into(),
+                LISTED.to_string(),
                 "--json".into(),
                 FIELDS.into(),
             ],
@@ -655,7 +699,7 @@ impl Prs {
     /// counts the ticks -- rather than the one row that says why not, when
     /// the list failed, is empty, or is filtered away.
     fn listed(&self) -> bool {
-        self.error.is_none() && !self.shown.is_empty()
+        self.error.is_none() && !self.shown.is_empty() && self.seeking().is_none()
     }
 
     /// The ticked pull requests a bulk action would touch: the ones on show,
@@ -1044,8 +1088,12 @@ impl Screen for Prs {
     }
 
     fn focus(&mut self, sel: usize) {
+        // The app says where it put the cursor too, after a jump that has just
+        // said why it went no further.
+        if sel != self.sel {
+            self.status.clear();
+        }
         self.sel = sel;
-        self.status.clear();
     }
 
     /// Where the cursor belongs after `Flow::Retarget`: wherever it was last
@@ -1125,6 +1173,9 @@ impl Screen for Prs {
         let instead = |row: Row| vec![Row::spacer(), row];
         if let Some(e) = &self.error {
             return instead(Row::leaf("could not list pull requests").detail(e.clone()));
+        }
+        if let Some(n) = self.seeking() {
+            return instead(Row::leaf(format!("looking for #{n}\u{2026}")));
         }
         if self.prs.is_empty() {
             return instead(Row::leaf(if self.fetch.pending() {
@@ -1244,6 +1295,11 @@ impl Screen for Prs {
             (Action::Close, SideAt::Option(c, _)) => self.close_from_inside(c),
             (Action::Activate, SideAt::Option(c, o)) => {
                 let refetch = c == STATE;
+                if refetch {
+                    // Asked for by hand, over a jump that is still looking.
+                    self.pr_jump.clear_target();
+                    self.jump_asked = None;
+                }
                 let mut flow = Flow::Dirty;
                 match &mut self.controls[c] {
                     Control::Pick { chosen, .. } => {
@@ -2363,5 +2419,67 @@ mod tests {
         assert_eq!(nums(&p), vec![70, 69, 68]);
         assert!(matches!(p.at(sel), At::Pr(i) if p.prs[i].number == 68));
         assert_eq!(jump.peek_target(), None);
+    }
+
+    /// Branches reads its own list, so it can know of a pull request this one
+    /// was read too early for, or is filtered to another state from. The cursor
+    /// stayed on somebody else's, and nothing said so.
+    #[test]
+    fn a_jump_to_one_that_is_not_listed_asks_again_before_it_gives_up() {
+        for (state, there) in [("open", true), ("open", false), ("closed", true)] {
+            let mut p = screen();
+            p.fetch.settle();
+            if state != "open" {
+                seed(&p, state, RAW);
+                pick(&mut p, STATE, state);
+            }
+            let jump = p.pr_jump.clone();
+            jump.to(215);
+            p.on_action(Action::Key('\0'), 0);
+            // Until it is known, no key is about some other pull request.
+            assert!(p.rows()[1].label.contains("looking for #215"));
+            assert!(matches!(p.at(1), At::Nothing));
+
+            let mut list: serde_json::Value = serde_json::from_str(RAW).unwrap();
+            let mut land = |p: &mut Prs, with: bool| {
+                if with {
+                    list[0]["number"] = 215.into();
+                }
+                crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(list.clone())));
+                p.tick()
+            };
+            // Of another state, the open ones may be in hand or not.
+            if state != "open" && p.jump_asked.is_none() {
+                assert!(matches!(land(&mut p, false), Tick::Changed));
+                assert!(p.seeking().is_some());
+            }
+            assert!(
+                p.fetch.flying(&p.req_for("open")),
+                "{state}: not asked again"
+            );
+            assert!(matches!(land(&mut p, there), Tick::Retarget));
+            assert_eq!(p.state(), "open");
+            assert_eq!(jump.peek_target(), None, "left for a later refresh");
+            p.focus(p.initial_sel());
+            if there {
+                assert!(matches!(p.at(p.sel), At::Pr(i) if p.prs[i].number == 215));
+            } else {
+                assert!(p.footer().contains("#215 is not one of"), "{}", p.footer());
+            }
+        }
+    }
+
+    /// A list that cannot be read ends the search, and does not leave it to move
+    /// the cursor on some later refresh.
+    #[test]
+    fn a_jump_ends_when_the_list_fails() {
+        let mut p = screen();
+        p.fetch.settle();
+        p.pr_jump.to(215);
+        p.on_action(Action::Key('\0'), 0);
+        crate::gh::probe::land(|_, _, _| Got::Failed("HTTP 502".into()));
+        p.tick();
+        assert!(p.rows()[1].label.contains("could not list"));
+        assert_eq!(p.pr_jump.peek_target(), None);
     }
 }
