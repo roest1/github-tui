@@ -646,7 +646,7 @@ fn fmt_minutes(secs: i64) -> String {
 
 /// Trim leading all-zero weeks before a contributor's first activity while
 /// keeping at least the most recent 12 weeks when available.
-fn active_series(weeks: &[StatWeek]) -> Vec<(u64, u64, u64)> {
+fn active_series(weeks: &[StatWeek]) -> Weeks {
     let Some(first) = weeks.iter().position(|w| w.c > 0 || w.a > 0 || w.d > 0) else {
         return Vec::new();
     };
@@ -683,6 +683,9 @@ enum More {
     Topics,
     Legend,
 }
+
+/// Commits, additions and deletions, a week each.
+type Weeks = Vec<(u64, u64, u64)>;
 
 type PieCache = ((u64, u64, u64), Arc<Vec<u8>>);
 
@@ -732,8 +735,10 @@ pub struct About {
     /// Contributor weekly insights, fetched lazily when hovering a contributor.
     stats: Maybe<StatsState>,
     stats_asked: bool,
-    /// Cached contributor chart PNGs keyed by lowercase login.
-    insight_charts: HashMap<String, Arc<Vec<u8>>>,
+    /// Each contributor's chart as drawn, by lowercase login, and the weeks it
+    /// was drawn from. Emptied on `r` instead, it was filled again from the old
+    /// weeks by the next frame, and the new ones were never drawn.
+    insight_charts: HashMap<String, (Weeks, Vec<u8>)>,
 }
 
 /// One avatar, cut to a circle twice over: for the pane, and in the shape of
@@ -806,8 +811,14 @@ impl About {
         self.pie_step.set(0);
     }
 
+    /// GitHub keeps no community profile of a fork, and answers 404 for one. The
+    /// README is the pane there, as it is on the other rows.
+    fn has_community(&self) -> bool {
+        self.got_info().is_some_and(|i| !i.is_fork)
+    }
+
     fn ensure_community(&mut self) {
-        if !self.community_asked {
+        if !self.community_asked && self.has_community() {
             self.community_asked = true;
             self.fetch.request(community_req(&self.repo));
         }
@@ -901,11 +912,7 @@ impl About {
         {
             self.start_pie();
         }
-        let had_ready_stats = matches!(self.stats, Maybe::Got(StatsState::Ready(_)));
         self.stats = Maybe::of(self.fetch.get(&stats_req(&self.repo)), parse_stats);
-        if !had_ready_stats && matches!(self.stats, Maybe::Got(StatsState::Ready(_))) {
-            self.insight_charts.clear();
-        }
         // The 404 is the README's, unless the repository could not be read
         // either.
         let readable = !matches!(self.info, Maybe::Cannot(_));
@@ -962,7 +969,6 @@ impl About {
         }
         if self.stats_asked {
             self.fetch.refresh(stats_req(&self.repo));
-            self.insight_charts.clear();
         }
     }
 
@@ -1090,7 +1096,7 @@ impl About {
     fn url(&self, sel: usize) -> String {
         let repo = format!("https://github.com/{}", self.repo);
         match self.at(sel) {
-            At::Facts | At::Counts => format!("{repo}/community"),
+            At::Facts | At::Counts if self.has_community() => format!("{repo}/community"),
             At::Actions => format!("{repo}/actions"),
             At::People => format!("{repo}/graphs/contributors"),
             At::Person(i) => match self.got_people().get(i) {
@@ -1493,11 +1499,10 @@ impl About {
         {
             let key = person.login.to_lowercase();
             let png = match self.insight_charts.get(&key) {
-                Some(cached) => Some(cached.to_vec()),
-                None => charts::contributor_charts(&series, CHART_W, CHART_H).map(|b| {
-                    let arc = Arc::new(b);
-                    self.insight_charts.insert(key, Arc::clone(&arc));
-                    arc.to_vec()
+                Some((of, png)) if *of == series => Some(png.clone()),
+                _ => charts::contributor_charts(&series, CHART_W, CHART_H).inspect(|png| {
+                    self.insight_charts
+                        .insert(key, (series.clone(), png.clone()));
                 }),
             };
             lines.push(format!(
@@ -2058,7 +2063,12 @@ impl Screen for About {
         let wide = (cols as usize).saturating_sub(2);
         let mut image = None;
         let at = self.at(sel);
-        if matches!(at, At::Description | At::Topics | At::People) {
+        let readme = match at {
+            At::Description | At::Topics | At::People => true,
+            At::Facts | At::Counts => !self.has_community(),
+            _ => false,
+        };
+        if readme {
             let absent = ["This repository has no README.".to_string()];
             self.readme.draw(cols, rows, &absent, &mut lines);
             return Pane { image, lines };
@@ -2168,7 +2178,7 @@ impl Screen for About {
             At::Description | At::Topics if edits => {
                 "enter edit \u{b7} v read the README \u{b7} o browser \u{b7} r refresh".into()
             }
-            At::Facts | At::Counts => {
+            At::Facts | At::Counts if self.has_community() => {
                 "v read the README \u{b7} o community \u{b7} r refresh".into()
             }
             At::Actions => "v read the README \u{b7} o actions \u{b7} r refresh".into(),
@@ -2963,5 +2973,53 @@ mod tests {
         // Known for good, and known for now.
         a.refresh();
         assert!(!a.fetch.flying(&done) && a.fetch.flying(&live));
+    }
+
+    /// GitHub has no community profile of a fork and answers 404. That error
+    /// was the pane, on the two rows whose pane had been the README.
+    #[test]
+    fn a_fork_shows_its_readme_where_it_has_no_community_profile() {
+        let mut a = full();
+        let mut fork = measured();
+        fork["data"]["repository"]["isFork"] = true.into();
+        a.fetch.seed(about_req(SLUG), Got::Json(Arc::new(fork)));
+        a.fetch.seed(
+            readme_req(SLUG),
+            readme_file("README.md", "Hi from the fork.\n"),
+        );
+        a.sync();
+        for at in [At::Facts, At::Counts] {
+            a.focus(a.row_of(at));
+            assert!(pane_text(&mut a, at).contains("Hi from the fork."));
+            assert!(!a.footer().contains("community"), "{}", a.footer());
+            assert_eq!(a.url(a.row_of(at)), format!("https://github.com/{SLUG}"));
+        }
+        assert!(
+            !a.fetch.flying(&community_req(SLUG)),
+            "asked for all the same"
+        );
+    }
+
+    /// `r` emptied the charts, the next frame drew the old weeks again, and the
+    /// new ones were not drawn until the `r` after.
+    #[test]
+    fn a_contributors_chart_is_of_the_weeks_that_are_in() {
+        let mut a = full();
+        let row = a.row_of(At::Person(0));
+        let chart = |a: &mut About| a.pane(row, 80, 30).image.expect("a chart").png;
+        let weeks_in = |a: &mut About, commits: [u64; 3]| {
+            let weeks = commits.map(|c| serde_json::json!({"w": 1, "a": 2, "d": 8, "c": c}));
+            let stats =
+                serde_json::json!([{"author": {"login": "roest1"}, "total": 1, "weeks": weeks}]);
+            a.fetch.seed(stats_req(SLUG), Got::Json(Arc::new(stats)));
+            a.sync();
+        };
+        weeks_in(&mut a, [1, 2, 3]);
+        let before = chart(&mut a);
+        a.refresh();
+        // Drawn while the new ones are on their way.
+        assert_eq!(chart(&mut a), before);
+        weeks_in(&mut a, [9, 1, 4]);
+        assert_ne!(chart(&mut a), before);
     }
 }
