@@ -4,16 +4,19 @@ use github::{index, Root};
 use tui_core::app;
 
 fn main() -> std::io::Result<()> {
-    // Same reasoning as font's and dots': Rust ignores SIGPIPE and turns the
-    // write error into a panic, so `github --help | head` would print a
-    // backtrace where every other command on the machine dies quietly.
-    #[cfg(unix)]
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-    }
-
     match std::env::args().nth(1).as_deref() {
         Some("-h") | Some("--help") => {
+            // Rust ignores SIGPIPE and turns the write error into a panic, so
+            // `github --help | head` would print a backtrace where every other
+            // command on the machine dies quietly.
+            //
+            // Here and not for the screens. They write to a Neovim and to `gh`,
+            // and one that was already gone took this program with it: no
+            // message, and the terminal left as it was.
+            #[cfg(unix)]
+            unsafe {
+                libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+            }
             println!("github         your repos, and everything about one");
             println!();
             println!("No flags. Run it anywhere for all your clones under ~/github,");
