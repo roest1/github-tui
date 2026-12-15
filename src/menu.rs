@@ -38,13 +38,13 @@
 //! nothing, so nothing is fetched again for it.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
 
+use crate::drafts::{Drafts, Fields};
 use crate::gh::{headline, Fetcher, Got, Req, Secret, IN_FLIGHT};
 use crate::paint::{BOLD, DIM, GRN, GRY, OFF, ORG, RED};
 
@@ -61,6 +61,8 @@ const SPINNER: [&str; 10] = [
     "\u{2807}", "\u{280f}",
 ];
 const SPINNER_EVERY: Duration = IN_FLIGHT;
+/// The one field an `Act::Edit` has.
+const TEXT: &str = "text";
 
 /// How many times something may have written: to GitHub, or to a clone.
 ///
@@ -83,6 +85,8 @@ pub struct Writes(Rc<Wrote>);
 #[derive(Default)]
 struct Wrote {
     count: Cell<u64>,
+    /// What was typed for a command that has not worked yet.
+    drafts: Drafts,
     /// Sent and not answered yet, with where the answer will be.
     out: RefCell<Vec<(Arc<Fetcher>, Req)>>,
 }
@@ -96,6 +100,10 @@ impl Writes {
     pub(crate) fn send(&self, fetch: &Arc<Fetcher>, req: Req) {
         fetch.send(req.clone());
         self.0.out.borrow_mut().push((Arc::clone(fetch), req));
+    }
+
+    pub(crate) fn drafts(&self) -> &Drafts {
+        &self.0.drafts
     }
 
     pub(crate) fn count(&self) -> u64 {
@@ -393,10 +401,10 @@ pub struct Menu {
     /// prompt can show exactly what is about to run, including whatever was
     /// typed into a field a moment ago.
     pending: Option<Pending>,
-    /// What was typed into an `Act::Edit` whose command has not worked yet, by
-    /// item. A comment written over ten minutes went with one wrong key at the
-    /// `y`, or with the network.
-    drafts: HashMap<usize, String>,
+    /// What was typed into an `Act::Edit` whose command has not worked yet. A
+    /// comment written over ten minutes went with one wrong key at the `y`, or
+    /// with the network. The screen underneath's, once there is one: see `marks`.
+    drafts: Drafts,
     /// An in-TUI command currently executing off the main thread.
     running: Option<Running>,
     /// Result of the most recent in-TUI command.
@@ -417,7 +425,7 @@ impl Menu {
             marks: None,
             asking: None,
             pending: None,
-            drafts: HashMap::new(),
+            drafts: Drafts::default(),
             running: None,
             outcome: None,
             status: String::new(),
@@ -440,6 +448,7 @@ impl Menu {
     /// closed.
     pub fn marks(mut self, writes: &Writes) -> Self {
         self.marks = Some(writes.clone());
+        self.drafts = writes.drafts().clone();
         self
     }
 
@@ -447,6 +456,19 @@ impl Menu {
     #[cfg(test)]
     pub(crate) fn is_running(&self) -> bool {
         self.running.is_some()
+    }
+
+    /// What item `i`'s text is kept under: the command it is for, which says
+    /// what it is about and stays the same when a title changes.
+    fn draft_key(&self, i: usize) -> Option<String> {
+        match self.items.get(i).map(|it| &it.act) {
+            Some(Act::Edit { argv, .. }) => Some(argv.join(" ")),
+            _ => None,
+        }
+    }
+
+    fn draft(&self, i: usize) -> Option<String> {
+        self.drafts.get(&self.draft_key(i)?)?.remove(TEXT)
     }
 
     /// Whether item `i` runs asynchronously in-TUI rather than detaching.
@@ -512,6 +534,9 @@ impl Menu {
                 Some(writes) => writes.send(fetch, req.clone()),
                 None => fetch.send(req.clone()),
             }
+            if let Some(key) = self.draft_key(item) {
+                self.drafts.sent(&key, fetch, &req);
+            }
             self.running = Some(Running {
                 item,
                 label,
@@ -559,7 +584,6 @@ impl Screen for Menu {
             Some(Got::Json(v)) => {
                 let output = v.as_str().map(str::to_string);
                 let finished = self.running.take().unwrap();
-                self.drafts.remove(&finished.item);
                 self.outcome = Some(Outcome::Ok {
                     item: finished.item,
                     label: finished.label,
@@ -691,11 +715,21 @@ impl Screen for Menu {
         if !item.note.is_empty() {
             lines.push(String::new());
         }
-        if self.drafts.contains_key(&about) {
-            lines.push(format!(
-                "{ORG}What you wrote is kept: enter opens it again.{OFF}"
-            ));
-            lines.push(String::new());
+        if let Some(key) = self.draft_key(about) {
+            let said: &[&str] = if self.drafts.sending(&key).is_some() {
+                &["What you wrote is still on its way to GitHub."]
+            } else if self.drafts.get(&key).is_some() {
+                &[
+                    "What you wrote is kept: enter opens it again.",
+                    "Saved with nothing in it, it is dropped.",
+                ]
+            } else {
+                &[]
+            };
+            lines.extend(said.iter().map(|l| format!("{ORG}{l}{OFF}")));
+            if !said.is_empty() {
+                lines.push(String::new());
+            }
         }
         let in_tui = self.runs_in_tui(about);
         match &item.act {
@@ -788,6 +822,7 @@ impl Screen for Menu {
         if action != Action::Activate {
             return Flow::Continue;
         }
+        let draft = self.draft(sel);
         let Some(item) = self.items.get_mut(sel) else {
             return Flow::Continue;
         };
@@ -819,7 +854,7 @@ impl Screen for Menu {
                 max_len,
                 ..
             } => {
-                let initial = self.drafts.get(&sel).unwrap_or(initial).clone();
+                let initial = draft.unwrap_or_else(|| initial.clone());
                 let (title, multiline, max_len) = (title.clone(), *multiline, *max_len);
                 self.asking = Some(MenuAsk::Item(sel));
                 Flow::Edit {
@@ -876,7 +911,11 @@ impl Screen for Menu {
         // Abandoned, or typed nothing. An empty answer is a cancel rather than
         // a command run with an empty argument -- `--delete ""` is not
         // something to find out about afterwards.
+        let emptied = text.as_ref().is_some_and(|t| t.trim().is_empty());
         let Some(text) = text.filter(|t| !t.trim().is_empty()) else {
+            if let Some(key) = self.draft_key(i).filter(|_| emptied) {
+                self.drafts.forget(&key);
+            }
             return Flow::Dirty;
         };
         if let Some(Act::PromptSecret { argv, .. }) = self.items.get(i).map(|it| &it.act) {
@@ -899,8 +938,8 @@ impl Screen for Menu {
             _ => return Flow::Continue,
         };
         let filled: Vec<String> = argv.iter().map(|a| a.replace("{}", text.trim())).collect();
-        if matches!(self.items.get(i).map(|it| &it.act), Some(Act::Edit { .. })) {
-            self.drafts.insert(i, text);
+        if let Some(key) = self.draft_key(i) {
+            self.drafts.keep(&key, Fields::from([(TEXT, text)]));
         }
         // The confirm comes AFTER the field, so what it shows is the command
         // that will actually run, with the name just typed in it. Asking first
@@ -1575,6 +1614,63 @@ mod tests {
             m.on_action(Action::Key('y'), 0);
             crate::gh::probe::land(|_, _, _| answer.clone());
             m.tick();
+            assert_eq!(opens_on(&mut m), left);
+        }
+    }
+
+    /// `esc` at the `y` closes the menu, and the comment went with it. The next
+    /// menu for the same thing is another one, over the same screen.
+    #[test]
+    fn what_was_written_outlives_the_menu_it_was_written_in() {
+        let fetch = Arc::new(Fetcher::new("a/b"));
+        let writes = Writes::default();
+        let open = |title: &str, number: &str| {
+            let act = Act::Edit {
+                title: "Comment".into(),
+                initial: String::new(),
+                multiline: true,
+                max_len: None,
+                argv: vec!["gh".into(), number.into(), "{}".into()],
+            };
+            Menu::new(
+                "pull request",
+                title,
+                vec![Item::new("Do", "", act).confirm()],
+            )
+            .with_fetch(&fetch)
+            .marks(&writes)
+        };
+        let opens_on = |m: &mut Menu| match m.on_action(Action::Activate, 0) {
+            Flow::Edit { initial, .. } => initial,
+            _ => panic!("no text box"),
+        };
+        let pane = |m: &mut Menu| m.pane(0, 80, 40).lines.join("\n");
+
+        let mut m = open("#7 a title", "7");
+        opens_on(&mut m);
+        m.answered(Some("ten minutes of this".into()));
+        drop(m);
+        assert_eq!(opens_on(&mut open("#8 another", "8")), "");
+        let mut m = open("#7 retitled since", "7");
+        assert!(pane(&mut m).contains("is kept"));
+        assert_eq!(opens_on(&mut m), "ten minutes of this");
+
+        // Sent, and left while it was out.
+        m.answered(Some("ten minutes of this".into()));
+        m.on_action(Action::Key('y'), 0);
+        drop(m);
+        assert!(pane(&mut open("#7", "7")).contains("on its way"));
+        crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(serde_json::Value::Null)));
+        assert_eq!(opens_on(&mut open("#7", "7")), "");
+
+        // Emptied is how to be rid of one. Closing the box is not.
+        for (answer, left) in [(None, "x"), (Some(String::new()), "")] {
+            let mut m = open("#7", "7");
+            opens_on(&mut m);
+            m.answered(Some("x".into()));
+            m.on_action(Action::Key('n'), 0);
+            opens_on(&mut m);
+            m.answered(answer);
             assert_eq!(opens_on(&mut m), left);
         }
     }

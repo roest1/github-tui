@@ -15,11 +15,14 @@ use serde::Deserialize;
 use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
 
 use crate::about::wrap;
+use crate::drafts::Fields;
 use crate::gh::{headline, Fetcher, Got, Req, IN_FLIGHT};
 use crate::menu::{spinner, wrap_argv, Writes};
 use crate::paint::{idx, BOLD, DIM, GRN, GRY, OFF, ORG, RED, YEL};
 
 const SPINNER_EVERY: Duration = IN_FLIGHT;
+/// The base branch of a pull request nobody picked one for.
+const DEFAULT_BASE: &str = "the default branch";
 
 #[derive(Debug, Clone, Deserialize)]
 struct PrDetail {
@@ -33,7 +36,12 @@ enum Mode {
     Create {
         dir: PathBuf,
         head: String,
-        base: String,
+        /// Only once it was picked here. Without one gh takes the branch GitHub
+        /// has as the default now, and nothing on this disk is sure of that:
+        /// `origin/HEAD` can be missing, and stays when the default moves.
+        base: Option<String>,
+        /// What the field opens on.
+        likely_base: String,
         draft: bool,
     },
     Edit {
@@ -62,6 +70,12 @@ enum Asking {
     Body,
 }
 
+/// What the next `y` does.
+enum Armed {
+    Send(Vec<String>),
+    Drop,
+}
+
 struct Running {
     argv: Vec<String>,
     req: Req,
@@ -80,12 +94,18 @@ pub struct PrForm {
     epoch_seen: u64,
     mode: Mode,
     title: String,
+    /// The title it was opened on, for `drop_unsent`.
+    given_title: String,
     body: String,
     title_edited: bool,
     body_edited: bool,
+    /// Something typed here is not on GitHub.
+    unsent: bool,
+    /// What that is kept under while this form is closed. See `drafts`.
+    key: String,
     sel: usize,
     asking: Option<Asking>,
-    armed: Option<Vec<String>>,
+    armed: Option<Armed>,
     /// What to know before the `y`. See `unpushed`.
     warning: Option<String>,
     running: Option<Running>,
@@ -127,7 +147,7 @@ impl PrForm {
             .map(str::to_string)
             .or_else(|| git_branch(dir, &["symbolic-ref", "--short", "HEAD"]))
             .unwrap_or_default();
-        let base = base
+        let likely_base = base
             .map(str::to_string)
             .or_else(|| {
                 git_branch(
@@ -137,7 +157,8 @@ impl PrForm {
                 .map(|s| s.strip_prefix("origin/").unwrap_or(&s).to_string())
             })
             .unwrap_or_else(|| "main".into());
-        Self {
+        let key = format!("new pull request {head}");
+        let mut form = Self {
             repo: repo.to_string(),
             epoch_seen: fetch.epoch(),
             fetch,
@@ -145,13 +166,17 @@ impl PrForm {
             mode: Mode::Create {
                 dir: dir.to_path_buf(),
                 head,
-                base,
+                base: None,
+                likely_base,
                 draft: false,
             },
             title: String::new(),
+            given_title: String::new(),
             body: String::new(),
             title_edited: false,
             body_edited: false,
+            unsent: false,
+            key,
             sel: 0,
             asking: None,
             armed: None,
@@ -159,7 +184,9 @@ impl PrForm {
             running: None,
             outcome: None,
             status: String::new(),
-        }
+        };
+        form.take_up();
+        form
     }
 
     /// Open an in-TUI form to edit an existing pull request's title and body.
@@ -185,9 +212,12 @@ impl PrForm {
                 body_error: None,
             },
             title: current_title.to_string(),
+            given_title: current_title.to_string(),
             body: String::new(),
             title_edited: false,
             body_edited: false,
+            unsent: false,
+            key: format!("pull request {number}"),
             sel: 0,
             asking: None,
             armed: None,
@@ -196,8 +226,103 @@ impl PrForm {
             outcome: None,
             status: String::new(),
         };
+        form.take_up();
         form.sync_detail();
         form
+    }
+
+    /// Go on from where this form was left: what was typed, and the command it
+    /// was left running, which must not be sent a second time.
+    fn take_up(&mut self) {
+        let drafts = self.writes.drafts();
+        let Some(mut kept) = drafts.get(&self.key) else {
+            return;
+        };
+        if let Some(req) = drafts.sending(&self.key) {
+            if let Req::Exec { argv, .. } = &req {
+                self.running = Some(Running {
+                    argv: argv.clone(),
+                    req,
+                    started: Instant::now(),
+                });
+            }
+        }
+        self.unsent = true;
+        if let Some(title) = kept.remove("title") {
+            self.title = title;
+            self.title_edited = true;
+        }
+        if let Some(body) = kept.remove("body") {
+            self.body = body;
+            self.body_edited = true;
+        }
+        if let Mode::Create {
+            head, base, draft, ..
+        } = &mut self.mode
+        {
+            if let Some(was) = kept.remove("head") {
+                *head = was;
+            }
+            *base = kept.remove("base");
+            *draft = kept.contains_key("draft");
+        }
+    }
+
+    /// Something was typed or ticked. Kept from here on, and what was said about
+    /// the last save is no longer about what is on show: "saved, - back" over a
+    /// body written since was how to lose it.
+    fn changed(&mut self) {
+        self.outcome = None;
+        self.unsent = true;
+        let mut fields = Fields::new();
+        // A new pull request has only what was typed. Of one that exists, what
+        // was left alone is GitHub's to say.
+        let new = matches!(self.mode, Mode::Create { .. });
+        if self.title_edited || new {
+            fields.insert("title", self.title.clone());
+        }
+        if self.body_edited || new {
+            fields.insert("body", self.body.clone());
+        }
+        if let Mode::Create {
+            head, base, draft, ..
+        } = &self.mode
+        {
+            fields.insert("head", head.clone());
+            if let Some(base) = base {
+                fields.insert("base", base.clone());
+            }
+            if *draft {
+                fields.insert("draft", String::new());
+            }
+        }
+        self.writes.drafts().keep(&self.key, fields);
+    }
+
+    /// Back to what GitHub has, or to an empty form.
+    fn drop_unsent(&mut self) {
+        self.writes.drafts().forget(&self.key);
+        self.unsent = false;
+        self.outcome = None;
+        self.title_edited = false;
+        self.body_edited = false;
+        self.body.clear();
+        self.title = self.given_title.clone();
+        match &mut self.mode {
+            Mode::Create { base, draft, .. } => {
+                *base = None;
+                *draft = false;
+            }
+            Mode::Edit {
+                number,
+                body_loaded,
+                body_error,
+            } => {
+                *body_loaded = false;
+                *body_error = None;
+                self.fetch.refresh(detail_req(&self.repo, *number));
+            }
+        }
     }
 
     fn sync_detail(&mut self) {
@@ -285,14 +410,11 @@ impl PrForm {
                 head,
                 base,
                 draft,
+                ..
             } => {
                 let head = head.trim();
-                let base = base.trim();
                 if head.is_empty() {
                     return Err("enter a head branch first".into());
-                }
-                if base.is_empty() {
-                    return Err("enter a base branch first".into());
                 }
                 let mut argv = vec![
                     "gh".into(),
@@ -302,13 +424,16 @@ impl PrForm {
                     self.repo.clone(),
                     "--head".into(),
                     head.into(),
-                    "--base".into(),
-                    base.into(),
+                ];
+                if let Some(base) = base {
+                    argv.extend(["--base".into(), base.clone()]);
+                }
+                argv.extend([
                     "--title".into(),
                     title.into(),
                     "--body".into(),
                     self.body.clone(),
-                ];
+                ]);
                 if *draft {
                     argv.push("--draft".into());
                 }
@@ -370,6 +495,7 @@ impl PrForm {
         self.outcome = None;
         self.status.clear();
         self.writes.send(&self.fetch, req.clone());
+        self.writes.drafts().sent(&self.key, &self.fetch, &req);
         self.running = Some(Running {
             argv,
             req,
@@ -438,6 +564,8 @@ impl Screen for PrForm {
                     let output = v.as_str().map(str::to_string);
                     self.running = None;
                     // Saved, so there is nothing left to save.
+                    self.writes.drafts().forget(&self.key);
+                    self.unsent = false;
                     self.title_edited = false;
                     self.body_edited = false;
                     self.outcome = Some(Outcome::Ok(output));
@@ -487,8 +615,8 @@ impl Screen for PrForm {
                 }
                 At::Base => {
                     let detail = match &self.mode {
-                        Mode::Create { base, .. } => base.clone(),
-                        _ => String::new(),
+                        Mode::Create { base, .. } => base.as_deref().unwrap_or(DEFAULT_BASE),
+                        _ => "",
                     };
                     Row::leaf("Base branch").detail(detail)
                 }
@@ -545,7 +673,7 @@ impl Screen for PrForm {
                 lines.push(format!("{BOLD}New {kind}{OFF}"));
                 lines.push(format!(
                     "{GRY}{}  \u{2190}  {}{OFF}",
-                    if base.is_empty() { "?" } else { base },
+                    base.as_deref().unwrap_or(DEFAULT_BASE),
                     if head.is_empty() { "?" } else { head }
                 ));
             }
@@ -565,20 +693,28 @@ impl Screen for PrForm {
             return Pane { image: None, lines };
         }
 
-        if let Some(argv) = &self.armed {
-            lines.push(format!("{ORG}About to run:{OFF}"));
-            lines.push(String::new());
-            for l in wrap_argv(argv, wide) {
-                lines.push(format!("  {BOLD}{l}{OFF}"));
-            }
-            lines.push(String::new());
-            if let Some(warning) = &self.warning {
-                lines.extend(
-                    wrap(warning, wide)
-                        .into_iter()
-                        .map(|l| format!("{YEL}{l}{OFF}")),
-                );
-                lines.push(String::new());
+        if let Some(armed) = &self.armed {
+            match armed {
+                Armed::Send(argv) => {
+                    lines.push(format!("{ORG}About to run:{OFF}"));
+                    lines.push(String::new());
+                    for l in wrap_argv(argv, wide) {
+                        lines.push(format!("  {BOLD}{l}{OFF}"));
+                    }
+                    lines.push(String::new());
+                    if let Some(warning) = &self.warning {
+                        lines.extend(
+                            wrap(warning, wide)
+                                .into_iter()
+                                .map(|l| format!("{YEL}{l}{OFF}")),
+                        );
+                        lines.push(String::new());
+                    }
+                }
+                Armed::Drop => {
+                    lines.push(format!("{RED}Drop what was typed here?{OFF}"));
+                    lines.push(String::new());
+                }
             }
             lines.push(format!(
                 "{ORG}y{OFF} to go ahead \u{b7} any other key cancels"
@@ -609,6 +745,16 @@ impl Screen for PrForm {
                     lines.push(String::new());
                 }
             }
+        }
+
+        if self.unsent {
+            let said = "Not on GitHub yet. Kept if you leave this form; u drops it.";
+            lines.extend(
+                wrap(said, wide)
+                    .into_iter()
+                    .map(|l| format!("{ORG}{l}{OFF}")),
+            );
+            lines.push(String::new());
         }
 
         if let Mode::Edit {
@@ -664,14 +810,14 @@ impl Screen for PrForm {
         if self.running.is_some() {
             return Flow::Continue;
         }
-        if let Some(argv) = self.armed.take() {
-            return match action {
-                Action::Key('y') | Action::Key('Y') => {
-                    self.send_submit(argv);
-                    Flow::Dirty
+        if let Some(armed) = self.armed.take() {
+            if matches!(action, Action::Key('y') | Action::Key('Y')) {
+                match armed {
+                    Armed::Send(argv) => self.send_submit(argv),
+                    Armed::Drop => self.drop_unsent(),
                 }
-                _ => Flow::Dirty,
-            };
+            }
+            return Flow::Dirty;
         }
         match (action, self.at(sel)) {
             (Action::Activate, At::Head) => {
@@ -685,11 +831,14 @@ impl Screen for PrForm {
                 Flow::Continue
             }
             (Action::Activate, At::Base) => {
-                if let Mode::Create { base, .. } = &self.mode {
+                if let Mode::Create {
+                    base, likely_base, ..
+                } = &self.mode
+                {
                     self.asking = Some(Asking::Base);
                     return Flow::Ask {
-                        label: "base branch".into(),
-                        initial: base.clone(),
+                        label: "base branch (empty for the default)".into(),
+                        initial: base.as_ref().unwrap_or(likely_base).clone(),
                     };
                 }
                 Flow::Continue
@@ -721,6 +870,7 @@ impl Screen for PrForm {
             (Action::Activate | Action::Key(' '), At::Draft) => {
                 if let Mode::Create { draft, .. } = &mut self.mode {
                     *draft = !*draft;
+                    self.changed();
                     return Flow::Dirty;
                 }
                 Flow::Continue
@@ -728,7 +878,7 @@ impl Screen for PrForm {
             (Action::Activate, At::Submit) => match self.command_argv() {
                 Ok((argv, _)) => {
                     self.warning = self.unpushed();
-                    self.armed = Some(argv);
+                    self.armed = Some(Armed::Send(argv));
                     Flow::Dirty
                 }
                 Err(why) => {
@@ -736,6 +886,10 @@ impl Screen for PrForm {
                     Flow::Dirty
                 }
             },
+            (Action::Key('u'), _) if self.unsent => {
+                self.armed = Some(Armed::Drop);
+                Flow::Dirty
+            }
             (Action::Key('r'), _) => {
                 let Mode::Edit {
                     number,
@@ -760,26 +914,36 @@ impl Screen for PrForm {
         let Some(text) = text else {
             return Flow::Dirty;
         };
-        match field {
-            Asking::Head => {
-                if let Mode::Create { head, .. } = &mut self.mode {
-                    *head = text.trim().to_string();
-                }
+        let trimmed = text.trim();
+        // Opened, read and left as it was is not a change.
+        let differs = match (field, &mut self.mode) {
+            (Asking::Head, Mode::Create { head, .. }) => {
+                let differs = trimmed != head;
+                *head = trimmed.to_string();
+                differs
             }
-            Asking::Base => {
-                if let Mode::Create { base, .. } = &mut self.mode {
-                    *base = text.trim().to_string();
-                }
+            (Asking::Base, Mode::Create { base, .. }) => {
+                let picked = (!trimmed.is_empty()).then(|| trimmed.to_string());
+                let differs = picked != *base;
+                *base = picked;
+                differs
             }
-            Asking::Title => {
-                let title = text.trim();
-                self.title_edited |= title != self.title;
-                self.title = title.to_string();
+            (Asking::Title, _) => {
+                let differs = trimmed != self.title;
+                self.title_edited |= differs;
+                self.title = trimmed.to_string();
+                differs
             }
-            Asking::Body => {
-                self.body_edited |= text != self.body;
+            (Asking::Body, _) => {
+                let differs = text != self.body;
+                self.body_edited |= differs;
                 self.body = text;
+                differs
             }
+            (Asking::Head | Asking::Base, Mode::Edit { .. }) => false,
+        };
+        if differs {
+            self.changed();
         }
         Flow::Dirty
     }
@@ -1023,5 +1187,131 @@ mod tests {
         };
         assert!(form("feat").contains("has not seen feat on origin"));
         assert!(!form("someone:feat").contains("has not seen"));
+    }
+
+    fn creating(writes: &Writes) -> PrForm {
+        let fetch = Arc::new(Fetcher::new(SLUG));
+        let dir = Path::new("/nowhere");
+        PrForm::create(SLUG, dir, Some("a"), Some("old"), fetch, writes.clone())
+    }
+
+    fn arm(f: &mut PrForm) {
+        let submit = f.layout().iter().position(|a| *a == At::Submit).unwrap();
+        f.on_action(Action::Activate, submit);
+        assert!(f.footer().contains("any other key"), "{}", f.footer());
+    }
+
+    fn pane(f: &mut PrForm) -> String {
+        f.pane(0, 80, 40).lines.join("\n")
+    }
+
+    /// `esc` at the `y` closes the form: the app takes it, and the form is never
+    /// told. What was typed went with it.
+    #[test]
+    fn a_form_closed_at_the_y_opens_again_on_what_was_typed() {
+        let writes = Writes::default();
+        let mut f = creating(&writes);
+        assert!(!pane(&mut f).contains("Kept if you leave"));
+        write(&mut f, At::Title, "t");
+        write(&mut f, At::Body, "an hour\nof this");
+        write_base(&mut f, "next");
+        f.on_action(Action::Key(' '), 5);
+        arm(&mut f);
+        drop(f);
+
+        let mut f = creating(&writes);
+        assert_eq!(
+            (f.title.as_str(), f.body.as_str()),
+            ("t", "an hour\nof this")
+        );
+        assert!(pane(&mut f).contains("Kept if you leave"));
+        let sent = argv_sent(&mut f).expect("sent");
+        assert!(sent.windows(2).any(|w| w == ["--base", "next"]), "{sent:?}");
+        assert!(sent.iter().any(|a| a == "--draft"), "{sent:?}");
+
+        // Left again with the command out: opened on it, and not sent twice.
+        drop(f);
+        let mut f = creating(&writes);
+        assert!(f.footer().contains("submitting"), "{}", f.footer());
+        assert_eq!(argv_sent(&mut f), None);
+        // And once GitHub has it, the next one starts empty.
+        drop(f);
+        crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(serde_json::Value::Null)));
+        let mut f = creating(&writes);
+        assert_eq!((f.title.as_str(), f.body.as_str()), ("", ""));
+        assert!(!pane(&mut f).contains("Kept if you leave"));
+    }
+
+    /// An edit left unsaved keeps the fields that were changed and no others.
+    #[test]
+    fn an_edit_that_was_left_goes_on_with_what_was_changed() {
+        let (mut f, fetch, writes) = editing();
+        loads(&mut f, "Old title", "old body");
+        write(&mut f, At::Title, "New title");
+        drop(f);
+        let again = || PrForm::edit(SLUG, 42, "Old title", fetch.clone(), writes.clone());
+        let mut f = again();
+        loads(&mut f, "Old title", "somebody's newer body");
+        assert_eq!(f.title, "New title");
+        assert_eq!(f.body, "somebody's newer body");
+        // `u` asks, and then it is as GitHub has it.
+        for (key, title) in [('n', "New title"), ('y', "Old title")] {
+            f.on_action(Action::Key('u'), 0);
+            assert!(pane(&mut f).contains("Drop what was typed"));
+            f.on_action(Action::Key(key), 0);
+            assert_eq!(f.title, title);
+        }
+        assert!(f.body_unread().is_some(), "{:?}", f.body);
+        drop(f);
+        assert_eq!(again().title, "Old title");
+    }
+
+    /// "saved, - back" stayed up over a body written after the save, and `-`
+    /// was how to lose it.
+    #[test]
+    fn saved_is_not_said_over_what_was_typed_since() {
+        let (mut f, _, _) = editing();
+        loads(&mut f, "Old title", "old body");
+        for (answer, says) in [
+            (Got::Json(Arc::new(serde_json::Value::Null)), "saved"),
+            (Got::Failed("HTTP 502".into()), "502"),
+        ] {
+            write(&mut f, At::Title, &format!("title before {says}"));
+            assert!(argv_sent(&mut f).is_some());
+            crate::gh::probe::land(|_, _, _| answer.clone());
+            f.tick();
+            assert!(f.footer().contains(says), "{}", f.footer());
+            // Opened and left as it was is not a change.
+            let body = f.body.clone();
+            write(&mut f, At::Body, &body);
+            assert!(f.footer().contains(says), "{}", f.footer());
+            write(&mut f, At::Body, &format!("body after {says}"));
+            assert!(!f.footer().contains(says), "{}", f.footer());
+            assert!(!pane(&mut f).contains("updated"));
+        }
+    }
+
+    fn write_base(f: &mut PrForm, text: &str) {
+        assert!(matches!(f.on_action(Action::Activate, 1), Flow::Ask { .. }));
+        f.answered(Some(text.into()));
+    }
+
+    /// What this clone takes for the default is from when it was cloned. gh asks
+    /// GitHub, as long as it is not told.
+    #[test]
+    fn the_base_is_githubs_to_say_until_one_is_picked() {
+        let writes = Writes::default();
+        let mut f = creating(&writes);
+        assert_eq!(f.rows()[1].detail.as_deref(), Some(DEFAULT_BASE));
+        write(&mut f, At::Title, "t");
+        let sent = argv_sent(&mut f).expect("sent");
+        assert!(!sent.iter().any(|a| a == "--base"), "{sent:?}");
+        f.running = None;
+        for (typed, base) in [("next", Some("next")), ("", None)] {
+            write_base(&mut f, typed);
+            let argv = f.command_argv().expect("complete").0;
+            let at = argv.iter().position(|a| a == "--base");
+            assert_eq!(at.map(|i| argv[i + 1].as_str()), base);
+        }
     }
 }

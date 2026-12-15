@@ -17,7 +17,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   requests: filters in a sidebar, the list beside it), `secrets`, `envs`
   (environments, and the reviewer picker), `rules` (the rulesets that apply to a
   branch, read-only), `menu` (a row's actions — the design's three-dots), `merge` (merging
-  one pull request), `pr_form` (writing or editing one), `viewer` (a diff, a log or a README,
+  one pull request), `pr_form` (writing or editing one), `drafts` (what was typed and not sent yet), `viewer` (a diff, a log or a README,
   full width), `charts` (About's donut and sparklines),
   `user` (the user level — the root, and its Account and Keys tabs), `readme` (a
   README in a pane, About's and the profile's), `orgs`
@@ -311,14 +311,28 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   still takes the real terminal is `gh auth refresh`. Where a tool only REPORTS
   afterwards, the menu asks first, and a destructive item always does.
 
-  *What was typed is kept until GitHub has it.* A comment survives a wrong key at
-  the `y` and a send that failed.
+  *What was typed is kept until GitHub has it*, by the screen underneath, in `drafts`. A
+  comment survives a wrong key at the `y`, a send that failed, and the menu being closed:
+  `esc` and `-` are the app's and close a screen without asking it, so the `esc` that
+  the prompt says will cancel also took an hour of writing with it. The form opened again
+  while its command is still out goes on from there, and does not send it twice. `u` in
+  the form, after a `y`, is how to be rid of what was typed; in a menu, saving it empty.
 
 - **A pull request edit sends only the fields that were changed.** The body
   arrives after the form opens, or does not. Sending everything the form held
   replaced a description with nothing when it was saved first. The form also asks
   again each time it opens, since what the fetcher remembers is from before the
-  last save.
+  last save. A diff does too: approving from the one that was remembered approved
+  a push nobody had read.
+
+- **A new pull request names a base only once somebody picked one.** The clone's
+  `origin/HEAD` can be missing, and stays where it was when the default branch moves, so
+  a `--base` made from it aimed at the old one. Without the flag gh asks GitHub.
+
+- **A jump to a pull request that is not listed asks again before it gives up.**
+  Branches reads its own list, so it can name one this tab was read too early for. Until
+  the answer is in, nothing is listed: the cursor would be on somebody else's, and `enter`
+  opens what it is on.
 
 - **A long command WRAPS in the menu pane; it does not get truncated.**
   `argv.join(" ")` was fine while every item was `gh pr merge 86 --repo x`. An

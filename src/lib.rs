@@ -29,6 +29,7 @@
 pub mod about;
 pub mod branches;
 pub mod charts;
+pub(crate) mod drafts;
 pub mod envs;
 pub mod gh;
 pub mod index;
