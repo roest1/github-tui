@@ -112,7 +112,9 @@ impl Screen for RepoHost {
     fn tick(&mut self) -> Tick {
         if self.jump.take_switch() {
             let _ = self.switch_to_prs();
-            return Tick::Changed;
+            // Not `Changed`: that leaves the cursor at the branch's position,
+            // which is some other pull request's row here.
+            return Tick::Retarget;
         }
         self.host.tick()
     }
@@ -868,5 +870,48 @@ mod tests {
         let l = 0;
         let i = r.repos.iter().position(|x| x.dir == "quant").unwrap();
         assert_eq!(r.repo_detail(l, i), "repos");
+    }
+
+    /// A menu's "Go to PR" closes the menu before anything here is told, so the
+    /// tab is switched from `tick`. The cursor stayed at the branch's position:
+    /// asked for #208, it was on #214, and `enter` opened that one's menu.
+    #[test]
+    fn a_jump_from_a_menu_moves_the_cursor_and_not_only_the_tab() {
+        struct Tab(usize);
+        impl Screen for Tab {
+            fn title(&self) -> String {
+                String::new()
+            }
+            fn rows(&mut self) -> Vec<Row> {
+                (0..9).map(|i| Row::leaf(i.to_string())).collect()
+            }
+            fn footer(&self) -> String {
+                String::new()
+            }
+            fn pane(&mut self, _: usize, _: u16, _: u16) -> Pane {
+                Pane::default()
+            }
+            fn initial_sel(&self) -> usize {
+                self.0
+            }
+            fn on_action(&mut self, action: Action, _: usize) -> Flow {
+                match action {
+                    Action::Key('\0') => Flow::Retarget,
+                    _ => Flow::Continue,
+                }
+            }
+        }
+        let tab = |at| ("T".to_string(), Box::new(Tab(at)) as Box<dyn Screen>);
+        let mut repo = RepoHost {
+            host: tui_core::Host::new(None, vec![tab(0), tab(1), tab(7)]),
+            jump: PrJump::default(),
+            about_entered: Arc::default(),
+        };
+        repo.on_action(Action::NextTab, 0);
+        repo.focus(4);
+        repo.jump.to(208);
+        assert!(matches!(repo.tick(), Tick::Retarget));
+        assert_eq!(repo.tabs().map(|t| t.active), Some(TAB_PRS));
+        assert_eq!(repo.initial_sel(), 7);
     }
 }

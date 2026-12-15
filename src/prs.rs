@@ -499,7 +499,9 @@ impl Prs {
         self.fetch.request(self.req());
     }
 
-    fn sync(&mut self) {
+    /// Read whatever has landed. True when that is the pull request another tab
+    /// asked for, so the cursor has to go to it.
+    fn sync(&mut self) -> bool {
         self.refreshing = false;
         match self.fetch.get(&self.req()) {
             Some(Got::Json(v)) => match Vec::<Pr>::deserialize(v.as_ref()) {
@@ -521,7 +523,7 @@ impl Prs {
             _ => {}
         }
         self.apply();
-        self.apply_jump();
+        self.apply_jump()
     }
 
     /// Fill the user and label dropdowns from the pull requests themselves.
@@ -1064,8 +1066,11 @@ impl Screen for Prs {
             return Tick::Changed;
         }
         if self.fetch.landed(&mut self.epoch_seen) {
-            self.sync();
-            return Tick::Changed;
+            return if self.sync() {
+                Tick::Retarget
+            } else {
+                Tick::Changed
+            };
         }
         self.fetch.waiting()
     }

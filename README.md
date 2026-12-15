@@ -5,7 +5,7 @@
 ![github-tui walkthrough: repo list, branches, about, pull requests, failing workflow run and account](docs/media/demo.gif)
 
 - **The repo list reads the disk, not the API**, so it opens instantly and works offline. Set `GITHUB_DIR` if your clones live elsewhere.
-- **Enter on a repo opens six tabs:** about, branches, pull requests, workflow runs, secrets and environments. A failing run opens with the failing step's log in the pane, and a run still going refreshes until it stops.
+- **Enter on a repo opens its tabs:** about, branches, pull requests, workflow runs, and settings with its secrets and environments. A failing run opens with the failing step's log in the pane, and a run still going refreshes until it stops.
 - **About has the README beside the facts**, drawn close to how github.com shows it: headings in their sizes, and pictures from the clone. That takes Neovim 0.12 or later and a terminal with sixel or kitty graphics, such as WezTerm. Your own Neovim is used if it has [scaled_markdown.nvim](https://github.com/ETieppo/scaled_markdown.nvim). If not, the plugin is downloaded once, to a folder of its own, and your settings are left alone. Without Neovim the README is plain text. `v` opens it full screen.
 - **Account is your GitHub profile:** name, bio, links and achievements beside your profile README, then what your token may do.
 - **`hjkl` everywhere**, `/` to filter any list, and `enter` on a row for its actions.

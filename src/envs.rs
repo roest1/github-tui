@@ -531,7 +531,7 @@ impl Envs {
     /// Why nothing opens from the list just now, when a write has happened
     /// that it has not caught up with.
     fn behind(&self) -> Option<String> {
-        (self.seen != self.writes.count() || self.reread.busy()).then(|| {
+        (self.writes.busy() || self.seen != self.writes.count() || self.reread.busy()).then(|| {
             "re-reading the environments \u{2014} nothing opens until they are back".to_string()
         })
     }
@@ -1036,20 +1036,25 @@ fn env_menu(repo: &str, e: &Env, fetch: &Arc<Fetcher>, writes: &Writes) -> (Menu
         }),
     ));
     let secret_row = items.len();
-    // Not a `confirm()`: gh stops and asks for the value, which is both the
-    // prompt and the way out.
-    items.push(Item::new(
-        "Set a secret here",
-        "gh secret set --env (in-TUI)",
-        Act::PromptSecret {
-            label: format!("name of the new {} secret", e.name),
-            argv: ["gh", "secret", "set", "{}"]
-                .into_iter()
-                .map(String::from)
-                .chain(scope_args(repo, Some(&e.name)))
-                .collect(),
-        },
-    ));
+    items.push(
+        Item::new(
+            "Set a secret here",
+            "gh secret set --env (in-TUI)",
+            Act::PromptSecret {
+                label: format!("name of the new {} secret", e.name),
+                argv: ["gh", "secret", "set", "{}"]
+                    .into_iter()
+                    .map(String::from)
+                    .chain(scope_args(repo, Some(&e.name)))
+                    .collect(),
+            },
+        )
+        .confirm()
+        .note(&[
+            "A name already in this environment has its value",
+            "replaced, and the old one cannot be read back.",
+        ]),
+    );
     items.push(
         Item::new(
             "Delete environment",
@@ -1179,7 +1184,7 @@ impl EnvMenu {
     /// arrives before the tick that would notice is still refused.
     fn current(&self) -> bool {
         self.lost.is_none()
-            && !self.menu.is_running()
+            && !self.writes.busy()
             && !self.reread.busy()
             && self.seen == self.writes.count()
     }
@@ -1190,7 +1195,9 @@ impl EnvMenu {
             Ok(env) => {
                 let (menu, secret_row) = env_menu(&self.repo, &env, &self.fetch, &self.writes);
                 self.name = env.name;
-                self.menu = menu;
+                // Said by the menu that ran it, which this one replaces.
+                let ran = std::mem::replace(&mut self.menu, menu);
+                self.menu.inherit(ran);
                 self.secret_row = Some(secret_row);
                 self.menu.focus(self.sel);
                 self.lost = None;
@@ -1240,7 +1247,10 @@ impl Screen for EnvMenu {
         }
         if changed {
             Tick::Changed
-        } else if self.reread.busy() || matches!(menu_tick, Tick::Wake(_) | Tick::Busy) {
+        } else if self.reread.busy()
+            || self.writes.busy()
+            || matches!(menu_tick, Tick::Wake(_) | Tick::Busy)
+        {
             Tick::Wake(IN_FLIGHT)
         } else {
             Tick::Idle
@@ -1550,7 +1560,7 @@ impl Reviewers {
         if let Some(why) = &self.lost {
             return Some(why.clone());
         }
-        (self.seen != self.writes.count() || self.reread.busy()).then(|| {
+        (self.writes.busy() || self.seen != self.writes.count() || self.reread.busy()).then(|| {
             format!(
                 "reading {} back \u{2014} the set is sent once it is here",
                 self.env
@@ -2583,6 +2593,12 @@ mod tests {
             "a good name opens masked value input in-TUI"
         );
         assert!(matches!(m.answered(Some("s3cr3t".into())), Flow::Dirty));
+        // It may replace one, which this menu cannot know, so it is asked about.
+        assert!(crate::gh::probe::commands().is_empty());
+        let shown = m.pane(2, 80, 40).lines.join("\n");
+        assert!(shown.contains("6 characters"), "{shown}");
+        assert!(!shown.contains("s3cr3t"), "{shown}");
+        assert!(matches!(m.on_action(Action::Key('y'), 2), Flow::Dirty));
         let argv = finish_in_tui(&mut m);
         assert_eq!(
             argv,
@@ -2605,8 +2621,7 @@ mod tests {
 
     /// Over every item of every menu this file builds: a command names the
     /// repository, so it does not matter where `github` was started, and one
-    /// that changes something asks first. `gh secret set` is the exception by
-    /// design -- it stops for the value, which is the prompt and the way out.
+    /// that changes something asks first.
     #[test]
     fn every_menu_item_names_the_repo_and_asks_before_it_changes_anything() {
         let all = envs();
@@ -2772,5 +2787,70 @@ mod tests {
             // Ticking is still only ticking.
             assert!(matches!(p.on_action(Action::Key(' '), 1), Flow::Dirty));
         }
+    }
+
+    /// `-` closes a menu without asking it, so one left while its command was
+    /// running never counted it. The list then opened the environment as it had
+    /// been, and a second change sent the old wait timer back.
+    #[test]
+    fn a_menu_left_mid_write_still_has_the_list_read_again() {
+        let mut screen = listed();
+        let Flow::Push(mut menu) = screen.on_action(Action::Activate, 0) else {
+            panic!("no menu")
+        };
+        crate::gh::probe::commands();
+        menu.on_action(Action::Activate, 0);
+        menu.answered(Some("5".into()));
+        menu.on_action(Action::Key('y'), 0);
+        let sent = crate::gh::probe::commands();
+        assert!(sent[0].0.iter().any(|a| a == "wait_timer=5"), "{sent:?}");
+        drop(menu);
+        let refuses =
+            |screen: &mut Envs| !matches!(screen.on_action(Action::Activate, 0), Flow::Push(_));
+        assert!(refuses(&mut screen), "opened with the write still out");
+        assert!(matches!(screen.tick(), Tick::Wake(_)), "not waiting for it");
+        crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(serde_json::Value::Null)));
+        assert!(refuses(&mut screen), "opened before it was read again");
+        screen.tick();
+        assert!(refuses(&mut screen), "opened before the answer was in");
+    }
+
+    /// The same one screen down: the picker's menu, left while it ran, over the
+    /// environment's own menu.
+    #[test]
+    fn a_write_still_out_holds_every_screen_that_shares_the_count() {
+        let mut m = menu_of("production");
+        let p = Reviewers::new(REPO, &envs()[0], Arc::clone(&m.fetch), m.writes.clone());
+        let mut apply = p.apply_menu();
+        crate::gh::probe::commands();
+        apply.on_action(Action::Activate, 0);
+        apply.on_action(Action::Key('y'), 0);
+        assert!(!crate::gh::probe::commands().is_empty());
+        drop(apply);
+        assert!(p.behind().is_some());
+        m.tick();
+        assert!(!m.current());
+    }
+
+    /// A PUT whose connection dropped may have been applied. It is read back
+    /// like one that worked, and why it failed is still said after that.
+    #[test]
+    fn a_failed_put_is_read_back_and_still_says_why() {
+        let mut m = menu_of("production");
+        let before = m.fetch.get(&envs_req(REPO)).expect("the list was seeded");
+        crate::gh::probe::commands();
+        m.on_action(Action::Activate, 0);
+        m.answered(Some("5".into()));
+        m.on_action(Action::Key('y'), 0);
+        crate::gh::probe::land(|_, _, _| Got::Failed("connection reset".into()));
+        m.tick();
+        assert!(!m.current(), "treated as if nothing had been written");
+        for _ in 0..6 {
+            crate::gh::probe::land(|_, _, _| before.clone());
+            m.tick();
+        }
+        assert!(m.current(), "never read back");
+        let shown = m.pane(0, 80, 40).lines.join("\n");
+        assert!(shown.contains("connection reset"), "{shown}");
     }
 }

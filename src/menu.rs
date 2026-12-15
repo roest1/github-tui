@@ -19,32 +19,42 @@
 //! opens thirteen actions, `enter` on a branch row opens seven -- so this is
 //! the shape being ported, not a new idea.
 //!
-//! ## Why most items are `Flow::Detach`
+//! ## Where a command runs
 //!
-//! Because `gh` and `git` are already interactive. `gh pr create` prompts for a
-//! title and body; `gh pr edit` prompts for what to change; `git push --delete`
-//! prints what it did and fails loudly. Handing them the real terminal gets
-//! text entry, confirmation and error reporting for free, in the words the
-//! tools themselves use -- so "full functionality" does NOT wait on a text
-//! input widget in `tui-core`. That was the surprise of building this.
+//! Off the main thread, with this screen still drawn (`Fetcher::send`), and what
+//! it answered is said in the pane. A menu with no `Fetcher`, or an item that
+//! `detaches`, hands it the real terminal instead: `gh auth refresh` prints a
+//! code and waits for a browser, which is the one thing that still needs it.
+//! What a command needs to be told is asked here first, in a footer field or
+//! the text box, because a command with no terminal cannot ask.
 //!
 //! ## How the screen underneath finds out
 //!
 //! It cannot ask: a pushed screen is gone by the time the one under it is
 //! looked at again. So a screen that wants to know hands its menus a `Writes`
-//! -- a shared count -- with `Menu::marks`, and the menu adds one each time
-//! it hands a command to the terminal. Looking at a menu and closing it adds
+//! -- a shared count -- with `Menu::marks`. A command is handed to it on the way
+//! out, and is counted once it lands, whoever is looking by then: `-` leaves a
+//! menu whose command is still running. Looking at a menu and closing it adds
 //! nothing, so nothing is fetched again for it.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
 
-use crate::gh::{Fetcher, Got, Req, Secret, IN_FLIGHT};
+use crate::gh::{headline, Fetcher, Got, Req, Secret, IN_FLIGHT};
 use crate::paint::{BOLD, DIM, GRN, GRY, OFF, ORG, RED};
+
+/// One frame of "still going", from how long it has been. It is only ever in a
+/// footer, which is drawn again on every wake: a pane is cleared to be drawn
+/// again, and ten times a second that is a flicker. See `Merge::tick`.
+pub(crate) fn spinner(started: Instant) -> &'static str {
+    let step = started.elapsed().as_millis() / SPINNER_EVERY.as_millis();
+    SPINNER[step as usize % SPINNER.len()]
+}
 
 const SPINNER: [&str; 10] = [
     "\u{280b}", "\u{2819}", "\u{2839}", "\u{2838}", "\u{283c}", "\u{2834}", "\u{2826}", "\u{2827}",
@@ -60,16 +70,50 @@ const SPINNER_EVERY: Duration = IN_FLIGHT;
 /// picker do -- and each has its own copy to throw away: a flag the first of
 /// them cleared would leave the others acting on theirs. Each remembers the
 /// count it last re-read at.
+///
+/// A command is counted when it LANDS, worked or not: one that failed may have
+/// done half of what it was sent for, and a connection that dropped says nothing
+/// about what arrived before it did. The commands still out are kept here and
+/// not in the menu that sent them, because `-` closes a menu without asking it.
+/// Counted by the menu, a command left running was never counted at all, and the
+/// next one was composed from what GitHub said before it.
 #[derive(Clone, Default)]
-pub struct Writes(Rc<Cell<u64>>);
+pub struct Writes(Rc<Wrote>);
+
+#[derive(Default)]
+struct Wrote {
+    count: Cell<u64>,
+    /// Sent and not answered yet, with where the answer will be.
+    out: RefCell<Vec<(Arc<Fetcher>, Req)>>,
+}
 
 impl Writes {
     pub(crate) fn mark(&self) {
-        self.0.set(self.0.get() + 1);
+        self.0.count.set(self.0.count.get() + 1);
+    }
+
+    /// Send a command that changes something, to be counted when it lands.
+    pub(crate) fn send(&self, fetch: &Arc<Fetcher>, req: Req) {
+        fetch.send(req.clone());
+        self.0.out.borrow_mut().push((Arc::clone(fetch), req));
     }
 
     pub(crate) fn count(&self) -> u64 {
-        self.0.get()
+        let mut landed = 0;
+        self.0.out.borrow_mut().retain(|(fetch, req)| {
+            let out = matches!(fetch.get(req), None | Some(Got::Pending));
+            landed += u64::from(!out);
+            out
+        });
+        self.0.count.set(self.0.count.get() + landed);
+        self.0.count.get()
+    }
+
+    /// Is a command still out? What was read before it is about to be wrong,
+    /// and nothing may be composed from it.
+    pub(crate) fn busy(&self) -> bool {
+        self.count();
+        !self.0.out.borrow().is_empty()
     }
 
     /// Has anything been written since `seen`? Catches `seen` up, so the
@@ -168,14 +212,14 @@ pub struct Item {
     /// `enter` from a menu row, which is not a price anyone agreed to.
     ///
     /// Reporting is not confirming. Where the tool genuinely does ask -- `gh
-    /// pr create` stopping for a title, `gh auth refresh` printing a code and
-    /// waiting -- this stays false, and there is still only one prompt.
+    /// auth refresh` printing a code and waiting -- this stays false, and there
+    /// is still only one prompt.
     pub asks: bool,
     /// Run the command from inside this directory, where it would otherwise
     /// run wherever `github` happened to be started. See `Item::in_dir`.
     pub dir: Option<std::path::PathBuf>,
     /// True only for commands that still require an interactive terminal or
-    /// external pager (`gh pr diff`, `gh pr create`, `gh secret set`).
+    /// external pager: `gh auth refresh`.
     pub detach: bool,
     pub act: Act,
 }
@@ -286,13 +330,22 @@ pub(crate) fn wrap_argv(argv: &[String], width: usize) -> Vec<String> {
     out
 }
 
+/// What may be said about a secret about to be sent: how long it is, which is
+/// how a paste that was cut short is noticed while there is still time.
+pub(crate) fn typed(secret: &Secret) -> String {
+    let n = secret.chars();
+    format!(
+        "with the hidden value on stdin \u{b7} {n} character{}",
+        if n == 1 { "" } else { "s" }
+    )
+}
+
 struct Running {
     item: usize,
     label: String,
     argv: Vec<String>,
     req: Req,
     started: Instant,
-    spin_frame: usize,
 }
 
 enum Outcome {
@@ -306,6 +359,14 @@ enum Outcome {
         label: String,
         why: String,
     },
+}
+
+/// A command waiting on its `y`.
+struct Pending {
+    item: usize,
+    argv: Vec<String>,
+    /// What goes to its stdin. Held here and nowhere that is drawn.
+    secret: Option<Secret>,
 }
 
 enum MenuAsk {
@@ -331,7 +392,11 @@ pub struct Menu {
     /// An item waiting on a `y`, with the command already resolved -- so the
     /// prompt can show exactly what is about to run, including whatever was
     /// typed into a field a moment ago.
-    pending: Option<(usize, Vec<String>)>,
+    pending: Option<Pending>,
+    /// What was typed into an `Act::Edit` whose command has not worked yet, by
+    /// item. A comment written over ten minutes went with one wrong key at the
+    /// `y`, or with the network.
+    drafts: HashMap<usize, String>,
     /// An in-TUI command currently executing off the main thread.
     running: Option<Running>,
     /// Result of the most recent in-TUI command.
@@ -352,6 +417,7 @@ impl Menu {
             marks: None,
             asking: None,
             pending: None,
+            drafts: HashMap::new(),
             running: None,
             outcome: None,
             status: String::new(),
@@ -378,6 +444,7 @@ impl Menu {
     }
 
     /// Whether an in-TUI command is currently running off the main thread.
+    #[cfg(test)]
     pub(crate) fn is_running(&self) -> bool {
         self.running.is_some()
     }
@@ -387,72 +454,70 @@ impl Menu {
         self.fetch.is_some() && self.items.get(i).is_some_and(|it| !it.detach)
     }
 
-    /// Either run it, or ask first.
-    fn go(&mut self, i: usize, argv: Vec<String>) -> Flow {
-        if self.items.get(i).is_some_and(|it| it.asks) {
-            self.pending = Some((i, argv));
-            return Flow::Dirty;
-        }
-        self.run(i, argv)
+    /// Take over what the menu this one replaces had to say about the last
+    /// command. For a menu built again from what that command changed.
+    pub(crate) fn inherit(&mut self, mut old: Menu) {
+        let here = |label: &str| self.items.iter().position(|i| i.label == label);
+        self.outcome = old.outcome.take().map(|mut said| {
+            let (Outcome::Ok { item, label, .. } | Outcome::Err { item, label, .. }) = &mut said;
+            *item = here(label).unwrap_or(*item);
+            said
+        });
     }
 
-    /// Pipe a secret value via stdin to `argv` asynchronously inside the TUI.
-    fn run_secret(&mut self, i: usize, argv: Vec<String>, value: String) -> Flow {
-        let dir = self.items.get(i).and_then(|item| item.dir.clone());
-        let Some(fetch) = &self.fetch else {
+    /// Either run it, or ask first.
+    fn go(&mut self, item: usize, argv: Vec<String>, secret: Option<Secret>) -> Flow {
+        let ready = Pending { item, argv, secret };
+        if self.items.get(item).is_some_and(|it| it.asks) {
+            self.pending = Some(ready);
             return Flow::Dirty;
-        };
-        let label = self
-            .items
-            .get(i)
-            .map(|it| it.label.clone())
-            .unwrap_or_default();
-        let req = Req::ExecStdin {
-            argv: argv.clone(),
-            dir,
-            stdin: Secret::new(value),
-        };
-        self.outcome = None;
-        self.status.clear();
-        fetch.send(req.clone());
-        self.running = Some(Running {
-            item: i,
-            label,
-            argv,
-            req,
-            started: Instant::now(),
-            spin_frame: 0,
-        });
-        Flow::Dirty
+        }
+        self.run(ready)
     }
 
     /// Execute the command: asynchronously in-TUI when possible, or via
-    /// `Flow::Detach` for the remaining interactive prompts / pagers.
-    fn run(&mut self, i: usize, argv: Vec<String>) -> Flow {
-        let dir = self.items.get(i).and_then(|item| item.dir.clone());
-        if self.runs_in_tui(i) {
+    /// `Flow::Detach` for what still needs the terminal.
+    fn run(&mut self, ready: Pending) -> Flow {
+        let Pending { item, argv, secret } = ready;
+        let dir = self.items.get(item).and_then(|it| it.dir.clone());
+        if self.runs_in_tui(item) || secret.is_some() {
             let Some(fetch) = &self.fetch else {
                 return Flow::Dirty;
             };
             let label = self
                 .items
-                .get(i)
+                .get(item)
                 .map(|it| it.label.clone())
                 .unwrap_or_default();
-            let req = Req::Exec {
-                argv: argv.clone(),
-                dir,
+            let req = match secret {
+                Some(stdin) => Req::ExecStdin {
+                    argv: argv.clone(),
+                    dir,
+                    stdin,
+                },
+                None => Req::Exec {
+                    argv: argv.clone(),
+                    dir,
+                },
             };
+            // Left and opened again, this menu does not know its command is
+            // still out. Sent now it would be dropped and called done.
+            if fetch.flying(&req) {
+                self.status = "that is still running from before".into();
+                return Flow::Dirty;
+            }
             self.outcome = None;
             self.status.clear();
-            fetch.send(req.clone());
+            match &self.marks {
+                Some(writes) => writes.send(fetch, req.clone()),
+                None => fetch.send(req.clone()),
+            }
             self.running = Some(Running {
-                item: i,
+                item,
                 label,
                 argv,
                 req,
                 started: Instant::now(),
-                spin_frame: 0,
             });
             return Flow::Dirty;
         }
@@ -487,16 +552,14 @@ impl Screen for Menu {
             return Tick::Idle;
         };
         let _ = fetch.landed(&mut self.epoch_seen);
-        let Some(run) = self.running.as_mut() else {
+        let Some(run) = self.running.as_ref() else {
             return Tick::Idle;
         };
         match fetch.get(&run.req) {
             Some(Got::Json(v)) => {
                 let output = v.as_str().map(str::to_string);
                 let finished = self.running.take().unwrap();
-                if let Some(writes) = &self.marks {
-                    writes.mark();
-                }
+                self.drafts.remove(&finished.item);
                 self.outcome = Some(Outcome::Ok {
                     item: finished.item,
                     label: finished.label,
@@ -521,15 +584,6 @@ impl Screen for Menu {
                     why: crate::runs::denied(&d),
                 });
                 Tick::Changed
-            }
-            Some(Got::Pending) | None => {
-                let step = (run.started.elapsed().as_millis() / SPINNER_EVERY.as_millis()) as usize;
-                if step != run.spin_frame {
-                    run.spin_frame = step;
-                    Tick::Changed
-                } else {
-                    Tick::Wake(SPINNER_EVERY)
-                }
             }
             _ => Tick::Wake(SPINNER_EVERY),
         }
@@ -557,7 +611,7 @@ impl Screen for Menu {
             .running
             .as_ref()
             .map(|r| r.item)
-            .or_else(|| self.pending.as_ref().map(|(i, _)| *i))
+            .or_else(|| self.pending.as_ref().map(|p| p.item))
             .unwrap_or(sel);
         let Some(item) = self.items.get(about) else {
             return Pane { image: None, lines };
@@ -572,8 +626,7 @@ impl Screen for Menu {
         lines.push(format!("{GRY}{}{OFF}", self.subject));
         lines.push(crate::paint::rule(cols));
         if let Some(run) = &self.running {
-            let spin = SPINNER[run.spin_frame % SPINNER.len()];
-            lines.push(format!("{ORG}{spin} Running in github-tui\u{2026}{OFF}"));
+            lines.push(format!("{ORG}Running in github-tui\u{2026}{OFF}"));
             lines.push(String::new());
             for line in wrap_argv(&run.argv, wide) {
                 lines.push(format!("  {DIM}{line}{OFF}"));
@@ -581,11 +634,14 @@ impl Screen for Menu {
             lines.extend(inside);
             return Pane { image: None, lines };
         }
-        if let Some((_, argv)) = &self.pending {
+        if let Some(Pending { argv, secret, .. }) = &self.pending {
             lines.push(format!("{ORG}About to run:{OFF}"));
             lines.push(String::new());
             for line in wrap_argv(argv, wide) {
                 lines.push(format!("  {BOLD}{line}{OFF}"));
+            }
+            if let Some(secret) = secret {
+                lines.push(format!("  {GRY}{}{OFF}", typed(secret)));
             }
             lines.extend(inside.clone());
             lines.push(String::new());
@@ -619,7 +675,7 @@ impl Screen for Menu {
                     why,
                 } if *idx == about => {
                     lines.push(format!("{RED}\u{2717} {label} failed{OFF}"));
-                    for line in crate::about::wrap(why, wide) {
+                    for line in why.lines().flat_map(|l| crate::about::wrap(l, wide)) {
                         lines.push(format!("  {RED}{line}{OFF}"));
                     }
                     lines.push(String::new());
@@ -633,6 +689,12 @@ impl Screen for Menu {
         }
         lines.extend(item.note.iter().cloned());
         if !item.note.is_empty() {
+            lines.push(String::new());
+        }
+        if self.drafts.contains_key(&about) {
+            lines.push(format!(
+                "{ORG}What you wrote is kept: enter opens it again.{OFF}"
+            ));
             lines.push(String::new());
         }
         let in_tui = self.runs_in_tui(about);
@@ -714,9 +776,9 @@ impl Screen for Menu {
         // `y` acts; everything else withdraws. Safe by construction rather
         // than by bookkeeping -- a stale prompt cannot turn a later keystroke
         // into a delete, because the later keystroke is not a `y`.
-        if let Some((i, argv)) = self.pending.take() {
+        if let Some(ready) = self.pending.take() {
             return match action {
-                Action::Key('y') | Action::Key('Y') => self.run(i, argv),
+                Action::Key('y') | Action::Key('Y') => self.run(ready),
                 _ => Flow::Dirty,
             };
         }
@@ -732,7 +794,7 @@ impl Screen for Menu {
         match &mut item.act {
             Act::Run(argv) => {
                 let argv = argv.clone();
-                self.go(sel, argv)
+                self.go(sel, argv, None)
             }
             Act::Browse(url) => {
                 let url = url.clone();
@@ -757,8 +819,8 @@ impl Screen for Menu {
                 max_len,
                 ..
             } => {
-                let (title, initial, multiline, max_len) =
-                    (title.clone(), initial.clone(), *multiline, *max_len);
+                let initial = self.drafts.get(&sel).unwrap_or(initial).clone();
+                let (title, multiline, max_len) = (title.clone(), *multiline, *max_len);
                 self.asking = Some(MenuAsk::Item(sel));
                 Flow::Edit {
                     title,
@@ -801,7 +863,7 @@ impl Screen for Menu {
                 let Some(val) = text.filter(|t| !t.is_empty()) else {
                     return Flow::Dirty;
                 };
-                return self.run_secret(item, argv, val);
+                return self.go(item, argv, Some(Secret::new(val)));
             }
         };
         if let Some(Act::Secret { argv, .. }) = self.items.get(i).map(|it| &it.act) {
@@ -809,7 +871,7 @@ impl Screen for Menu {
                 return Flow::Dirty;
             };
             let argv = argv.clone();
-            return self.run_secret(i, argv, val);
+            return self.go(i, argv, Some(Secret::new(val)));
         }
         // Abandoned, or typed nothing. An empty answer is a cancel rather than
         // a command run with an empty argument -- `--delete ""` is not
@@ -837,15 +899,18 @@ impl Screen for Menu {
             _ => return Flow::Continue,
         };
         let filled: Vec<String> = argv.iter().map(|a| a.replace("{}", text.trim())).collect();
+        if matches!(self.items.get(i).map(|it| &it.act), Some(Act::Edit { .. })) {
+            self.drafts.insert(i, text);
+        }
         // The confirm comes AFTER the field, so what it shows is the command
         // that will actually run, with the name just typed in it. Asking first
         // would be confirming a template.
-        self.go(i, filled)
+        self.go(i, filled, None)
     }
 
     fn footer(&self) -> String {
         if let Some(run) = &self.running {
-            let spin = SPINNER[run.spin_frame % SPINNER.len()];
+            let spin = spinner(run.started);
             return format!("{spin} running {}\u{2026}", run.label);
         }
         if self.pending.is_some() {
@@ -860,7 +925,7 @@ impl Screen for Menu {
                     return format!("\u{2713} {label} done \u{b7} - back");
                 }
                 Outcome::Err { label, why, .. } => {
-                    return format!("\u{2717} {label}: {why}");
+                    return format!("\u{2717} {label}: {}", headline(why));
                 }
             }
         }
@@ -925,8 +990,8 @@ pub(crate) mod check {
         /// It changes nothing.
         Reads,
         /// It changes something, and gh stops and asks for itself before it
-        /// does: a title, a comment's body, a secret's value. A second prompt
-        /// in front of that is one too many.
+        /// does: a title, a comment's body. A second prompt in front of that is
+        /// one too many.
         GhAsks,
         /// Everything else, which is the safe way round for a rule about
         /// deletes: the lists are of what need NOT ask, so a command added
@@ -938,7 +1003,6 @@ pub(crate) mod check {
         let words: Vec<&str> = argv.iter().map(String::as_str).collect();
         match words.as_slice() {
             ["gh", "pr", "view" | "diff", ..] | ["gh", "browse", ..] => Kind::Reads,
-            ["gh", "secret", "set", ..] => Kind::GhAsks,
             ["gh", "pr", "create", rest @ ..] if !rest.contains(&"--title") => Kind::GhAsks,
             ["gh", "pr", "comment", rest @ ..] if !rest.contains(&"--body") => Kind::GhAsks,
             // With no flag saying what to change, gh asks what to edit.
@@ -1006,7 +1070,8 @@ mod tests {
 
         assert!(check::asks_first(false, &v(&["gh", "pr", "view", "7"])));
         assert!(check::asks_first(false, &v(&["gh", "pr", "edit", "7"])));
-        assert!(check::asks_first(false, &v(&["gh", "secret", "set", "X"])));
+        // Its value is piped to it, so gh has nothing left to stop and ask.
+        assert!(!check::asks_first(false, &v(&["gh", "secret", "set", "X"])));
         for writes in [
             v(&["gh", "pr", "merge", "7"]),
             v(&["gh", "pr", "edit", "7", "--add-label", "x"]),
@@ -1401,5 +1466,116 @@ mod tests {
         assert!(matches!(m.on_action(Action::Activate, 0), Flow::Dirty));
         assert!(m.footer().contains("opened https://github.com/a/b"));
         crate::OPENED.with_borrow(|o| assert_eq!(o.as_slice(), ["https://github.com/a/b"]));
+    }
+
+    fn confirmed(act: Act) -> (Menu, Arc<Fetcher>, Writes) {
+        let fetch = Arc::new(Fetcher::new("roest1/dotfiles"));
+        let writes = Writes::default();
+        let m = Menu::new("selection", "3", vec![Item::new("Do", "", act).confirm()])
+            .with_fetch(&fetch)
+            .marks(&writes);
+        crate::gh::probe::commands();
+        (m, fetch, writes)
+    }
+
+    /// Two of three were closed before the third failed, so what is on show is
+    /// as out of date as if all three had been.
+    #[test]
+    fn a_command_that_failed_is_counted_as_a_write() {
+        let (mut m, _, writes) = confirmed(Act::Run(vec!["sh".into()]));
+        m.on_action(Action::Activate, 0);
+        m.on_action(Action::Key('y'), 0);
+        assert!(writes.busy());
+        assert_eq!(writes.count(), 0);
+        // A spinner is not news: `Changed` clears the screen each time.
+        std::thread::sleep(SPINNER_EVERY + Duration::from_millis(20));
+        assert!(matches!(m.tick(), Tick::Wake(_)));
+        crate::gh::probe::land(|_, _, _| Got::Failed("to x\nerror: second of three".into()));
+        m.tick();
+        assert!(!writes.busy());
+        assert_eq!(writes.count(), 1);
+        // The footer has room for one line, so it is the one that says why.
+        assert!(
+            m.footer().ends_with("error: second of three"),
+            "{}",
+            m.footer()
+        );
+    }
+
+    /// Opened again while the command it was left running is still out, a menu
+    /// must not send it a second time: the fetcher drops that one, and the first
+    /// one's answer would be read as its own.
+    #[test]
+    fn the_same_command_is_not_sent_over_one_still_out() {
+        let (mut m, fetch, _) = confirmed(Act::Run(vec!["sh".into()]));
+        fetch.send(Req::Exec {
+            argv: vec!["sh".into()],
+            dir: None,
+        });
+        m.on_action(Action::Activate, 0);
+        m.on_action(Action::Key('y'), 0);
+        assert!(!m.is_running());
+        assert!(m.footer().contains("still running"), "{}", m.footer());
+    }
+
+    /// A secret's value is asked about like any other write, and is in none of
+    /// what is drawn, sent as arguments, or printed for debugging.
+    #[test]
+    fn a_secret_waits_for_y_and_is_never_shown() {
+        let (mut m, _, _) = confirmed(Act::Secret {
+            title: "Value for X".into(),
+            argv: vec!["gh".into(), "secret".into(), "set".into(), "X".into()],
+        });
+        let value = "hunter2-hunter2";
+        for key in ['n', 'y'] {
+            assert!(matches!(
+                m.on_action(Action::Activate, 0),
+                Flow::Edit { masked: true, .. }
+            ));
+            m.answered(Some(value.into()));
+            assert!(crate::gh::probe::commands().is_empty(), "sent with no y");
+            let shown = m.pane(0, 80, 40).lines.join("\n") + &m.footer();
+            assert!(shown.contains("15 characters"), "{shown}");
+            assert!(!shown.contains("hunter2"), "{shown}");
+            m.on_action(Action::Key(key), 0);
+        }
+        let sent = crate::gh::probe::commands();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(!format!("{sent:?}").contains("hunter2"));
+        let run = m.running.as_ref().expect("running");
+        assert!(!format!("{:?}", run.req).contains("hunter2"));
+        assert!(!m.pane(0, 80, 40).lines.join("\n").contains("hunter2"));
+    }
+
+    /// A comment is kept until GitHub has it: past a wrong key at the `y`, and
+    /// past a send that failed.
+    #[test]
+    fn what_was_written_is_kept_until_it_is_sent() {
+        let (mut m, _, _) = confirmed(Act::Edit {
+            title: "Comment".into(),
+            initial: String::new(),
+            multiline: true,
+            max_len: None,
+            argv: vec!["gh".into(), "{}".into()],
+        });
+        let opens_on = |m: &mut Menu| match m.on_action(Action::Activate, 0) {
+            Flow::Edit { initial, .. } => initial,
+            _ => panic!("no text box"),
+        };
+        assert_eq!(opens_on(&mut m), "");
+        m.answered(Some("ten minutes\nof this".into()));
+        m.on_action(Action::Key('n'), 0);
+        assert!(m.pane(0, 80, 40).lines.join("\n").contains("is kept"));
+        assert_eq!(opens_on(&mut m), "ten minutes\nof this");
+        for (answer, left) in [
+            (Got::Failed("HTTP 502".into()), "again"),
+            (Got::Json(Arc::new(serde_json::Value::Null)), ""),
+        ] {
+            m.answered(Some("again".into()));
+            m.on_action(Action::Key('y'), 0);
+            crate::gh::probe::land(|_, _, _| answer.clone());
+            m.tick();
+            assert_eq!(opens_on(&mut m), left);
+        }
     }
 }

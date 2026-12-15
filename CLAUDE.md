@@ -16,7 +16,9 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   the one that is ours), `branches` (the full-width branch table), `prs` (pull
   requests: filters in a sidebar, the list beside it), `secrets`, `envs`
   (environments, and the reviewer picker), `rules` (the rulesets that apply to a
-  branch, read-only), `menu` (a row's actions — the design's three-dots),
+  branch, read-only), `menu` (a row's actions — the design's three-dots), `merge` (merging
+  one pull request), `pr_form` (writing or editing one), `viewer` (a diff, a log or a README,
+  full width), `charts` (About's donut and sparklines),
   `user` (the user level — the root, and its Account and Keys tabs), `readme` (a
   README in a pane, About's and the profile's), `orgs`
   (the org list and one org's three tabs), `index` (every clone under
@@ -69,18 +71,23 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
      error and empty shapes.
   2. *A menu item that writes asks first.* `menu::check` holds the one audit —
      what counts as a read, which verbs `gh` prompts for itself — and each
-     screen's structural test runs every item it can build through it.
+     screen's structural test runs every item it can build through it. Setting a
+     secret asks too, since its value is piped and `gh` no longer stops for it.
   3. *`l` only opens or moves on.* It never runs, pushes or closes.
   4. *No command depends on the working directory.* `--repo` on every `gh`,
      `-C` on every `git`, and `Item::in_dir` for the commands that have no flag
      for it.
-  5. *After a write, re-read.* A menu built with `.marks(&writes)` counts each
-     command it hands over, and the screen underneath re-asks when the count
-     has moved. Marking at OPEN refetched everything for a menu that was only
+  5. *After a write, re-read.* A menu built with `.marks(&writes)` hands each
+     command to `menu::Writes`, which counts it when it lands, worked or not, and
+     the screen underneath re-asks when the count has moved. The count belongs to
+     `Writes` and not to the menu because `-` closes a menu while its command
+     runs: a wait timer was set, the menu left, and the next change sent the old
+     one back. Marking at OPEN refetched everything for a menu that was only
      looked at.
   6. *The cursor follows the item.* When the screen's own action moves rows —
      a group closes, a dropdown is answered — it returns `Flow::Retarget` and
-     says where.
+     says where. With no key to answer, `Tick::Retarget`: "Go to PR #208" closes
+     its menu first, and landed on #214.
   7. *One tick.* `Fetcher::landed(&mut seen)` then `Fetcher::waiting()`. The
      order is load-bearing and lived in thirteen hand-written copies.
   8. *Failed is not loading and not empty.* `gh::Maybe` carries the third state
@@ -296,16 +303,22 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   else. The bash implementation already worked this way (thirteen actions on a
   PR row, seven on a branch), so this is the shape being ported.
 
-  **Most items are `Flow::Detach`, and that is the finding worth keeping.**
-  `gh pr create` prompts for a title and body on a tty; `gh pr edit` prompts for
-  what to change; `git push --delete` prints what it did and fails loudly on a
-  protected branch. Handing them the real terminal buys text entry,
-  confirmation and error reporting in the tools' own words — so full
-  functionality does NOT wait on a text-input widget. Showing the command in
-  the pane IS the confirmation. Where the tool itself stops and asks — `gh pr
-  create` for a title — the menu adds no prompt of its own, because two
-  confirms is one too many; where it only REPORTS afterwards, the menu asks
-  (see the entry above), and a destructive item always does.
+  **A command runs off the main thread with the menu still up, where it can ask
+  nothing.** So it is asked here, in a field or the text box, and `gh::exec` gives
+  it a session with no terminal: with only stdin closed, `git` asked for a password
+  on `/dev/tty`, over the screen. A command that fails says so in the pane, every
+  line of it, and the footer has the line that names the error. The one item that
+  still takes the real terminal is `gh auth refresh`. Where a tool only REPORTS
+  afterwards, the menu asks first, and a destructive item always does.
+
+  *What was typed is kept until GitHub has it.* A comment survives a wrong key at
+  the `y` and a send that failed.
+
+- **A pull request edit sends only the fields that were changed.** The body
+  arrives after the form opens, or does not. Sending everything the form held
+  replaced a description with nothing when it was saved first. The form also asks
+  again each time it opens, since what the fetcher remembers is from before the
+  last save.
 
 - **A long command WRAPS in the menu pane; it does not get truncated.**
   `argv.join(" ")` was fine while every item was `gh pr merge 86 --repo x`. An
@@ -347,19 +360,21 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   because the rows are then only the already-required ones. A short list that
   looks like the whole list is the one way this screen could mislead.
 
-- **A secret's value never enters this process, and no field here could
-  improve on that.** `gh secret set NAME` reads it from the terminal with echo
-  off and encrypts it locally before it leaves the machine, so `Flow::Detach`
-  means the value is never in a `String` here and cannot end up in a redraw.
-  The NAME is asked for, because gh takes that as an argument.
+- **A secret's value goes from the masked box to gh's stdin, and nowhere
+  else.** It is a `gh::Secret`, which prints as `<redacted>`, and is in no argv, cache
+  key or pane. The `y` before it is sent says how many characters it is, so a
+  paste cut short is noticed while there is still time. It is pasted as it is, less the
+  line break a copied line ends in: a key with its line breaks turned into spaces
+  was saved, and bullets did not show it. The NAME is asked for, because gh
+  takes that as an argument.
 
   It is passed **as typed**, not upper-cased the way the bash version did:
   GitHub treats secret names case-insensitively, so that was a convention
   rather than a requirement, and silently rewriting what someone typed is not a
   thing to do on their behalf. What IS checked here is the part GitHub will
   refuse — the character set and the reserved `GITHUB_` prefix — because
-  learning that from a round trip means typing a name, handing over the
-  terminal, typing a value, and only then being told.
+  learning that from a round trip means typing a name, typing a value, and
+  only then being told.
 
 - **The scope of a new secret comes from the GROUP the cursor is in.** The
   Secrets screen is the repository's secrets and each environment's as groups,
@@ -696,6 +711,4 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   bookkeeping.** `e` and `x` cost runner minutes or kill a build, so they ask;
   the only key that acts is `y`, and any other key the screen sees — plus any
   cursor movement, via `focus` — withdraws. That is deliberately weaker than a
-  real dialog: a shared confirm WITH text entry is still the right home, since
-  `pr-create`, `secret-set` and every delete need one, and that is a `tui-core`
-  change rather than five screen-local copies of this.
+  real dialog.

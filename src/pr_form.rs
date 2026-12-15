@@ -15,14 +15,10 @@ use serde::Deserialize;
 use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
 
 use crate::about::wrap;
-use crate::gh::{Fetcher, Got, Req, IN_FLIGHT};
-use crate::menu::{wrap_argv, Writes};
+use crate::gh::{headline, Fetcher, Got, Req, IN_FLIGHT};
+use crate::menu::{spinner, wrap_argv, Writes};
 use crate::paint::{idx, BOLD, DIM, GRN, GRY, OFF, ORG, RED, YEL};
 
-const SPINNER: [&str; 10] = [
-    "\u{280b}", "\u{2819}", "\u{2839}", "\u{2838}", "\u{283c}", "\u{2834}", "\u{2826}", "\u{2827}",
-    "\u{2807}", "\u{280f}",
-];
 const SPINNER_EVERY: Duration = IN_FLIGHT;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -70,7 +66,6 @@ struct Running {
     argv: Vec<String>,
     req: Req,
     started: Instant,
-    spin_frame: usize,
 }
 
 enum Outcome {
@@ -91,6 +86,8 @@ pub struct PrForm {
     sel: usize,
     asking: Option<Asking>,
     armed: Option<Vec<String>>,
+    /// What to know before the `y`. See `unpushed`.
+    warning: Option<String>,
     running: Option<Running>,
     outcome: Option<Outcome>,
     status: String,
@@ -158,6 +155,7 @@ impl PrForm {
             sel: 0,
             asking: None,
             armed: None,
+            warning: None,
             running: None,
             outcome: None,
             status: String::new(),
@@ -172,7 +170,10 @@ impl PrForm {
         fetch: Arc<Fetcher>,
         writes: Writes,
     ) -> Self {
-        fetch.request(detail_req(repo, number));
+        // `refresh`, not `request`: what the fetcher remembers is from before
+        // the last save, or is the failure that closing this and trying again
+        // was meant to get past.
+        fetch.refresh(detail_req(repo, number));
         let mut form = Self {
             repo: repo.to_string(),
             epoch_seen: fetch.epoch(),
@@ -190,6 +191,7 @@ impl PrForm {
             sel: 0,
             asking: None,
             armed: None,
+            warning: None,
             running: None,
             outcome: None,
             status: String::new(),
@@ -207,7 +209,8 @@ impl PrForm {
         else {
             return;
         };
-        if *body_loaded {
+        // Until the answer just asked for is in, what is there is an old one.
+        if *body_loaded || self.fetch.flying(&detail_req(&self.repo, *number)) {
             return;
         }
         match self.fetch.get(&detail_req(&self.repo, *number)) {
@@ -219,7 +222,9 @@ impl PrForm {
                         }
                     }
                     if !self.body_edited {
-                        self.body = d.body.unwrap_or_default();
+                        // GitHub keeps the line endings of whoever wrote it, and
+                        // the text box has one kind.
+                        self.body = d.body.unwrap_or_default().replace("\r\n", "\n");
                     }
                     *body_loaded = true;
                     *body_error = None;
@@ -229,6 +234,23 @@ impl PrForm {
             Some(Got::Failed(why)) => *body_error = Some(why),
             Some(Got::Denied(d)) => *body_error = Some(crate::runs::denied(&d)),
             _ => {}
+        }
+    }
+
+    /// Why the body cannot be opened yet. An empty box over a description that
+    /// has not arrived reads as a pull request without one, and saving what was
+    /// typed in it would replace what nobody was shown.
+    fn body_unread(&self) -> Option<&'static str> {
+        match &self.mode {
+            Mode::Edit {
+                body_loaded: false,
+                body_error,
+                ..
+            } => Some(match body_error {
+                Some(_) => "the current body could not be read \u{2014} r asks again",
+                None => "the current body is still on its way",
+            }),
+            _ => None,
         }
     }
 
@@ -292,22 +314,48 @@ impl PrForm {
                 }
                 Ok((argv, Some(dir.clone())))
             }
-            Mode::Edit { number, .. } => Ok((
-                vec![
+            // Only what was changed here. Everything else on the pull request
+            // is GitHub's to say, and what this form has for it can be missing:
+            // a save before the body had loaded sent an empty one.
+            Mode::Edit { number, .. } => {
+                let mut argv = vec![
                     "gh".into(),
                     "pr".into(),
                     "edit".into(),
                     number.to_string(),
                     "--repo".into(),
                     self.repo.clone(),
-                    "--title".into(),
-                    title.into(),
-                    "--body".into(),
-                    self.body.clone(),
-                ],
-                None,
-            )),
+                ];
+                if self.title_edited {
+                    argv.extend(["--title".into(), title.into()]);
+                }
+                if self.body_edited {
+                    argv.extend(["--body".into(), self.body.clone()]);
+                }
+                if !self.title_edited && !self.body_edited {
+                    return Err("nothing has been changed".into());
+                }
+                Ok((argv, None))
+            }
         }
+    }
+
+    /// Said beside a create whose head branch this clone has not seen on
+    /// GitHub. gh would offer to push it, and cannot: naming the branch with
+    /// `--head` turns that off, and there is no terminal to ask on.
+    fn unpushed(&self) -> Option<String> {
+        let Mode::Create { dir, head, .. } = &self.mode else {
+            return None;
+        };
+        // `owner:branch` is on somebody's fork.
+        let head = head.trim();
+        if head.contains(':') {
+            return None;
+        }
+        let on_origin = format!("refs/remotes/origin/{head}");
+        git_branch(dir, &["rev-parse", "--verify", "--quiet", &on_origin])
+            .is_none()
+            .then(|| format!("This clone has not seen {head} on origin. Push it first."))
     }
 
     fn send_submit(&mut self, argv: Vec<String>) {
@@ -321,12 +369,11 @@ impl PrForm {
         };
         self.outcome = None;
         self.status.clear();
-        self.fetch.send(req.clone());
+        self.writes.send(&self.fetch, req.clone());
         self.running = Some(Running {
             argv,
             req,
             started: Instant::now(),
-            spin_frame: 0,
         });
     }
 }
@@ -380,31 +427,19 @@ impl Screen for PrForm {
         let landed = self.fetch.landed(&mut self.epoch_seen);
         let mut changed = false;
         if landed {
-            let was_loaded = matches!(
-                self.mode,
-                Mode::Edit {
-                    body_loaded: true,
-                    ..
-                }
-            );
+            // Loaded, or failed: either way "loading" is over.
+            let was = self.body_unread();
             self.sync_detail();
-            let now_loaded = matches!(
-                self.mode,
-                Mode::Edit {
-                    body_loaded: true,
-                    ..
-                }
-            );
-            if !was_loaded && now_loaded {
-                changed = true;
-            }
+            changed = self.body_unread() != was;
         }
-        if let Some(run) = self.running.as_mut() {
+        if let Some(run) = self.running.as_ref() {
             match self.fetch.get(&run.req) {
                 Some(Got::Json(v)) => {
                     let output = v.as_str().map(str::to_string);
                     self.running = None;
-                    self.writes.mark();
+                    // Saved, so there is nothing left to save.
+                    self.title_edited = false;
+                    self.body_edited = false;
                     self.outcome = Some(Outcome::Ok(output));
                     return Tick::Changed;
                 }
@@ -418,15 +453,8 @@ impl Screen for PrForm {
                     self.outcome = Some(Outcome::Err(crate::runs::denied(&d)));
                     return Tick::Changed;
                 }
-                _ => {
-                    let step =
-                        (run.started.elapsed().as_millis() / SPINNER_EVERY.as_millis()) as usize;
-                    if step != run.spin_frame {
-                        run.spin_frame = step;
-                        return Tick::Changed;
-                    }
-                    return Tick::Wake(SPINNER_EVERY);
-                }
+                _ if changed => return Tick::Changed,
+                _ => return Tick::Wake(SPINNER_EVERY),
             }
         }
         if changed {
@@ -472,6 +500,10 @@ impl Screen for PrForm {
                             body_error: None,
                             ..
                         } if !self.body_edited => "loading\u{2026}".into(),
+                        Mode::Edit {
+                            body_error: Some(_),
+                            ..
+                        } if !self.body_edited => "could not be read".into(),
                         _ => body_summary(&self.body),
                     };
                     Row::leaf("Body").detail(detail)
@@ -525,8 +557,7 @@ impl Screen for PrForm {
         lines.push(crate::paint::rule(cols));
 
         if let Some(run) = &self.running {
-            let spin = SPINNER[run.spin_frame % SPINNER.len()];
-            lines.push(format!("{ORG}{spin} Submitting in github-tui\u{2026}{OFF}"));
+            lines.push(format!("{ORG}Submitting in github-tui\u{2026}{OFF}"));
             lines.push(String::new());
             for l in wrap_argv(&run.argv, wide) {
                 lines.push(format!("  {DIM}{l}{OFF}"));
@@ -541,6 +572,14 @@ impl Screen for PrForm {
                 lines.push(format!("  {BOLD}{l}{OFF}"));
             }
             lines.push(String::new());
+            if let Some(warning) = &self.warning {
+                lines.extend(
+                    wrap(warning, wide)
+                        .into_iter()
+                        .map(|l| format!("{YEL}{l}{OFF}")),
+                );
+                lines.push(String::new());
+            }
             lines.push(format!(
                 "{ORG}y{OFF} to go ahead \u{b7} any other key cancels"
             ));
@@ -564,7 +603,7 @@ impl Screen for PrForm {
                 }
                 Outcome::Err(why) => {
                     lines.push(format!("{RED}\u{2717} Failed{OFF}"));
-                    for l in wrap(why, wide) {
+                    for l in why.lines().flat_map(|l| wrap(l, wide)) {
                         lines.push(format!("  {RED}{l}{OFF}"));
                     }
                     lines.push(String::new());
@@ -599,6 +638,10 @@ impl Screen for PrForm {
                     body_error: None,
                     ..
                 } if !self.body_edited => "loading current body\u{2026}",
+                Mode::Edit {
+                    body_error: Some(_),
+                    ..
+                } if !self.body_edited => "(not known \u{2014} r asks again)",
                 _ => "(empty — press enter on Body to open the multiline textbox)",
             };
             lines.push(format!("  {DIM}{hint}{OFF}"));
@@ -662,6 +705,10 @@ impl Screen for PrForm {
                 }
             }
             (Action::Activate, At::Body) => {
+                if let Some(why) = self.body_unread() {
+                    self.status = why.into();
+                    return Flow::Dirty;
+                }
                 self.asking = Some(Asking::Body);
                 Flow::Edit {
                     title: "Pull request body".into(),
@@ -680,6 +727,7 @@ impl Screen for PrForm {
             }
             (Action::Activate, At::Submit) => match self.command_argv() {
                 Ok((argv, _)) => {
+                    self.warning = self.unpushed();
                     self.armed = Some(argv);
                     Flow::Dirty
                 }
@@ -688,6 +736,19 @@ impl Screen for PrForm {
                     Flow::Dirty
                 }
             },
+            (Action::Key('r'), _) => {
+                let Mode::Edit {
+                    number,
+                    body_loaded: false,
+                    body_error,
+                } = &mut self.mode
+                else {
+                    return Flow::Continue;
+                };
+                *body_error = None;
+                self.fetch.refresh(detail_req(&self.repo, *number));
+                Flow::Dirty
+            }
             _ => Flow::Continue,
         }
     }
@@ -711,12 +772,13 @@ impl Screen for PrForm {
                 }
             }
             Asking::Title => {
-                self.title = text.trim().to_string();
-                self.title_edited = true;
+                let title = text.trim();
+                self.title_edited |= title != self.title;
+                self.title = title.to_string();
             }
             Asking::Body => {
+                self.body_edited |= text != self.body;
                 self.body = text;
-                self.body_edited = true;
             }
         }
         Flow::Dirty
@@ -724,7 +786,7 @@ impl Screen for PrForm {
 
     fn footer(&self) -> String {
         if let Some(run) = &self.running {
-            let spin = SPINNER[run.spin_frame % SPINNER.len()];
+            let spin = spinner(run.started);
             return format!("{spin} submitting\u{2026}");
         }
         if self.armed.is_some() {
@@ -736,7 +798,7 @@ impl Screen for PrForm {
         if let Some(outcome) = &self.outcome {
             return match outcome {
                 Outcome::Ok(_) => "\u{2713} saved \u{b7} - back".into(),
-                Outcome::Err(why) => format!("\u{2717} {why}"),
+                Outcome::Err(why) => format!("\u{2717} {}", headline(why)),
             };
         }
         match self.at(self.sel) {
@@ -824,30 +886,142 @@ mod tests {
         assert!(f.pane(0, 80, 30).lines.join("\n").contains("pull/99"));
     }
 
-    #[test]
-    fn edit_form_loads_existing_body_and_saves_in_tui() {
-        let fetch = Arc::new(Fetcher::new(SLUG));
-        let writes = Writes::default();
-        fetch.seed(
-            detail_req(SLUG, 42),
-            Got::Json(Arc::new(serde_json::json!({
-                "title": "Old title",
-                "body": "Existing body text"
-            }))),
-        );
-        let mut f = PrForm::edit(SLUG, 42, "Old title", fetch.clone(), writes.clone());
-        assert_eq!(f.body, "Existing body text");
-
+    fn argv_sent(f: &mut PrForm) -> Option<Vec<String>> {
         let submit = f.layout().iter().position(|a| *a == At::Submit).unwrap();
         crate::gh::probe::commands();
-        assert!(matches!(f.on_action(Action::Activate, submit), Flow::Dirty));
-        assert!(matches!(f.on_action(Action::Key('y'), submit), Flow::Dirty));
-        let sent = crate::gh::probe::commands();
-        let (argv, _) = sent.into_iter().last().expect("gh pr edit sent");
-        assert_eq!(&argv[..4], ["gh", "pr", "edit", "42"]);
-        assert!(argv.windows(2).any(|w| w == ["--repo", SLUG]));
-        assert!(argv
-            .windows(2)
-            .any(|w| w == ["--body", "Existing body text"]));
+        f.on_action(Action::Activate, submit);
+        f.on_action(Action::Key('y'), submit);
+        crate::gh::probe::commands().into_iter().last().map(|s| s.0)
+    }
+
+    fn write(f: &mut PrForm, at: At, text: &str) {
+        let row = f.layout().iter().position(|a| *a == at).unwrap();
+        assert!(matches!(
+            f.on_action(Action::Activate, row),
+            Flow::Edit { .. }
+        ));
+        f.answered(Some(text.into()));
+    }
+
+    fn editing() -> (PrForm, Arc<Fetcher>, Writes) {
+        let fetch = Arc::new(Fetcher::new(SLUG));
+        let writes = Writes::default();
+        let f = PrForm::edit(SLUG, 42, "Old title", fetch.clone(), writes.clone());
+        (f, fetch, writes)
+    }
+
+    fn loads(f: &mut PrForm, title: &str, body: &str) {
+        let pr = serde_json::json!({ "title": title, "body": body });
+        crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(pr.clone())));
+        f.tick();
+    }
+
+    /// Opened on what is there now, and only what was changed is sent back.
+    #[test]
+    fn an_edit_sends_the_fields_that_were_changed() {
+        let (mut f, _, _) = editing();
+        loads(&mut f, "Old title", "one\r\ntwo");
+        assert_eq!(f.body, "one\ntwo");
+        assert_eq!(argv_sent(&mut f), None, "there was nothing to save");
+        f.on_action(Action::Activate, 3);
+        assert!(f.footer().contains("nothing"), "{}", f.footer());
+        // Opened, read, and saved as it was is not a change either.
+        write(&mut f, At::Body, "one\ntwo");
+        assert_eq!(argv_sent(&mut f), None);
+
+        write(&mut f, At::Title, "New title");
+        let head = ["gh", "pr", "edit", "42", "--repo", SLUG];
+        let title = [&head[..], &["--title", "New title"]].concat();
+        assert_eq!(
+            argv_sent(&mut f),
+            Some(title.iter().map(|s| s.to_string()).collect())
+        );
+        crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(serde_json::Value::Null)));
+        f.tick();
+        write(&mut f, At::Body, "three");
+        let body = [&head[..], &["--body", "three"]].concat();
+        assert_eq!(
+            argv_sent(&mut f),
+            Some(body.iter().map(|s| s.to_string()).collect())
+        );
+    }
+
+    /// A save made before the body had arrived, or after it failed to, replaced
+    /// the description with nothing.
+    #[test]
+    fn a_body_that_is_not_here_is_neither_opened_nor_sent() {
+        for failed in [false, true] {
+            let (mut f, fetch, _) = editing();
+            if failed {
+                crate::gh::probe::land(|_, _, _| Got::Failed("HTTP 502".into()));
+                f.tick();
+            }
+            let row = f.layout().iter().position(|a| *a == At::Body).unwrap();
+            assert!(matches!(f.on_action(Action::Activate, row), Flow::Dirty));
+            assert!(f.footer().contains("current body"), "{}", f.footer());
+            write(&mut f, At::Title, "New title");
+            let sent = argv_sent(&mut f).expect("the title can be saved alone");
+            assert!(!sent.iter().any(|a| a == "--body"), "{sent:?}");
+            if failed {
+                f.running = None;
+                f.on_action(Action::Key('r'), 0);
+                assert!(fetch.flying(&detail_req(SLUG, 42)), "r did not ask again");
+            }
+        }
+    }
+
+    /// The fetcher still has the body from before the save.
+    #[test]
+    fn reopening_after_a_save_waits_for_the_body_as_it_is_now() {
+        let (mut f, fetch, writes) = editing();
+        loads(&mut f, "Old title", "old body");
+        let mut g = PrForm::edit(SLUG, 42, "Old title", fetch, writes);
+        assert!(g.body_unread().is_some(), "opened on {:?}", g.body);
+        loads(&mut g, "Old title", "new body");
+        assert_eq!(g.body, "new body");
+    }
+
+    /// `-` closes the form with nothing left to tick it.
+    #[test]
+    fn a_form_left_while_it_submits_still_counts_its_write() {
+        let fetch = Arc::new(Fetcher::new(SLUG));
+        let writes = Writes::default();
+        let mut f = PrForm::create(
+            SLUG,
+            Path::new("/nowhere"),
+            Some("a"),
+            Some("main"),
+            fetch,
+            writes.clone(),
+        );
+        write(&mut f, At::Title, "t");
+        assert!(argv_sent(&mut f).is_some());
+        drop(f);
+        assert_eq!(writes.count(), 0);
+        crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(serde_json::Value::Null)));
+        assert_eq!(writes.count(), 1);
+    }
+
+    /// With `--head`, gh does not offer to push the branch, so a create that is
+    /// about to fail says so before the `y` and not after it.
+    #[test]
+    fn a_head_this_clone_has_not_seen_on_origin_is_said_before_the_y() {
+        let form = |head: &str| {
+            let fetch = Arc::new(Fetcher::new(SLUG));
+            let mut f = PrForm::create(
+                SLUG,
+                Path::new("/nowhere"),
+                Some(head),
+                Some("main"),
+                fetch,
+                Writes::default(),
+            );
+            write(&mut f, At::Title, "t");
+            let submit = f.layout().iter().position(|a| *a == At::Submit).unwrap();
+            f.on_action(Action::Activate, submit);
+            f.pane(submit, 80, 40).lines.join("\n")
+        };
+        assert!(form("feat").contains("has not seen feat on origin"));
+        assert!(!form("someone:feat").contains("has not seen"));
     }
 }

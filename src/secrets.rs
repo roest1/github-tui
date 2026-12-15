@@ -16,13 +16,16 @@
 //! once, and the scope of a NEW secret is decided by which group you are
 //! standing in rather than by a dialog asking where it should live.
 //!
-//! ## Setting a value needs no text widget, and must not have one
+//! ## Where a value goes
 //!
-//! `gh secret set NAME` reads the value from the terminal with echo off and
-//! encrypts it locally before it leaves the machine. `Flow::Detach` hands it
-//! the real tty, so the value never passes through this process, is never in a
-//! `String` here, and cannot end up in a redraw. A field in this program would
-//! be strictly worse at the only part that matters.
+//! Into the masked text box, and from there to `gh secret set` on its stdin,
+//! which encrypts it before it leaves the machine. It is held as a
+//! `gh::Secret`, which prints as `<redacted>`, and is in no argv, no cache key
+//! and nothing that is drawn: a pane says how many characters it is.
+//!
+//! `gh` used to ask for it on the real terminal, and that prompt was also the
+//! chance to back out. Piped, it asks nothing, so a `y` does: a set REPLACES,
+//! and the value it replaced is not anywhere to be put back from.
 //!
 //! The NAME is asked for here, because `gh` takes it as an argument rather
 //! than prompting for it. It is passed as typed: GitHub treats secret names
@@ -38,8 +41,8 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
 
-use crate::gh::{Fetcher, Got, Req, Secret as SecretInput, IN_FLIGHT};
-use crate::menu::{Act, Item, Menu, Writes};
+use crate::gh::{headline, Fetcher, Got, Req, Secret as SecretInput, IN_FLIGHT};
+use crate::menu::{typed, wrap_argv, Act, Item, Menu, Writes};
 use crate::paint::{idx, BOLD, DIM, GRY, OFF, ORG, PUR, RED};
 use crate::time;
 
@@ -102,6 +105,25 @@ enum At {
     Environments,
 }
 
+struct Setting {
+    name: String,
+    argv: Vec<String>,
+    value: SecretInput,
+    /// There is one of this name in the same place already, as far as the list
+    /// has been read.
+    replaces: bool,
+}
+
+impl Setting {
+    fn req(&self) -> Req {
+        Req::ExecStdin {
+            argv: self.argv.clone(),
+            dir: None,
+            stdin: self.value.clone(),
+        }
+    }
+}
+
 enum SecretAsk {
     /// Waiting for the secret's name (`None` = repository secret).
     Name(Option<String>),
@@ -123,8 +145,12 @@ pub struct Secrets {
     asked: Instant,
     /// Two-step in-TUI secret creation: name first, then masked value.
     asking: Option<SecretAsk>,
-    /// An in-TUI `gh secret set` currently executing off the main thread.
-    setting: Option<(String, Req)>,
+    /// A name and its value, waiting on a `y`.
+    confirm: Option<Setting>,
+    /// An in-TUI `gh secret set` currently executing off the main thread. One at
+    /// a time: a second for the same name would be dropped as already on its
+    /// way, and then reported as set.
+    setting: Option<Setting>,
     status: String,
     sel: usize,
     /// `gh secret set` ran, so the next tick re-asks.
@@ -209,6 +235,7 @@ impl Secrets {
             epoch_seen: 0,
             asked: Instant::now(),
             asking: None,
+            confirm: None,
             setting: None,
             status: String::new(),
             sel: 0,
@@ -323,6 +350,22 @@ impl Secrets {
         })
     }
 
+    /// Say how the `gh secret set` sent from here went, once it has. True when
+    /// it did. `writes` is what has the list read again.
+    fn land_set(&mut self) -> bool {
+        let Some(set) = &self.setting else {
+            return false;
+        };
+        self.status = match self.fetch.get(&set.req()) {
+            None | Some(Got::Pending) => return false,
+            Some(Got::Failed(why)) => format!("\u{2717} {}: {}", set.name, headline(&why)),
+            Some(Got::Denied(d)) => format!("\u{2717} {}: {}", set.name, d.fix()),
+            Some(_) => format!("\u{2713} set {}", set.name),
+        };
+        self.setting = None;
+        true
+    }
+
     fn refresh(&mut self) {
         self.fetch.refresh(envs_req(&self.repo));
         for lane in &self.lanes {
@@ -404,9 +447,6 @@ impl Secrets {
         ];
         del.extend(scope);
         let items = vec![
-            // Not a `confirm()`: `gh` stops and asks for the value, which is
-            // both the prompt and the chance to back out, and a second
-            // question before it would be one too many.
             Item::new(
                 "Set a new value",
                 "gh secret set (hidden input)",
@@ -415,9 +455,11 @@ impl Secrets {
                     argv: set,
                 },
             )
+            .confirm()
             .note(&[
                 "Opens a masked textbox and pipes the value to gh via",
-                "stdin so it never leaves the TUI or touches shell args.",
+                "stdin, so it is never in a command line. The value it",
+                "replaces cannot be read back.",
             ]),
             Item::new("Delete", "gh secret delete", Act::Run(del))
                 .danger()
@@ -443,6 +485,7 @@ impl Screen for Secrets {
     }
 
     fn focus(&mut self, sel: usize) {
+        self.confirm = None;
         self.sel = sel;
     }
 
@@ -450,6 +493,7 @@ impl Screen for Secrets {
         // Only the top screen ticks, so this first runs once the menu is
         // gone. Without it a deleted secret stayed on the list, with a menu
         // behind it, until the minute was up.
+        let set = self.land_set();
         let wrote = self.writes.since(&mut self.wrote_seen);
         if wrote || self.stale {
             self.stale = false;
@@ -458,23 +502,10 @@ impl Screen for Secrets {
             return Tick::Changed;
         }
         if self.fetch.landed(&mut self.epoch_seen) {
-            if let Some((name, req)) = self.setting.clone() {
-                match self.fetch.get(&req) {
-                    Some(Got::Json(_)) => {
-                        self.setting = None;
-                        self.status = format!("\u{2713} set {name}");
-                        self.refresh();
-                        return Tick::Changed;
-                    }
-                    Some(Got::Failed(why)) => {
-                        self.setting = None;
-                        self.status = format!("\u{2717} {name}: {why}");
-                        return Tick::Changed;
-                    }
-                    _ => {}
-                }
-            }
             self.sync();
+            return Tick::Changed;
+        }
+        if set {
             return Tick::Changed;
         }
         if self.fetch.pending() {
@@ -547,6 +578,30 @@ impl Screen for Secrets {
 
     fn pane(&mut self, sel: usize, cols: u16, _rows: u16) -> Pane {
         let mut lines = Vec::new();
+        if let Some(set) = &self.confirm {
+            let wide = (cols as usize).saturating_sub(4);
+            lines.push(format!("{BOLD}{}{OFF}", set.name));
+            lines.push(crate::paint::rule(cols));
+            lines.push(format!("{ORG}About to run:{OFF}"));
+            lines.push(String::new());
+            for l in wrap_argv(&set.argv, wide) {
+                lines.push(format!("  {BOLD}{l}{OFF}"));
+            }
+            lines.push(format!("  {GRY}{}{OFF}", typed(&set.value)));
+            lines.push(String::new());
+            if set.replaces {
+                lines.push(format!(
+                    "{RED}{} is already set here. This replaces it,{OFF}",
+                    set.name
+                ));
+                lines.push(format!("{RED}and the old value cannot be read back.{OFF}"));
+                lines.push(String::new());
+            }
+            lines.push(format!(
+                "{ORG}y{OFF} to go ahead \u{b7} any other key leaves it"
+            ));
+            return Pane { image: None, lines };
+        }
         let write_only = |lines: &mut Vec<String>| {
             lines.push(format!(
                 "{GRY}Values are write-only. GitHub never returns one{OFF}"
@@ -654,16 +709,14 @@ impl Screen for Secrets {
                 }
                 lines.push(crate::paint::rule(cols));
                 lines.push(format!(
-                    "{DIM}enter asks for the name. Then gh takes the{OFF}"
+                    "{DIM}enter asks for the name, then for the value{OFF}"
                 ));
                 lines.push(format!(
-                    "{DIM}terminal and asks for the value with echo{OFF}"
+                    "{DIM}with only dots shown. gh gets it on stdin and{OFF}"
                 ));
                 lines.push(format!(
-                    "{DIM}off, and encrypts it before it leaves this{OFF}"
+                    "{DIM}encrypts it before it leaves this machine.{OFF}"
                 ));
-                lines.push(format!("{DIM}machine -- so the value never passes{OFF}"));
-                lines.push(format!("{DIM}through this program at all.{OFF}"));
                 lines.push(String::new());
                 lines.push(format!(
                     "{GRY}A name already here replaces that secret's value.{OFF}"
@@ -675,6 +728,15 @@ impl Screen for Secrets {
 
     fn on_action(&mut self, action: Action, sel: usize) -> Flow {
         self.status.clear();
+        // A pending confirm consumes the very next key, as in `Menu`.
+        if let Some(set) = self.confirm.take() {
+            if matches!(action, Action::Key('y') | Action::Key('Y')) {
+                self.writes.send(&self.fetch, set.req());
+                self.status = format!("setting {}\u{2026}", set.name);
+                self.setting = Some(set);
+            }
+            return Flow::Dirty;
+        }
         match (action, self.at(sel)) {
             (Action::Activate, At::Head(l)) => {
                 self.lanes[l].open = !self.lanes[l].open;
@@ -707,6 +769,10 @@ impl Screen for Secrets {
                 Flow::Push(Box::new(self.secret_menu(l, s)))
             }
             (Action::Activate, At::New(l)) => {
+                if let Some(set) = &self.setting {
+                    self.status = format!("still setting {} \u{2014} one at a time", set.name);
+                    return Flow::Dirty;
+                }
                 self.asking = Some(SecretAsk::Name(self.lanes[l].env.clone()));
                 Flow::Ask {
                     label: match &self.lanes[l].env {
@@ -771,27 +837,34 @@ impl Screen for Secrets {
                     name.clone(),
                 ];
                 argv.extend(scope_args(&self.repo, scope.as_deref()));
-                let req = Req::ExecStdin {
+                let replaces = self
+                    .lanes
+                    .iter()
+                    .filter(|l| l.env == scope)
+                    .flat_map(|l| &l.secrets)
+                    .any(|s| s.name.eq_ignore_ascii_case(&name));
+                self.confirm = Some(Setting {
+                    name,
                     argv,
-                    dir: None,
-                    stdin: SecretInput::new(value),
-                };
-                self.fetch.send(req.clone());
-                self.setting = Some((name.clone(), req));
-                self.status = format!("setting {name}\u{2026}");
+                    value: SecretInput::new(value),
+                    replaces,
+                });
                 Flow::Dirty
             }
         }
     }
 
     fn footer(&self) -> String {
+        if self.confirm.is_some() {
+            return "y to go ahead \u{b7} any other key leaves it".into();
+        }
         if !self.status.is_empty() {
             return self.status.clone();
         }
         match self.at(self.sel) {
             At::Head(_) => "enter open/close \u{b7} o browser \u{b7} r refresh".into(),
             At::Secret(..) => "enter set or delete \u{b7} o browser \u{b7} r refresh".into(),
-            At::New(_) => "enter names it, then hidden input sets the value in-TUI".into(),
+            At::New(_) => "enter asks its name and hidden value, then y".into(),
             At::Environments | At::Nothing => "o browser \u{b7} r refresh".into(),
         }
     }
@@ -845,6 +918,7 @@ mod tests {
             Flow::Edit { masked: true, .. }
         ));
         assert!(matches!(s.answered(Some("top-secret".into())), Flow::Dirty));
+        s.on_action(Action::Key('y'), 7);
         let sent = crate::gh::probe::commands();
         let (argv, _) = sent.into_iter().last().expect("gh secret set sent");
         assert_eq!(
@@ -875,6 +949,7 @@ mod tests {
             Flow::Edit { masked: true, .. }
         ));
         assert!(matches!(s.answered(Some("tok_123".into())), Flow::Dirty));
+        s.on_action(Action::Key('y'), 3);
         let sent = crate::gh::probe::commands();
         let (argv, _) = sent.into_iter().last().expect("gh secret set sent");
         assert!(!argv.iter().any(|a| a == "--env"), "{argv:?}");
@@ -1202,9 +1277,12 @@ mod tests {
             Flow::Edit { masked: true, .. }
         ));
         assert!(matches!(s.answered(Some("val".into())), Flow::Dirty));
+        s.on_action(Action::Key('y'), 10);
         let sent = crate::gh::probe::commands();
         let (argv, _) = sent.into_iter().last().expect("gh secret set sent");
         assert_eq!(argv.last().map(String::as_str), Some("staging"));
+        crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(serde_json::Value::Null)));
+        s.tick();
         // And when the environment itself has gone, nothing runs.
         assert!(matches!(
             s.on_action(Action::Activate, 10),
@@ -1283,5 +1361,76 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn typed_in(s: &mut Secrets, name: &str, value: &str) {
+        assert!(matches!(s.on_action(Action::Activate, 3), Flow::Ask { .. }));
+        s.answered(Some(name.into()));
+        s.answered(Some(value.into()));
+    }
+
+    /// Setting one that is there already replaces it for good, so it says so and
+    /// waits for a `y`. Neither the question nor what follows shows the value.
+    #[test]
+    fn a_value_is_sent_only_after_y_and_says_when_it_replaces_one() {
+        for (name, replaces) in [("npm_token", true), ("BRAND_NEW", false)] {
+            let mut s = screen();
+            crate::gh::probe::commands();
+            typed_in(&mut s, name, "hunter2");
+            let shown = s.pane(3, 80, 40).lines.join("\n") + &s.footer();
+            assert!(shown.contains("7 characters"), "{shown}");
+            assert!(!shown.contains("hunter2"), "{shown}");
+            assert_eq!(shown.contains("This replaces it"), replaces, "{shown}");
+            s.on_action(Action::Key('n'), 3);
+            s.on_action(Action::Key('y'), 3);
+            assert!(crate::gh::probe::commands().is_empty(), "sent after a no");
+
+            typed_in(&mut s, name, "hunter2");
+            s.focus(1);
+            s.on_action(Action::Key('y'), 1);
+            assert!(crate::gh::probe::commands().is_empty(), "sent after a move");
+
+            typed_in(&mut s, name, "hunter2");
+            s.on_action(Action::Key('y'), 3);
+            let sent = crate::gh::probe::commands();
+            assert_eq!(sent.len(), 1);
+            assert!(!format!("{sent:?}").contains("hunter2"));
+        }
+    }
+
+    /// The fetcher drops a command it already has on its way, so a second value
+    /// for one name was lost, and then reported as set.
+    #[test]
+    fn a_second_secret_waits_for_the_first() {
+        let mut s = screen();
+        typed_in(&mut s, "TOKEN", "first");
+        s.on_action(Action::Key('y'), 3);
+        assert!(matches!(s.on_action(Action::Activate, 3), Flow::Dirty));
+        assert!(s.footer().contains("still setting TOKEN"), "{}", s.footer());
+        crate::gh::probe::land(|_, _, _| Got::Failed("HTTP 403".into()));
+        assert!(matches!(s.tick(), Tick::Changed));
+        assert!(s.footer().contains("403"), "{}", s.footer());
+        crate::gh::probe::commands();
+        typed_in(&mut s, "TOKEN", "second");
+        s.on_action(Action::Key('y'), 3);
+        assert_eq!(crate::gh::probe::commands().len(), 1);
+    }
+
+    /// The menu of one that exists, which is the other way to replace it.
+    #[test]
+    fn the_menu_of_a_secret_asks_before_it_replaces_it() {
+        let mut s = screen();
+        let Flow::Push(mut m) = s.on_action(Action::Activate, 1) else {
+            panic!("no menu")
+        };
+        crate::gh::probe::commands();
+        m.on_action(Action::Activate, 0);
+        m.answered(Some("v".into()));
+        assert!(
+            crate::gh::probe::commands().is_empty(),
+            "replaced with no y"
+        );
+        m.on_action(Action::Key('y'), 0);
+        assert_eq!(crate::gh::probe::commands().len(), 1);
     }
 }

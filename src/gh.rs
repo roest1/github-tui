@@ -40,7 +40,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tui_core::Tick;
 
@@ -159,6 +159,36 @@ fn first_line(stderr: &[u8], otherwise: &str) -> String {
         .to_string()
 }
 
+/// What a command that failed said, every line of it up to a screenful.
+///
+/// Not `first_line`: that is `gh`'s habit, and `git` has another. The first
+/// line of a refused push is where it was pushing to, and the files in the way
+/// of a `git switch` are named under its first line.
+fn complaint(stderr: &[u8], otherwise: &str) -> String {
+    const MOST: usize = 12;
+    let text = String::from_utf8_lossy(stderr);
+    let said: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("hint:"))
+        .take(MOST)
+        .collect();
+    if said.is_empty() {
+        otherwise.to_string()
+    } else {
+        said.join("\n")
+    }
+}
+
+/// The line of a complaint to show where there is room for one: the line that
+/// says it is the error, or the first.
+pub(crate) fn headline(why: &str) -> &str {
+    why.lines()
+        .find(|l| l.starts_with("fatal:") || l.starts_with("error:"))
+        .or_else(|| why.lines().next())
+        .unwrap_or_default()
+}
+
 /// Why `gh` could not be started at all.
 fn spawn_error(e: std::io::Error) -> String {
     match e.kind() {
@@ -213,6 +243,11 @@ impl Secret {
 
     fn as_bytes(&self) -> &[u8] {
         self.0.as_bytes()
+    }
+
+    /// How much was typed, which is all that may be said about it.
+    pub fn chars(&self) -> usize {
+        self.0.chars().count()
     }
 }
 
@@ -532,11 +567,32 @@ fn parse(req: &Req, bytes: Vec<u8>) -> Got {
     }
 }
 
+/// The longest a command may take. A push over a slow line is minutes; nothing
+/// this program runs is longer, and without a limit a connection that died
+/// would leave its menu running for good.
+const EXEC_LIMIT: Duration = Duration::from_secs(600);
+
 /// One non-interactive command (`gh`, `git`, `sh`) run off the main thread
-/// with stdin closed or piped from `stdin`, so it can never hang waiting for a
-/// terminal prompt.
+/// with stdin closed or piped from `stdin`, where nothing it starts can ask
+/// anything.
+///
+/// Closing stdin is not enough for that. `git` and `ssh` ask for a password on
+/// `/dev/tty`, which is the terminal the TUI is drawing on: the question went
+/// over the screen, and the answer was read from the same keys. So the command
+/// gets a session of its own, which has no terminal to open, and fails with
+/// what it wanted instead.
 fn exec(argv: &[String], dir: Option<&std::path::Path>, stdin: Option<&Secret>) -> Got {
-    use std::io::Write;
+    exec_within(argv, dir, stdin, EXEC_LIMIT)
+}
+
+fn exec_within(
+    argv: &[String],
+    dir: Option<&std::path::Path>,
+    stdin: Option<&Secret>,
+    limit: Duration,
+) -> Got {
+    use std::io::{Read, Write};
+    use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     let Some((prog, args)) = argv.split_first() else {
         return Got::Failed("empty command".into());
@@ -547,6 +603,8 @@ fn exec(argv: &[String], dir: Option<&std::path::Path>, stdin: Option<&Secret>) 
         Command::new(prog)
     };
     cmd.args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GH_PROMPT_DISABLED", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(if stdin.is_some() {
@@ -557,35 +615,79 @@ fn exec(argv: &[String], dir: Option<&std::path::Path>, stdin: Option<&Secret>) 
     if let Some(d) = dir {
         cmd.current_dir(d);
     }
-    let output = if let Some(secret) = stdin {
-        match cmd.spawn() {
-            Ok(mut child) => {
-                if let Some(mut pipe) = child.stdin.take() {
-                    let _ = pipe.write_all(secret.as_bytes());
-                }
-                child.wait_with_output()
-            }
-            Err(e) => Err(e),
-        }
-    } else {
-        cmd.output()
-    };
-    match output {
-        Ok(o) if o.status.success() => {
-            let line = first_line(&o.stdout, "");
-            if line.is_empty() {
-                Got::Json(Arc::new(serde_json::Value::Null))
-            } else {
-                Got::Json(Arc::new(serde_json::Value::String(line)))
-            }
-        }
-        Ok(o) => {
-            let fallback = first_line(&o.stdout, "command failed");
-            Got::Failed(first_line(&o.stderr, &fallback))
-        }
-        Err(e) if prog == "gh" => Got::Failed(spawn_error(e)),
-        Err(e) => Got::Failed(format!("could not run {prog}: {e}")),
+    // SAFETY: `setsid` is async-signal-safe, and it is all that runs between
+    // the fork and the exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
     }
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) if prog == "gh" => return Got::Failed(spawn_error(e)),
+        Err(e) => return Got::Failed(format!("could not run {prog}: {e}")),
+    };
+    // Read on threads of their own, so neither pipe can fill while the other is
+    // waited on, and the end of the COMMAND is what is waited for: an ssh
+    // connection left open for the next one holds these pipes after it.
+    let (tx, rx) = mpsc::channel();
+    let pipes: [Option<Box<dyn Read + Send>>; 2] = [
+        child.stdout.take().map(|p| Box::new(p) as _),
+        child.stderr.take().map(|p| Box::new(p) as _),
+    ];
+    let said: [Arc<Mutex<Vec<u8>>>; 2] = Default::default();
+    for (pipe, said) in pipes.into_iter().zip(&said) {
+        let (tx, said) = (tx.clone(), Arc::clone(said));
+        thread::spawn(move || {
+            let mut buf = [0; 4096];
+            let Some(mut pipe) = pipe else { return };
+            while let Ok(n @ 1..) = pipe.read(&mut buf) {
+                if let Ok(mut said) = said.lock() {
+                    said.extend_from_slice(&buf[..n]);
+                }
+            }
+            let _ = tx.send(());
+        });
+    }
+    if let (Some(secret), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        let _ = pipe.write_all(secret.as_bytes());
+    }
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Err(e) => return Got::Failed(format!("could not run {prog}: {e}")),
+            Ok(None) if Instant::now() >= deadline => {
+                // The whole session: what hangs is what `git` started.
+                // SAFETY: a signal to a process group this function made, whose
+                // leader has not been waited for, so its id is still its own.
+                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+                let _ = child.wait();
+                return Got::Failed(format!(
+                    "{prog} was stopped after {} seconds without finishing",
+                    limit.as_secs()
+                ));
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(15)),
+        }
+    };
+    for _ in 0..2 {
+        if rx.recv_timeout(Duration::from_millis(500)).is_err() {
+            break;
+        }
+    }
+    let [out, err] = said.map(|s| s.lock().map(|s| s.clone()).unwrap_or_default());
+    if !status.success() {
+        let fallback = first_line(&out, "command failed");
+        return Got::Failed(complaint(&err, &fallback));
+    }
+    let line = first_line(&out, "");
+    Got::Json(Arc::new(if line.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::Value::String(line)
+    }))
 }
 
 /// One `gh <subcommand>` call, for the requests `gh api` never sees.
@@ -795,9 +897,9 @@ impl Fetcher {
         }
     }
 
-    /// Is this one request on its way? Tests only: `pending` answers for all
-    /// of them at once, and a refresh leaves its old answer in the map.
-    #[cfg(test)]
+    /// Is this one request on its way? `pending` answers for all of them at
+    /// once, and a refresh leaves its old answer in the map, so `get` cannot
+    /// say whether what it has is the answer that was just asked for.
     pub(crate) fn flying(&self, req: &Req) -> bool {
         self.state
             .lock()
@@ -1115,6 +1217,73 @@ pub(crate) mod probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn failed(argv: &[&str], limit: Duration) -> String {
+        let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+        match exec_within(&argv, None, None, limit) {
+            Got::Failed(why) => why,
+            _ => panic!("{argv:?} did not fail"),
+        }
+    }
+
+    /// With stdin closed, `git` and `ssh` still ask on `/dev/tty`: over the
+    /// screen, and reading its keys. A command here has no terminal to open.
+    #[test]
+    fn a_command_has_no_terminal_to_ask_on() {
+        let script = "(: < /dev/tty) 2>/dev/null && echo has one >&2; echo asked >&2; exit 1";
+        let why = failed(&["sh", "-c", script], Duration::from_secs(10));
+        assert_eq!(why, "asked");
+        // That holds wherever the tests have no terminal either, so also: it
+        // leads a session, which is what leaves it without one.
+        if cfg!(target_os = "linux") {
+            let script = "set -- $(cat /proc/$$/stat); [ \"$6\" = $$ ] && echo leads >&2; exit 1";
+            let why = failed(&["sh", "-c", script], Duration::from_secs(10));
+            assert_eq!(why, "leads");
+        }
+    }
+
+    /// Stopped, with what it started, and said so.
+    #[test]
+    fn a_command_that_never_ends_is_stopped() {
+        let begun = Instant::now();
+        let why = failed(&["sh", "-c", "sleep 60 & wait"], Duration::from_millis(300));
+        assert!(why.contains("sh was stopped"), "{why}");
+        assert!(begun.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A connection `ssh` keeps open for the next command holds the pipes of the
+    /// one that started it.
+    #[test]
+    fn a_command_is_over_when_it_ends_not_when_its_pipes_close() {
+        let begun = Instant::now();
+        let argv = ["sh", "-c", "echo done; sleep 20 &"].map(String::from);
+        let got = exec_within(&argv, None, None, Duration::from_secs(15));
+        assert!(matches!(got, Got::Json(v) if v.as_str() == Some("done")));
+        assert!(begun.elapsed() < Duration::from_secs(10));
+    }
+
+    /// The first line of what `git` says is rarely the one that matters.
+    #[test]
+    fn a_failure_keeps_every_line_and_headlines_the_error() {
+        let script = "printf 'To github.com:a/b\\n ! [rejected] x\\nerror: failed to push\\nhint: pull\\n' >&2; exit 1";
+        let why = failed(&["sh", "-c", script], Duration::from_secs(10));
+        assert_eq!(
+            why,
+            "To github.com:a/b\n! [rejected] x\nerror: failed to push"
+        );
+        assert_eq!(headline(&why), "error: failed to push");
+        assert_eq!(headline("gh: Not Found"), "gh: Not Found");
+        assert_eq!(headline(""), "");
+    }
+
+    /// What is piped arrives, whole.
+    #[test]
+    fn a_secret_goes_to_stdin_as_it_is() {
+        let key = Secret::new("-----BEGIN-----\nabc\n".into());
+        let argv = ["sh", "-c", "wc -c"].map(String::from);
+        let got = exec_within(&argv, None, Some(&key), Duration::from_secs(10));
+        assert!(matches!(got, Got::Json(v) if v.as_str() == Some("20")));
+    }
 
     /// The key is the cache's correctness. Two attempts of one run are two
     /// different sets of jobs, and `persist` must not be part of the key --

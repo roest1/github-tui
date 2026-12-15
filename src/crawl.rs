@@ -474,12 +474,17 @@ impl Crawl {
             Flow::Detach(argv) => self.ran(&argv, action, may, at, false),
             Flow::DetachIn { argv, .. } => self.ran(&argv, action, may, at, true),
             Flow::Ask { .. } | Flow::Edit { .. } => {
-                // Typed, and taken. What comes back is judged as the key that
-                // asked: an answer is not a `y`.
-                match screen.answered(Some("crawl".into())) {
-                    Flow::Ask { .. } | Flow::Edit { .. } => false,
-                    flow => self.judge(screen, flow, on, action, may, at),
+                // Typed, and taken, and so is whatever is asked next: a secret's
+                // name, then its value. What comes back is judged as the key
+                // that asked: an answer is not a `y`.
+                for _ in 0..4 {
+                    match screen.answered(Some("crawl".into())) {
+                        Flow::Ask { .. } | Flow::Edit { .. } => {}
+                        flow => return self.judge(screen, flow, on, action, may, at),
+                    }
                 }
+                self.broken.push(format!("{at}: never stopped asking"));
+                false
             }
             Flow::Pop | Flow::Quit if action == Action::Open => {
                 self.broken.push(format!("{at}: `l` closed the screen"));
@@ -741,6 +746,8 @@ const CONFIRMED: &[&str] = &[
     "gh run rerun --failed",
     "gh secret delete",
     "gh secret delete --env",
+    "gh secret set",
+    "gh secret set --env",
     "git push --delete",
     "git switch",
 ];
