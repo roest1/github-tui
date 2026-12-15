@@ -243,7 +243,10 @@ impl Crawl {
     fn answer(&self, net: Net, repo: &str, req: &Req, seen: &Mutex<Granted>) -> Got {
         // `Req::Cmd`, `Req::Do`, and `Req::Exec` do not go through `gh api`, so
         // there is no header to refuse them by: they can only fail.
-        let plain = matches!(req, Req::Cmd { .. } | Req::Do { .. } | Req::Exec { .. });
+        let plain = matches!(
+            req,
+            Req::Cmd { .. } | Req::Do { .. } | Req::Exec { .. } | Req::ExecStdin { .. }
+        );
         match net {
             Net::Denied if !plain => Got::Denied(Denied {
                 accepted: vec![SCOPE.into()],
@@ -252,7 +255,9 @@ impl Crawl {
             Net::Answered => match req {
                 // The stand-in answers nothing that writes. It worked, so the
                 // screen goes on to whatever it does after a write.
-                Req::Do { .. } | Req::Exec { .. } => Got::Json(Arc::new(serde_json::Value::Null)),
+                Req::Do { .. } | Req::Exec { .. } | Req::ExecStdin { .. } => {
+                    Got::Json(Arc::new(serde_json::Value::Null))
+                }
                 _ => self
                     .said
                     .borrow_mut()
@@ -712,8 +717,11 @@ const CONFIRMED: &[&str] = &[
     "gh api -X POST branches rename",
     "gh api -X PUT environments",
     "gh pr checkout",
+    "gh pr comment",
+    "gh pr create --head --base --title",
     "gh pr edit --add-label",
     "gh pr edit --add-reviewer",
+    "gh pr edit --title",
     "gh pr merge --merge --delete-branch --match-head-commit",
     "gh pr ready",
     "gh pr ready --undo",
@@ -770,7 +778,8 @@ fn a_screen_that_was_refused_does_not_look_like_one_still_waiting() {
             let Some((_, waiting)) = by[&Net::Waiting].drew.get(trail) else {
                 continue;
             };
-            let quiet = ASKS_NOTHING.contains(kind);
+            let quiet = ASKS_NOTHING.contains(kind)
+                || (*kind == "PrForm" && trail.contains("new pull request"));
             if (text == waiting) != quiet {
                 wrong.insert(format!("{other:?}: {trail} [{kind}] drew the same"));
             }

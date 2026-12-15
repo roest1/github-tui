@@ -201,6 +201,39 @@ fn api(args: &[String]) -> Result<Reply, String> {
     })
 }
 
+/// Secret input piped to a child process's stdin (never passed in argv, never
+/// included in cache keys, and redacted in `Debug`).
+#[derive(Clone)]
+pub struct Secret(Arc<String>);
+
+impl Secret {
+    pub fn new(value: String) -> Self {
+        Self(Arc::new(value))
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+impl PartialEq for Secret {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Secret {}
+
+impl std::hash::Hash for Secret {
+    fn hash<H: std::hash::Hasher>(&self, _state: &mut H) {}
+}
+
 /// What a screen can ask for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Req {
@@ -255,6 +288,13 @@ pub enum Req {
         argv: Vec<String>,
         dir: Option<PathBuf>,
     },
+    /// Like `Exec`, but pipes a secret value via stdin so it never touches
+    /// process arguments, logs, or cache keys.
+    ExecStdin {
+        argv: Vec<String>,
+        dir: Option<PathBuf>,
+        stdin: Secret,
+    },
     /// Any read-only endpoint whose result the caller parses itself.
     ///
     /// One variant rather than nine. The user and org screens are a dozen flat
@@ -293,6 +333,10 @@ impl Req {
             Req::Exec { argv, dir } => match dir {
                 Some(d) => format!("exec:{}:{}", d.display(), argv.join(" ")),
                 None => format!("exec:{}", argv.join(" ")),
+            },
+            Req::ExecStdin { argv, dir, .. } => match dir {
+                Some(d) => format!("exec-stdin:{}:{}", d.display(), argv.join(" ")),
+                None => format!("exec-stdin:{}", argv.join(" ")),
             },
             Req::Image { url } => format!("image:{url}"),
             Req::Page { url } => format!("page:{url}"),
@@ -470,7 +514,7 @@ fn parse(req: &Req, bytes: Vec<u8>) -> Got {
         // It worked, which is the whole answer. What `gh run rerun` prints
         // on the way is prose for a terminal and is not read.
         Req::Do { .. } => Got::Json(Arc::new(serde_json::Value::Null)),
-        Req::Exec { .. } => {
+        Req::Exec { .. } | Req::ExecStdin { .. } => {
             let line = first_line(&bytes, "");
             if line.is_empty() {
                 Got::Json(Arc::new(serde_json::Value::Null))
@@ -483,8 +527,11 @@ fn parse(req: &Req, bytes: Vec<u8>) -> Got {
 }
 
 /// One non-interactive command (`gh`, `git`, `sh`) run off the main thread
-/// with stdin closed so it can never hang waiting for a terminal prompt.
-fn exec(argv: &[String], dir: Option<&std::path::Path>) -> Got {
+/// with stdin closed or piped from `stdin`, so it can never hang waiting for a
+/// terminal prompt.
+fn exec(argv: &[String], dir: Option<&std::path::Path>, stdin: Option<&Secret>) -> Got {
+    use std::io::Write;
+    use std::process::Stdio;
     let Some((prog, args)) = argv.split_first() else {
         return Got::Failed("empty command".into());
     };
@@ -493,11 +540,31 @@ fn exec(argv: &[String], dir: Option<&std::path::Path>) -> Got {
     } else {
         Command::new(prog)
     };
-    cmd.args(args).stdin(std::process::Stdio::null());
+    cmd.args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
     if let Some(d) = dir {
         cmd.current_dir(d);
     }
-    match cmd.output() {
+    let output = if let Some(secret) = stdin {
+        match cmd.spawn() {
+            Ok(mut child) => {
+                if let Some(mut pipe) = child.stdin.take() {
+                    let _ = pipe.write_all(secret.as_bytes());
+                }
+                child.wait_with_output()
+            }
+            Err(e) => Err(e),
+        }
+    } else {
+        cmd.output()
+    };
+    match output {
         Ok(o) if o.status.success() => {
             let line = first_line(&o.stdout, "");
             if line.is_empty() {
@@ -552,7 +619,10 @@ fn ask(repo: &str, req: &Req, seen: &Mutex<Granted>) -> (Got, Option<Vec<u8>>) {
     let args: Vec<String> = match req {
         // `gh <subcommand>`, not `gh api`, so they take the other route.
         Req::Cmd { args } | Req::Do { args } => return (cmd(req, args), None),
-        Req::Exec { argv, dir } => return (exec(argv, dir.as_deref()), None),
+        Req::Exec { argv, dir } => return (exec(argv, dir.as_deref(), None), None),
+        Req::ExecStdin { argv, dir, stdin } => {
+            return (exec(argv, dir.as_deref(), Some(stdin)), None)
+        }
         Req::Runs { query } => vec![format!("repos/{repo}/actions/runs?{query}")],
         Req::Jobs { run, .. } => vec![format!("repos/{repo}/actions/runs/{run}/jobs?per_page=100")],
         Req::Log { job } => vec![
@@ -963,7 +1033,7 @@ pub(crate) mod probe {
         }
         match req {
             Req::Do { args } => SENT.with_borrow_mut(|s| s.push((args.to_vec(), false))),
-            Req::Exec { argv, dir } => {
+            Req::Exec { argv, dir } | Req::ExecStdin { argv, dir, .. } => {
                 SENT.with_borrow_mut(|s| s.push((argv.to_vec(), dir.is_some())))
             }
             _ => {}

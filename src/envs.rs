@@ -1038,22 +1038,18 @@ fn env_menu(repo: &str, e: &Env, fetch: &Arc<Fetcher>, writes: &Writes) -> (Menu
     let secret_row = items.len();
     // Not a `confirm()`: gh stops and asks for the value, which is both the
     // prompt and the way out.
-    items.push(
-        Item::new(
-            "Set a secret here",
-            "gh secret set --env",
-            Act::Prompt {
-                label: format!("name of the new {} secret", e.name),
-                initial: String::new(),
-                argv: ["gh", "secret", "set", "{}"]
-                    .into_iter()
-                    .map(String::from)
-                    .chain(scope_args(repo, Some(&e.name)))
-                    .collect(),
-            },
-        )
-        .detaches(),
-    );
+    items.push(Item::new(
+        "Set a secret here",
+        "gh secret set --env (in-TUI)",
+        Act::PromptSecret {
+            label: format!("name of the new {} secret", e.name),
+            argv: ["gh", "secret", "set", "{}"]
+                .into_iter()
+                .map(String::from)
+                .chain(scope_args(repo, Some(&e.name)))
+                .collect(),
+        },
+    ));
     items.push(
         Item::new(
             "Delete environment",
@@ -2577,23 +2573,30 @@ mod tests {
             assert!(matches!(m.answered(Some("FINE".into())), Flow::Continue));
         }
         let mut m = menu_of("staging");
+        crate::gh::probe::commands();
         m.on_action(Action::Activate, 2);
-        match m.answered(Some(" DEPLOY_KEY ".into())) {
-            Flow::Detach(argv) => assert_eq!(
-                argv,
-                [
-                    "gh",
-                    "secret",
-                    "set",
-                    "DEPLOY_KEY",
-                    "--repo",
-                    REPO,
-                    "--env",
-                    "staging"
-                ]
+        assert!(
+            matches!(
+                m.answered(Some(" DEPLOY_KEY ".into())),
+                Flow::Edit { masked: true, .. }
             ),
-            _ => panic!("a good name runs gh"),
-        }
+            "a good name opens masked value input in-TUI"
+        );
+        assert!(matches!(m.answered(Some("s3cr3t".into())), Flow::Dirty));
+        let argv = finish_in_tui(&mut m);
+        assert_eq!(
+            argv,
+            [
+                "gh",
+                "secret",
+                "set",
+                "DEPLOY_KEY",
+                "--repo",
+                REPO,
+                "--env",
+                "staging"
+            ]
+        );
         let mut m = menu_of("staging");
         m.on_action(Action::Activate, 0);
         assert!(matches!(m.answered(Some("30".into())), Flow::Dirty));

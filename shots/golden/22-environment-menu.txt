@@ -2,7 +2,7 @@ environment · production
      [ Set wait timer ]   gh api -X PUT             │Set wait timer
        Stop the author approving their own deploy   │production
        Required reviewers     1 now                 │────────────────────────────────────────────────────────────────────────
-       Set a secret here     gh secret set --env    │Every job targeting this environment waits that long
+       Set a secret here     gh secret set --env (… │Every job targeting this environment waits that long
        Delete environment     gh api -X DELETE    ! │before it starts, and anyone can cancel it meanwhile.
                                                     │The whole environment is sent, so its reviewers and
                                                     │branch policy are unchanged.

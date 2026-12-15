@@ -707,16 +707,14 @@ impl Prs {
     /// anywhere. In the clone, "the current branch" is the one this screen is
     /// about.
     fn create(&self) -> Flow {
-        Flow::DetachIn {
-            dir: self.dir.clone(),
-            argv: vec![
-                "gh".into(),
-                "pr".into(),
-                "create".into(),
-                "--repo".into(),
-                self.repo.clone(),
-            ],
-        }
+        Flow::Push(Box::new(crate::pr_form::PrForm::create(
+            &self.repo,
+            &self.dir,
+            None,
+            None,
+            Arc::clone(&self.fetch),
+            self.writes.clone(),
+        )))
     }
 
     fn pr_menu(&self, pr: &Pr) -> Menu {
@@ -752,8 +750,19 @@ impl Prs {
                 Act::Run(gh(&["diff", &n, "--name-only"])),
             )
             .detaches(),
-            // gh opens an editor or prompts for the body itself.
-            Item::new("Comment", "gh pr comment", Act::Run(gh(&["comment", &n]))).detaches(),
+            Item::new(
+                "Comment",
+                "gh pr comment --body",
+                Act::Edit {
+                    title: format!("Comment on PR #{n}"),
+                    initial: String::new(),
+                    multiline: true,
+                    max_len: None,
+                    argv: gh(&["comment", &n, "--body", "{}"]),
+                },
+            )
+            .confirm()
+            .note(&["Opens a multiline textbox and posts the comment in-TUI."]),
         ];
         // The bash screen's ctrl-a, as a row -- a key nobody is told about is
         // a key nobody finds. It sits with the items above it because those
@@ -848,16 +857,25 @@ impl Prs {
                 .confirm()
                 .note(&["Asks them for a review, which notifies them."]),
             );
-            // Interactive: gh asks what to change.
-            items.push(
-                Item::new(
-                    "Edit title / body",
-                    "gh pr edit",
-                    Act::Run(gh(&["edit", &n])),
-                )
-                .detaches(),
-            );
             let pr_num = pr.number;
+            let pr_title = pr.title.clone();
+            items.push(Item::new(
+                "Edit title / body",
+                "edit in github-tui",
+                Act::open({
+                    let (repo, fetch, writes) =
+                        (repo.clone(), Arc::clone(&self.fetch), self.writes.clone());
+                    move || {
+                        Box::new(crate::pr_form::PrForm::edit(
+                            &repo,
+                            pr_num,
+                            &pr_title,
+                            Arc::clone(&fetch),
+                            writes.clone(),
+                        ))
+                    }
+                }),
+            ));
             items.push(Item::new(
                 "Merge",
                 "merge or update branch in github-tui",
@@ -1161,7 +1179,6 @@ impl Screen for Prs {
                 // body itself, which is why this needs no field. The list is
                 // re-asked afterwards, since there may be one more in it.
                 if let Control::Action { .. } = self.controls[c] {
-                    self.stale = true;
                     return self.create();
                 }
                 // A dropdown with nothing in it has nothing to open.
@@ -1386,13 +1403,12 @@ mod tests {
                 ));
             }
         }
-        // And the two that are not menu rows.
-        match p.create() {
-            Flow::DetachIn { dir, argv } => {
-                out.push(("new pull request".into(), false, argv, Some(dir)))
-            }
-            _ => panic!("new pull request runs from inside the clone"),
-        }
+        // And the two that are not menu rows: `new pull request` pushes the
+        // in-TUI `PrForm`, and `o` opens the PR URL via `crate::browse`.
+        assert!(
+            matches!(p.create(), Flow::Push(_)),
+            "new pull request opens in-TUI PrForm"
+        );
         crate::OPENED.with_borrow_mut(Vec::clear);
         assert!(
             matches!(p.on_action(Action::Key('o'), 1), Flow::Dirty),
@@ -2055,7 +2071,7 @@ mod tests {
                 assert_eq!(dir, None, "{label} has no business in the clone");
             }
         }
-        assert_eq!(local, 4, "checkout on three menus, and new pull request");
+        assert_eq!(local, 3, "checkout on three menus");
 
         // A row that names a directory runs inside it via Req::Exec once `y` arrives.
         let mut m = p.pr_menu(&p.prs[0]);
@@ -2069,13 +2085,12 @@ mod tests {
         let (argv, placed) = sent.into_iter().last().expect("checkout sent");
         assert!(placed, "checkout runs from inside the clone");
         assert_eq!(&argv[..3], ["gh", "pr", "checkout"]);
-        // And the sidebar's enter is the command `create` builds.
+        // And the sidebar's enter opens the in-TUI `PrForm` (which marks `writes` on submit).
         let action = p.controls.len() - 1;
         assert!(matches!(
             p.on_sidebar(Action::Activate, action),
-            Flow::DetachIn { .. }
+            Flow::Push(_)
         ));
-        assert!(p.stale, "a new pull request was not followed by a re-read");
     }
 
     /// gh refuses a request for changes with no body, so the row asks for

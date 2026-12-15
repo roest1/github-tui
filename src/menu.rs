@@ -43,7 +43,7 @@ use std::time::{Duration, Instant};
 
 use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
 
-use crate::gh::{Fetcher, Got, Req, IN_FLIGHT};
+use crate::gh::{Fetcher, Got, Req, Secret, IN_FLIGHT};
 use crate::paint::{BOLD, DIM, GRN, GRY, OFF, ORG, RED};
 
 const SPINNER: [&str; 10] = [
@@ -115,6 +115,13 @@ pub enum Act {
         /// The command, with `{}` standing for the answer.
         argv: Vec<String>,
     },
+    /// Open a masked `•` `TextBox` modal for a secret value, then pipe the
+    /// value via stdin to `argv` (never placing the secret in argv or previews).
+    Secret { title: String, argv: Vec<String> },
+    /// Two-step secret creation: ask for the secret's name via `Flow::Ask`,
+    /// then open a masked `•` `TextBox` modal for its value and pipe the value
+    /// via stdin to `argv` (with `{}` replaced by the name).
+    PromptSecret { label: String, argv: Vec<String> },
 }
 
 /// The screen an item opens, and how to build it again.
@@ -301,6 +308,11 @@ enum Outcome {
     },
 }
 
+enum MenuAsk {
+    Item(usize),
+    SecretValue { item: usize, argv: Vec<String> },
+}
+
 pub struct Menu {
     subject: String,
     kind: String,
@@ -315,7 +327,7 @@ pub struct Menu {
     marks: Option<Writes>,
     /// The item whose question is outstanding. The screen has to remember
     /// what it asked -- `app` carries the text and nothing else.
-    asking: Option<usize>,
+    asking: Option<MenuAsk>,
     /// An item waiting on a `y`, with the command already resolved -- so the
     /// prompt can show exactly what is about to run, including whatever was
     /// typed into a field a moment ago.
@@ -382,6 +394,36 @@ impl Menu {
             return Flow::Dirty;
         }
         self.run(i, argv)
+    }
+
+    /// Pipe a secret value via stdin to `argv` asynchronously inside the TUI.
+    fn run_secret(&mut self, i: usize, argv: Vec<String>, value: String) -> Flow {
+        let dir = self.items.get(i).and_then(|item| item.dir.clone());
+        let Some(fetch) = &self.fetch else {
+            return Flow::Dirty;
+        };
+        let label = self
+            .items
+            .get(i)
+            .map(|it| it.label.clone())
+            .unwrap_or_default();
+        let req = Req::ExecStdin {
+            argv: argv.clone(),
+            dir,
+            stdin: Secret::new(value),
+        };
+        self.outcome = None;
+        self.status.clear();
+        fetch.send(req.clone());
+        self.running = Some(Running {
+            item: i,
+            label,
+            argv,
+            req,
+            started: Instant::now(),
+            spin_frame: 0,
+        });
+        Flow::Dirty
     }
 
     /// Execute the command: asynchronously in-TUI when possible, or via
@@ -640,6 +682,24 @@ impl Screen for Menu {
                     lines.push(format!("  {ORG}{line}{OFF}"));
                 }
             }
+            Act::Secret { argv, title } => {
+                lines.push(format!("{GRY}opens hidden input:{OFF}"));
+                lines.push(format!("  {ORG}{title}{OFF}"));
+                lines.push(String::new());
+                lines.push(format!("{GRY}then pipes via stdin to:{OFF}"));
+                for line in wrap_argv(argv, wide) {
+                    lines.push(format!("  {ORG}{line}{OFF}"));
+                }
+            }
+            Act::PromptSecret { argv, label } => {
+                lines.push(format!("{GRY}asks name, then hidden value:{OFF}"));
+                lines.push(format!("  {ORG}{label}{OFF}"));
+                lines.push(String::new());
+                lines.push(format!("{GRY}then pipes via stdin to:{OFF}"));
+                for line in wrap_argv(argv, wide) {
+                    lines.push(format!("  {ORG}{line}{OFF}"));
+                }
+            }
         }
         Pane { image: None, lines }
     }
@@ -687,7 +747,7 @@ impl Screen for Menu {
             }
             Act::Prompt { label, initial, .. } => {
                 let (label, initial) = (label.clone(), initial.clone());
-                self.asking = Some(sel);
+                self.asking = Some(MenuAsk::Item(sel));
                 Flow::Ask { label, initial }
             }
             Act::Edit {
@@ -699,12 +759,32 @@ impl Screen for Menu {
             } => {
                 let (title, initial, multiline, max_len) =
                     (title.clone(), initial.clone(), *multiline, *max_len);
-                self.asking = Some(sel);
+                self.asking = Some(MenuAsk::Item(sel));
                 Flow::Edit {
                     title,
                     initial,
                     multiline,
+                    masked: false,
                     max_len,
+                }
+            }
+            Act::Secret { title, .. } => {
+                let title = title.clone();
+                self.asking = Some(MenuAsk::Item(sel));
+                Flow::Edit {
+                    title,
+                    initial: String::new(),
+                    multiline: false,
+                    masked: true,
+                    max_len: None,
+                }
+            }
+            Act::PromptSecret { label, .. } => {
+                let label = label.clone();
+                self.asking = Some(MenuAsk::Item(sel));
+                Flow::Ask {
+                    label,
+                    initial: String::new(),
                 }
             }
         }
@@ -712,15 +792,46 @@ impl Screen for Menu {
 
     /// The answer to the one question a menu can ask.
     fn answered(&mut self, text: Option<String>) -> Flow {
-        let Some(i) = self.asking.take() else {
+        let Some(asking) = self.asking.take() else {
             return Flow::Continue;
         };
+        let i = match asking {
+            MenuAsk::Item(i) => i,
+            MenuAsk::SecretValue { item, argv } => {
+                let Some(val) = text.filter(|t| !t.is_empty()) else {
+                    return Flow::Dirty;
+                };
+                return self.run_secret(item, argv, val);
+            }
+        };
+        if let Some(Act::Secret { argv, .. }) = self.items.get(i).map(|it| &it.act) {
+            let Some(val) = text.filter(|t| !t.is_empty()) else {
+                return Flow::Dirty;
+            };
+            let argv = argv.clone();
+            return self.run_secret(i, argv, val);
+        }
         // Abandoned, or typed nothing. An empty answer is a cancel rather than
         // a command run with an empty argument -- `--delete ""` is not
         // something to find out about afterwards.
         let Some(text) = text.filter(|t| !t.trim().is_empty()) else {
             return Flow::Dirty;
         };
+        if let Some(Act::PromptSecret { argv, .. }) = self.items.get(i).map(|it| &it.act) {
+            let name = text.trim();
+            let filled: Vec<String> = argv.iter().map(|a| a.replace("{}", name)).collect();
+            self.asking = Some(MenuAsk::SecretValue {
+                item: i,
+                argv: filled,
+            });
+            return Flow::Edit {
+                title: format!("Value for {name}"),
+                initial: String::new(),
+                multiline: false,
+                masked: true,
+                max_len: None,
+            };
+        }
         let argv = match self.items.get(i).map(|it| &it.act) {
             Some(Act::Prompt { argv, .. }) | Some(Act::Edit { argv, .. }) => argv,
             _ => return Flow::Continue,
@@ -775,7 +886,11 @@ pub(crate) mod check {
     /// for. `None` for an item that runs nothing.
     pub(crate) fn argv_of(item: &Item) -> Option<&Vec<String>> {
         match &item.act {
-            Act::Run(argv) | Act::Prompt { argv, .. } | Act::Edit { argv, .. } => Some(argv),
+            Act::Run(argv)
+            | Act::Prompt { argv, .. }
+            | Act::Edit { argv, .. }
+            | Act::Secret { argv, .. }
+            | Act::PromptSecret { argv, .. } => Some(argv),
             // Another screen, browser open, or tab switch — runs no external command.
             Act::Browse(_) | Act::Open(_) | Act::Switch(_) => None,
         }
@@ -823,9 +938,15 @@ pub(crate) mod check {
         let words: Vec<&str> = argv.iter().map(String::as_str).collect();
         match words.as_slice() {
             ["gh", "pr", "view" | "diff", ..] | ["gh", "browse", ..] => Kind::Reads,
-            ["gh", "pr", "create" | "comment", ..] | ["gh", "secret", "set", ..] => Kind::GhAsks,
+            ["gh", "secret", "set", ..] => Kind::GhAsks,
+            ["gh", "pr", "create", rest @ ..] if !rest.contains(&"--title") => Kind::GhAsks,
+            ["gh", "pr", "comment", rest @ ..] if !rest.contains(&"--body") => Kind::GhAsks,
             // With no flag saying what to change, gh asks what to edit.
-            ["gh", "pr", "edit", rest @ ..] if !rest.iter().any(|a| a.starts_with("--add-")) => {
+            ["gh", "pr", "edit", rest @ ..]
+                if !rest
+                    .iter()
+                    .any(|a| a.starts_with("--add-") || *a == "--title" || *a == "--body") =>
+            {
                 Kind::GhAsks
             }
             _ => Kind::Writes,
@@ -1235,11 +1356,13 @@ mod tests {
                 title,
                 initial,
                 multiline,
+                masked,
                 max_len,
             } => {
                 assert_eq!(title, "Edit description");
                 assert_eq!(initial, "old");
                 assert!(!multiline);
+                assert!(!masked);
                 assert_eq!(max_len, Some(350));
             }
             _ => panic!("expected Flow::Edit"),

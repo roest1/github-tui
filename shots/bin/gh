@@ -423,7 +423,9 @@ def api(path):
         if not p:
             return None
         ms = {214: "clean", 213: "behind", 211: "blocked", 208: "draft", 203: "clean"}.get(num, "clean")
-        return {"number": p["number"], "title": p["title"], "state": "open", "draft": p["isDraft"],
+        return {"number": p["number"], "title": p["title"],
+                "body": f"Updates {p['headRefName']} for the harbor controller.\n\n- Tested on bench hardware\n- Keeps lamp and horn timings deterministic",
+                "state": "open", "draft": p["isDraft"],
                 "merged": False, "mergeable": True, "mergeable_state": ms,
                 "head": {"ref": p["headRefName"], "sha": p["headRefOid"]},
                 "base": {"ref": p["baseRefName"]}}

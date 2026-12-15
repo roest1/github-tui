@@ -1,0 +1,40 @@
+edit PR #213 · sam-dev/lighthouse
+     [ Title ]   Read tide tables from the harbo…   │Pull request #213
+       Body     4 lines · 123 chars                 │sam-dev/lighthouse
+                                                    │────────────────────────────────────────────────────────────────────────
+       Save changes     gh pr edit             save │Title
+                                                    │  Read tide tables from the harbor API
+                                                    │
+                                                    │Body
+                                                    │  Updates feat/tide-tables for the harbor controller.
+                                                    │
+                                                    │  - Tested on bench hardware
+                                                    │  - Keeps lamp and horn timings deterministic
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ enter opens textbox · - back · ctrl-c quit

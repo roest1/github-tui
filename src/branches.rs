@@ -929,36 +929,27 @@ impl Branches {
                 );
             }
             None if !self.is_default(&name) => {
-                // `gh pr create` with no flags PROMPTS for title and body on a
-                // tty, which is why this needs no text input of its own.
-                items.push(
-                    Item::new(
-                        "New pull request",
-                        "gh pr create",
-                        // `--repo` is load-bearing, not tidiness: without it
-                        // `gh pr create` resolves the repo from the process's
-                        // cwd, and this TUI is launched from anywhere --
-                        // which is the entire point of the repo index. Run
-                        // from outside the clone it failed with `not a git
-                        // repository`. Verified that `-R` alone is enough: gh
-                        // resolves the base branch from the API, so there is
-                        // no `--base` to supply.
-                        Act::Run(vec![
-                            "gh".into(),
-                            "pr".into(),
-                            "create".into(),
-                            "--repo".into(),
-                            repo.clone(),
-                            "--head".into(),
-                            name.clone(),
-                        ]),
-                    )
-                    .detaches()
-                    .note(&[
-                        "gh asks for the title and body itself, so this",
-                        "needs no text entry of its own.",
-                    ]),
-                );
+                let head = name.clone();
+                let base = self.local.default.clone();
+                let dir = self.dir.clone();
+                items.push(Item::new(
+                    "New pull request",
+                    "create in github-tui",
+                    Act::open({
+                        let (repo, fetch, writes) =
+                            (repo.clone(), Arc::clone(&self.fetch), self.writes.clone());
+                        move || {
+                            Box::new(crate::pr_form::PrForm::create(
+                                &repo,
+                                &dir,
+                                Some(&head),
+                                base.as_deref(),
+                                Arc::clone(&fetch),
+                                writes.clone(),
+                            ))
+                        }
+                    }),
+                ));
             }
             None => {}
         }

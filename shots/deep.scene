@@ -25,7 +25,11 @@ keys jj<cr>
 wait Checkout locally
 shot 19-pull-request-menu
 
-keys -
+keys /Edit title<cr><cr>
+wait Save changes
+shot 28-pr-form
+
+keys --
 wait 0 of 5 ticked
 keys <space>j<space>gg
 wait 2 of 5 ticked

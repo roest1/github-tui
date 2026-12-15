@@ -40,6 +40,7 @@ pub mod model;
 pub mod nvim;
 pub mod orgs;
 pub mod paint;
+pub mod pr_form;
 pub mod prs;
 pub mod readme;
 pub mod render;
@@ -261,6 +262,7 @@ mod tests {
         ("RepoSettings", "25-repo-settings"),
         ("OrgSettings", "26-org-settings"),
         ("Merge", "27-merge-pr"),
+        ("PrForm", "28-pr-form"),
     ];
 
     /// Read off the source, so a screen cannot be added and left out: every
