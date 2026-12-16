@@ -363,7 +363,7 @@ index 1111111..2222222 100644
             .output()
             .expect("the stand-in runs");
         let diff = String::from_utf8(diff.stdout).expect("text");
-        for (name, diff, cells) in [("131", diff.as_str(), 131), ("awkward", AWKWARD, 100)] {
+        for (name, diff, cells) in [("135", diff.as_str(), 135), ("awkward", AWKWARD, 100)] {
             let out = run(&given(diff), cells).expect("delta draws it");
             assert!(read(&out, cells).is_ok());
             std::fs::write(recordings().join(name), out).expect("written");

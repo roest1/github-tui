@@ -12,3 +12,10 @@ keys ggkl
 wait fix/beam-drift
 keys j
 shot 10-narrow-branches
+keys ggkl
+wait #214
+keys j
+shot 32-narrow-pull-requests
+keys h
+wait created by
+shot 33-narrow-filters

@@ -1,6 +1,6 @@
  👤 sam-dev  📂 Repos  [ 🏢 Orgs ]                                                                                               ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-     [ harborworks ]   Instruments for worki…  team │harborworks
+ [ harborworks ]   Instruments for working h…  team │harborworks
                                                     │Harborworks
                                                     │
                                                     │Instruments for working harbors
@@ -37,4 +37,4 @@
                                                     │
                                                     │
  enter open · r refresh
- k at the top row reaches the tabs · ctrl-c quit
+ k at the top row reaches the tabs · < collapse · ctrl-c quit

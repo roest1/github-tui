@@ -1,30 +1,30 @@
 PR #213 · diff
-     [ src/tide.rs ]
-       ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ [ src/tide.rs ]
+   ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-       ───────────────────────────┐
-       14: pub struct TideTable { │
-       ───────────────────────────┘
-       │ 14 │    pub harbor: String,                                    │ 14 │    pub harbor: String,
-       │ 15 │    pub entries: Vec<TideEntry>,                           │ 15 │    pub entries: Vec<TideEntry>,
-       │    │                                                           │ 16 │    pub fetched_at: i64,
-       │ 16 │}                                                          │ 17 │}
-       │ 17 │                                                           │ 18 │
-       │ 18 │pub fn next_high(table: &TideTable, now: i64) -> Option<&T↴│ 19 │pub fn next_high(table: &TideTable, now: i64) -> Option<&T↴
-       │    │                                               …ideEntry> {│    │                                               …ideEntry> {
-       │ 19 │    table.entries.first()                                  │ 20 │    table.entries.iter().find(|e| e.epoch >= now && e.high)
-       │ 20 │}                                                          │ 21 │}
+   ───────────────────────────┐
+   14: pub struct TideTable { │
+   ───────────────────────────┘
+   │ 14 │    pub harbor: String,                                      │ 14 │    pub harbor: String,
+   │ 15 │    pub entries: Vec<TideEntry>,                             │ 15 │    pub entries: Vec<TideEntry>,
+   │    │                                                             │ 16 │    pub fetched_at: i64,
+   │ 16 │}                                                            │ 17 │}
+   │ 17 │                                                             │ 18 │
+   │ 18 │pub fn next_high(table: &TideTable, now: i64) -> Option<&Tid↴│ 19 │pub fn next_high(table: &TideTable, now: i64) -> Option<&Tid↴
+   │    │                                                   …eEntry> {│    │                                                   …eEntry> {
+   │ 19 │    table.entries.first()                                    │ 20 │    table.entries.iter().find(|e| e.epoch >= now && e.high)
+   │ 20 │}                                                            │ 21 │}
 
-       src/harbor.rs
-       ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   src/harbor.rs
+   ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-       ────────────────────────────────────────────────────────────┐
-       42: pub fn sync(harbor: &str) -> Result<TideTable, Error> { │
-       ────────────────────────────────────────────────────────────┘
-       │ 42 │    let raw = fetch_json(harbor)?;                         │ 42 │    let raw = fetch_json(harbor)?;
-       │    │                                                           │ 43 │    cache::store(harbor, &raw)?;
-       │ 43 │    parse_table(&raw)                                      │ 44 │    parse_table(&raw)
-       │ 44 │}                                                          │ 45 │}
+   ────────────────────────────────────────────────────────────┐
+   42: pub fn sync(harbor: &str) -> Result<TideTable, Error> { │
+   ────────────────────────────────────────────────────────────┘
+   │ 42 │    let raw = fetch_json(harbor)?;                           │ 42 │    let raw = fetch_json(harbor)?;
+   │    │                                                             │ 43 │    cache::store(harbor, &raw)?;
+   │ 43 │    parse_table(&raw)                                        │ 44 │    parse_table(&raw)
+   │ 44 │}                                                            │ 45 │}
 
 
 

@@ -1,0 +1,40 @@
+ sam-dev/lighthouse  [ 📓 About ]   Branches   Pull Requests   Actions                ⚙️ Settings
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ [ Keeps the light on: beam, horn and ] │README.md
+   tide control for small harbors       │───────────────────────────────────────────────────────────
+                                        │Lighthouse
+   🌎 public  📜 MIT  🌿 main · 2h ago  │
+   ⭐ 1284   👀 31   🍴 97   v2.4.0     │Keeps the light on for small harbors. One board drives
+                                        │the beam, the fog horn and the tide gauge, and keeps
+   🔖 rust  embedded  maritime  iot     │going when the network does not.
+                                        │
+   🧬 ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■  │Quick start
+      ● Rust 71.2%                      │
+      ● TypeScript 16.8%                │┃ cargo install lighthouse
+      ● Shell 7.4%   ● Lua 4.6%         │┃ lighthouse run --harbor portland
+                                        │
+    Actions     7 recent runs          │┃ Tip
+                                        │┃ Add --dry-run to see what the lamp would do without
+   👥 5 contributors                    │┃ turning it.
+        sam-dev             412         │
+        mika-ito            268         │What it does
+        jo-park              91         │
+        dependabot[bot]      57         │• Turns the lamp once a minute, and says so when it is
+        ana-reyes            12         │  late
+                                        │• Sounds the horn every thirty seconds in fog
+                                        │• Reads tide tables from the harbor API and keeps a day
+                                        │  of them on disk
+                                        │
+                                        │Pin │ Drives         │ Idle
+                                        │────┼────────────────┼─────
+                                        │4   │ the lamp motor │ low
+                                        │7   │ the horn relay │ low
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+ enter edit · v read the README · o browser · r refresh
+ k at the top row reaches the tabs · < collapse · - back · ctrl-c quit

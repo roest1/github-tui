@@ -1,24 +1,24 @@
  👤 sam-dev  [ 📂 Repos ]  🏢 Orgs                                   ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────
-     [ ▸ private ]   sam-dev · 2 repos            │private
-                                                  │
-       ▸ public     sam-dev, BurntSushi · 4 repos │~/github/private
-                                                  │
-                                                  │sam-dev · 2 repos
-                                                  │
-                                                  │Lanes come from where you fi…
-                                                  │its remote — a clone of some…
-                                                  │stays where you put it and s…
-                                                  │is.
-                                                  │
-                                                  │One here has no github remot…
-                                                  │
-                                                  │
-                                                  │
-                                                  │
-                                                  │
-                                                  │
-                                                  │
-                                                  │
+ [ ▸ private ]   sam-dev · 2 repos  │private
+                                    │
+   ▸ public     sam-dev, BurntSush… │~/github/private
+                                    │
+                                    │sam-dev · 2 repos
+                                    │
+                                    │Lanes come from where you filed a repo, no…
+                                    │its remote — a clone of someone else's pro…
+                                    │stays where you put it and still shows who…
+                                    │is.
+                                    │
+                                    │One here has no github remote.
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
  enter open/close
- k at the top row reaches the tabs · ctrl-c quit
+ k at the top row reaches the tabs · < collapse · ctrl-c quit

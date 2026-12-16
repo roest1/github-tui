@@ -835,7 +835,7 @@ impl Branches {
             ),
             None => (" ".repeat(6), idx::DIM),
         };
-        row.badged(pr, pr_colour)
+        row.badged(pr, pr_colour).spare(SPARE)
     }
 
     /// The branch's action menu -- the three-dots from the design.
@@ -1046,6 +1046,14 @@ impl Branches {
             .marks(&self.writes)
     }
 }
+
+/// What a narrow window's table goes without so that its names can be read, the
+/// first to go first: the author, behind and ahead with the rule between them,
+/// the age, then the checks. Never the pull request, which is six cells.
+///
+/// By place in the badges `decorate_branch_row` adds. At sixty columns they
+/// left the names no room at all.
+const SPARE: &[&[usize]] = &[&[0], &[2, 3, 4], &[1], &[5]];
 
 fn trunc(s: &str, w: usize) -> String {
     if s.chars().count() <= w {

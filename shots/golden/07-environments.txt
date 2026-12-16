@@ -1,8 +1,8 @@
 environments
-     [ 🎯 production ]   created 28…  🌿 👤 1 ⏱ 10m │🎯 production
-       🎯 staging     created 28w ago      no gates │created 2025-06-21 · updated 2025-12-29
+ [ 🎯 production ]   created 28w ago  🌿 👤 1 ⏱ 10m │🎯 production
+   🎯 staging     created 28w ago          no gates │created 2025-06-21 · updated 2025-12-29
                                                     │────────────────────────────────────────────────────────────────────────
-       + new environment     gh api -X PUT          │gates
+   + new environment     gh api -X PUT              │gates
                                                     │   ⏱  wait 10 min before deploying
                                                     │   👤 sam-dev
                                                     │   🌿 only protected branches may deploy
@@ -37,4 +37,4 @@ environments
                                                     │
                                                     │
                                                     │
- enter its menu · o browser · r refresh · - back · ctrl-c quit
+ enter its menu · o browser · r refresh · < collapse · - back · ctrl-c quit

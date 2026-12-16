@@ -1,0 +1,40 @@
+ sam-dev/lighthouse  📓 About  [  Branches ]…   ⚙️ Settings
+────────────────────────────────────────────────────────────
+ [ ○ [default] ⭐🔒 main ]   Merge …    1d     ✅ ok
+
+   ▾ your branches     2
+     ●   fix/beam-drift     Keep th…    2h     ✅ ok   #214
+         feat/keeper-dashboard          2d     ✅ ok   #208
+
+   ▸ all branches     6
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ enter what you can do to it · f fetch · r refresh
+ ● here  ○ local copy  ⭐ default  🔒 protected  behind │ …
+ k at the top row reaches the tabs · - back · ctrl-c quit

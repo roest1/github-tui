@@ -1,0 +1,27 @@
+# Sixty columns: github in one half of a split terminal. One column at a time,
+# and the tab you are on always on the strip.
+size 60 40
+run github
+wait public
+keys ggkl
+wait public
+keys j
+keys j<cr>/lighthouse<cr><cr>
+wait Keeps the light on
+shot 34-split-about
+keys l
+wait Quick start
+shot 35-split-readme
+keys h
+keys ggkl
+wait fix/beam-drift
+keys j
+shot 36-split-branches
+keys ggkl
+wait #214
+keys j
+shot 37-split-pull-requests
+keys ggkl
+wait Fog horn
+keys jjj
+shot 38-split-actions

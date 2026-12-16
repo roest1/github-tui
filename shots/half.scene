@@ -1,0 +1,27 @@
+# A hundred columns: half of a wide screen. Two columns, the left one kept to
+# two fifths, and About laid out again to fit it.
+size 100 40
+run github
+wait public
+keys ggkl
+wait public
+keys j
+shot 39-half-repos
+keys j<cr>/lighthouse<cr><cr>
+wait Quick start
+shot 40-half-about
+keys <
+wait > expand
+shot 41-half-collapsed
+keys >h
+keys ggkl
+wait fix/beam-drift
+keys ggkl
+wait #214
+keys j
+shot 42-half-pull-requests
+keys ggkl
+wait Fog horn
+keys jjj
+wait exit code 101
+shot 43-half-actions

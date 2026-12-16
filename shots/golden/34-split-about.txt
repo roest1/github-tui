@@ -1,0 +1,40 @@
+ sam-dev/lighthouse  [ 📓 About ]   Branches…   ⚙️ Settings
+────────────────────────────────────────────────────────────
+ [ Keeps the light on: beam, horn and tide ]
+   control for small harbors
+
+   🌎 public   📜 MIT   🌿 main · 2h ago
+   ⭐ 1284   👀 31   🍴 97   v2.4.0
+
+   🔖 rust  embedded  maritime  iot
+
+   🧬 ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■
+      ● Rust 71.2%   ● TypeScript 16.8%
+      ● Shell 7.4%   ● Lua 4.6%
+
+    Actions     7 recent runs
+
+   👥 5 contributors
+        sam-dev             412 commits
+        mika-ito            268 commits
+        jo-park              91 commits
+        dependabot[bot]      57 commits                 bot
+        ana-reyes            12 commits
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ l opens what is beside this
+ enter edit · v read the README · o browser · r refresh
+ k at the top row reaches the tabs · - back · ctrl-c quit

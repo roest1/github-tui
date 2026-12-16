@@ -1,0 +1,40 @@
+ 👤 sam-dev  [ 📂 Repos ]  🏢 Orgs                                                       ⚙️ Settings
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ [ ▸ private ]   sam-dev · 2 repos      │private
+                                        │
+   ▸ public     sam-dev, BurntSushi · … │~/github/private
+                                        │
+                                        │sam-dev · 2 repos
+                                        │
+                                        │Lanes come from where you filed a repo, not from
+                                        │its remote — a clone of someone else's project
+                                        │stays where you put it and still shows whose it
+                                        │is.
+                                        │
+                                        │One here has no github remote.
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+ enter open/close
+ k at the top row reaches the tabs · < collapse · ctrl-c quit

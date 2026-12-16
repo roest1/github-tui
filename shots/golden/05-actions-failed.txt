@@ -1,12 +1,12 @@
  sam-dev/lighthouse  📓 About   Branches   Pull Requests  [  Actions ]                                                        ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-         Read tide tables from the harbor …  ⏳ run │ci #405  fix/fog-horn
-       ● Keep the beam level when the wind …  ✅ ok │Fog horn: one blast every thirty seconds
-     [   Fog horn: one blast every thirty… ]❌ fail │pull request · sam-dev · 1d ago
-         Release v2.4.0     1d · main         ✅ ok │────────────────────────────────────────────────────────────────────────
-         Merge pull request #207 from sam-d…  ✅ ok │❌ failure · 2m21s · started 10:00 UTC
-         nightly     2d · main            🚫 cancel │
-         Sketch a dashboard for the keeper …  ✅ ok │❌ rust ······································································  2m19s
+     Read tide tables from the harbor API    ⏳ run │ci #405  fix/fog-horn
+   ● Keep the beam level when the wind shif…  ✅ ok │Fog horn: one blast every thirty seconds
+ [   Fog horn: one blast every thirty sec… ]❌ fail │pull request · sam-dev · 1d ago
+     Release v2.4.0     1d · main             ✅ ok │────────────────────────────────────────────────────────────────────────
+     Merge pull request #207 from sam-dev/l…  ✅ ok │❌ failure · 2m21s · started 10:00 UTC
+     nightly     2d · main                🚫 cancel │
+     Sketch a dashboard for the keeper on d…  ✅ ok │❌ rust ······································································  2m19s
                                                     │   ✅ Set up job ·····························································     3s
                                                     │   ✅ Run actions/checkout@v5 ················································     2s
                                                     │   ✅ Toolchain ······························································    14s
@@ -37,4 +37,4 @@
                                                     │
  enter jobs & steps · o browser · r refresh · b just fix/beam-drift
  e rerun · x cancel · L whole log
- k at the top row reaches the tabs · - back · ctrl-c quit
+ k at the top row reaches the tabs · < collapse · - back · ctrl-c quit

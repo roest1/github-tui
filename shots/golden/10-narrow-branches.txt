@@ -1,12 +1,12 @@
  sam-dev/lighthouse  📓 About  [  Branches ]   Pull Requests…      ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────
-     [ ○ [default] ⭐🔒 main ]👤 Sam Dev        1d                 ✅ ok
+ [ ○ [default] ⭐🔒 main ]   Merge pull req…    1d                 ✅ ok
 
-       ▾ your branches     2
-         ●   fix/beam-drift   👤 Sam Dev        2h    0 │ 1 ━      ✅ ok   #214
-             feat/keeper-da…  👤 Sam Dev        2d  ━ 1 │ 1 ━      ✅ ok   #208
+   ▾ your branches     2
+     ●   fix/beam-drift     Keep the beam l…    2h    0 │ 1 ━      ✅ ok   #214
+         feat/keeper-dashboard     Sketch a…    2d  ━ 1 │ 1 ━      ✅ ok   #208
 
-       ▸ all branches     6
+   ▸ all branches     6
 
 
 

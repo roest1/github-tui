@@ -1,40 +1,40 @@
  harborworks  📦 Repos  👥 Members  [ 🏷 Teams ]                                                                                  ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-     [ Keepers ]   On call for the lamp             │Keepers
-                                                    │On call for the lamp
-                                                    │────────────────────────────────────────────────────────────────────────
-                                                    │Team members and repo access need admin:org.
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
+ [ Keepers ]   On call for the lamp  │Keepers
+                                     │On call for the lamp
+                                     │────────────────────────────────────────────────────────────────────────
+                                     │Team members and repo access need admin:org.
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
  r refresh
- k at the top row reaches the tabs · - back · ctrl-c quit
+ k at the top row reaches the tabs · < collapse · - back · ctrl-c quit

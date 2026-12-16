@@ -244,15 +244,15 @@ enum Control {
         on: Vec<bool>,
     },
     /// Not a filter: a thing to do.
-    Action { name: &'static str, detail: String },
+    Action { name: &'static str },
 }
 
 impl Control {
     fn name(&self) -> &str {
         match self {
-            Control::Pick { name, .. }
-            | Control::Many { name, .. }
-            | Control::Action { name, .. } => name,
+            Control::Pick { name, .. } | Control::Many { name, .. } | Control::Action { name } => {
+                name
+            }
         }
     }
 
@@ -284,7 +284,9 @@ impl Control {
                     n => format!("{n} of {}", options.len()),
                 }
             }
-            Control::Action { detail, .. } => detail.clone(),
+            // Its name says it all, and the column is as wide as its widest
+            // row: whatever this says, the list beside it pays for.
+            Control::Action { .. } => String::new(),
         }
     }
 
@@ -405,7 +407,6 @@ impl Prs {
             },
             Control::Action {
                 name: "new pull request",
-                detail: "gh pr create".into(),
             },
         ];
         let open = vec![false; controls.len()];
@@ -1131,7 +1132,10 @@ impl Screen for Prs {
                 head.group = true;
                 head.expanded = self.open[c];
             }
-            rows.push(head.detail(ctl.summary()));
+            rows.push(match ctl {
+                Control::Action { .. } => head,
+                _ => head.detail(ctl.summary()),
+            });
             if !self.open[c] {
                 continue;
             }

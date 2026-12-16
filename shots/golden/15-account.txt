@@ -1,40 +1,40 @@
  [ 👤 sam-dev ]  📂 Repos  🏢 Orgs                                                                                               ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-     [    Sam Dev sam-dev ]                         │README.md
-       Lamps, horns and tides                       │────────────────────────────────────────────────────────────────────────
-                                                    │Sam Dev | Harbor engineer
-       @harborworks · Portland, ME · joined 2018    │
-       148 followers · 52 following                 │Currently @harborworks
-       23 public repos · 6 private                  │
-                                                    │I keep lighthouse running for small harbors.
-       links                                        │
-         website   lighthouse.example               │• Rust on the boards, TypeScript on the keeper's dashboard
-         linkedin  linkedin.com/in/sam-dev-example  │• Ask me about tide tables
-         mastodon  harbor.example/@sam              │
-                                                    │
-       achievements     4                           │
-            Pair Extraordinaire     x4 · gold       │
-            Pull Shark              x3 · silver     │
-            Quickdraw                               │
-            YOLO                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
+ [    Sam Dev sam-dev ]                         │README.md
+   Lamps, horns and tides                       │────────────────────────────────────────────────────────────────────────
+                                                │Sam Dev | Harbor engineer
+   @harborworks · Portland, ME · joined 2018    │
+   148 followers · 52 following                 │Currently @harborworks
+   23 public repos · 6 private                  │
+                                                │I keep lighthouse running for small harbors.
+   links                                        │
+     website   lighthouse.example               │• Rust on the boards, TypeScript on the keeper's dashboard
+     linkedin  linkedin.com/in/sam-dev-example  │• Ask me about tide tables
+     mastodon  harbor.example/@sam              │
+                                                │
+   achievements     4                           │
+        Pair Extraordinaire     x4 · gold       │
+        Pull Shark              x3 · silver     │
+        Quickdraw                               │
+        YOLO                                    │
+                                                │
+                                                │
+                                                │
+                                                │
+                                                │
+                                                │
+                                                │
+                                                │
+                                                │
+                                                │
+                                                │
+                                                │
+                                                │
+                                                │
+                                                │
+                                                │
+                                                │
+                                                │
+                                                │
  v read the README · o open on github.com · r refresh
- k at the top row reaches the tabs · ctrl-c quit
+ k at the top row reaches the tabs · < collapse · ctrl-c quit

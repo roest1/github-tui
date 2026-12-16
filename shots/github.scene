@@ -12,6 +12,12 @@ keys j<cr>/lighthouse<cr><cr>
 wait Keeps the light on
 shot 03-about
 
+# The README with the window to itself, and back.
+keys l<cr>
+wait line 1 of
+shot 31-readme-full-width
+keys h
+
 keys ggkl
 wait fix/beam-drift
 keys j

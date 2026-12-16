@@ -1,0 +1,40 @@
+ sam-dev/lighthouse  …  [  Actions ]            ⚙️ Settings
+────────────────────────────────────────────────────────────
+     Read tide tables from the harbor API     3m ·…  ⏳ run
+   ● Keep the beam level when the wind shifts         ✅ ok
+ [   Fog horn: one blast every thirty seconds ]     ❌ fail
+     Release v2.4.0     1d · main                     ✅ ok
+     Merge pull request #207 from sam-dev/lamp-timer  ✅ ok
+     nightly     2d · main                        🚫 cancel
+     Sketch a dashboard for the keeper on duty        ✅ ok
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ l opens what is beside this
+ enter jobs & steps · o browser · r refresh · b just fix/b…
+ e rerun · x cancel · L whole log
+ k at the top row reaches the tabs · - back · ctrl-c quit
