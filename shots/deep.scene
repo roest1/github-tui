@@ -30,8 +30,11 @@ wait Save changes
 shot 28-pr-form
 
 keys -<esc>ggj<cr>
-wait diff --git
+wait harbor.rs
 shot 29-diff-viewer
+keys s
+wait diff --git
+shot 30-diff-one-column
 
 keys --
 wait 0 of 5 ticked

@@ -19,7 +19,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   branch, read-only), `menu` (a row's actions — the design's three-dots), `merge` (merging
   one pull request), `pr_form` (writing or editing one), `drafts` (what was typed and not sent yet),
   `lost` (a command that failed after its screen was closed), `viewer` (a diff, a log or a README,
-  full width), `charts` (About's donut and sparklines),
+  full width), `delta` (a diff in two columns), `charts` (About's donut and sparklines),
   `user` (the user level — the root, and its Account and Keys tabs), `readme` (a
   README in a pane, About's and the profile's), `orgs`
   (the org list and one org's three tabs), `index` (every clone under
@@ -37,6 +37,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   that writes. It is about one repository, `sam-dev/lighthouse`; every other one exists and
   is empty, which is how the crawl gets the empty shape of each screen. A screen that asks for something new needs its answer added there; `shots/run`
   lists what was asked for and not answered, and fails.
+- `shots/delta/` — what a real `delta` drew, played back by `shots/bin/delta` and by the
+  tests. That file says when and how to record them again.
 - `shots/schema` — holds the stand-in, and the app's requests, to GitHub's published
   description of its REST API (github/rest-api-description, pinned by commit in the script):
   every path is one GitHub documents, every query parameter is one the endpoint takes, and
@@ -158,6 +160,22 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   The clone's own file is opened when it says exactly what GitHub's does, because a
   picture beside it can be drawn only from there. A picture on the web is not drawn. In
   kitty the plugin draws headings and not pictures (its `:checkhealth` says so).
+
+- **`delta` draws a diff in two columns, and the viewer keeps the keys.** Like `gdiff` in
+  dotfiles, but not handed the terminal: `j`, `/`, `n` and `r` are the viewer's. What has
+  to stay true:
+
+  *It is told where to put marks.* A file's name and a wrapped line look like any other row
+  in what it draws, so `n` and `/` go by private characters the options in `delta::args`
+  ask for. The user's own `[delta]` settings are read too, and cannot move one.
+
+  *No long line reaches it.* It compares two lines in memory that grows with the square of
+  them: one of 500 KB asked for 3 TB, and `--max-line-length` is not looked at when lines
+  are wrapped. `delta::given` cuts them, and says so on the line.
+
+  *One column is always there*: without `delta`, when it fails, in a narrow window, and on
+  `s`, which stays on the line the cursor was on. Failing is said, not being installed is
+  said only to `s`.
 
 - **No test and no scene starts a Neovim.** `Reader::open` answers `None` under test, and
   `shots/bin/nvim` exits at once, so the goldens are the text. What it draws is checked by

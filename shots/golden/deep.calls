@@ -33,6 +33,7 @@ pr diff 213 --name-only --repo sam-dev/lighthouse
 pr diff 213 --repo sam-dev/lighthouse
 # 28-pr-form
 # 29-diff-viewer
+# 30-diff-one-column
 # 20-bulk-menu
 # 21-steps
 api -i --allow-escape-sequences repos/sam-dev/lighthouse/actions/jobs/90050/logs
