@@ -30,7 +30,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use tui_core::{nav::Action, width::width, Canvas, Flow, Host, Image, Pane, Row, Screen, Tick};
 
-use crate::about::{avatar_req, Face, FACE_PX, FACE_ROWS, LIST};
+use crate::about::{avatar_req, list_cells, Face, FACE_PX, FACE_ROWS};
 use crate::gh::{Fetcher, Got, Maybe, Req, PAGE};
 use crate::orgs::{cut_row, OrgList};
 use crate::paint::{idx, BLU, BOLD, DIM, GRY, OFF, ORG, PUR, RED, YEL};
@@ -149,9 +149,9 @@ struct Profile {
 }
 
 impl Profile {
-    fn bio_lines(&self) -> Vec<String> {
+    fn bio_lines(&self, cells: usize) -> Vec<String> {
         match self.bio.as_deref().map(str::trim) {
-            Some(b) if !b.is_empty() => crate::about::wrap(b, LIST),
+            Some(b) if !b.is_empty() => crate::about::wrap(b, cells),
             _ => Vec::new(),
         }
     }
@@ -391,6 +391,8 @@ pub struct Account {
     face: Option<Face>,
     badges: HashMap<String, Badge>,
     no_badge: Option<Arc<Vec<u8>>>,
+    /// `list_cells` when the rows were last laid out.
+    cells: usize,
     sel: usize,
     status: String,
 }
@@ -438,6 +440,7 @@ impl Account {
             face: None,
             badges: HashMap::new(),
             no_badge: None,
+            cells: list_cells(),
             sel: 0,
             status: String::new(),
         }
@@ -451,7 +454,7 @@ impl Account {
         use AccountRow as A;
         let mut v = vec![A::Profile];
         if let Some(p) = &self.profile {
-            v.extend((0..p.bio_lines().len()).map(A::Bio));
+            v.extend((0..p.bio_lines(self.cells).len()).map(A::Bio));
             v.push(A::Nothing);
             if p.whereabouts().is_some() {
                 v.push(A::Whereabouts);
@@ -653,6 +656,16 @@ impl Screen for Account {
     }
 
     fn tick(&mut self) -> Tick {
+        // As on About: the bio wraps to the column.
+        let cells = list_cells();
+        if cells != self.cells {
+            let at = self.at(self.sel);
+            self.cells = cells;
+            if let Some(row) = self.layout().iter().position(|a| *a == at) {
+                self.sel = row;
+            }
+            return Tick::Retarget;
+        }
         if self.fetch.landed(&mut self.epoch_seen) {
             self.sync();
             return Tick::Changed;
@@ -708,7 +721,7 @@ impl Screen for Account {
                     }
                     r
                 }
-                (AccountRow::Bio(n), Some(p)) => more(p.bio_lines()[n].clone()),
+                (AccountRow::Bio(n), Some(p)) => more(p.bio_lines(self.cells)[n].clone()),
                 (AccountRow::Whereabouts, Some(p)) => {
                     Row::leaf(p.whereabouts().unwrap_or_default())
                 }

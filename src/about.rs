@@ -116,10 +116,25 @@ const CHART_H: u32 = 280;
 /// How many recent workflow runs to inspect for Actions analytics.
 const MAX_ANALYTICS_RUNS: usize = 10;
 
-/// The cells a row's text has in the list column: its 52, less the room the
-/// brackets move in. Two fewer at eighty columns, which is the narrowest this
-/// is laid out for; under that a row is cut with an ellipsis like any other.
+/// The most cells a row's text is laid out to, and what it has in the list
+/// column at 115 columns and more. `list_cells` is what there is now.
 pub(crate) const LIST: usize = 41;
+
+/// The cells a row's text has in the list column, which is narrower in a split
+/// terminal. Asked of the terminal, because a list is never told.
+///
+/// Kept by a screen rather than asked for by each thing it lays out: `rows` and
+/// `at` have to wrap to the same width, and the window can change in between.
+pub(crate) fn list_cells() -> usize {
+    #[cfg(test)]
+    let cells = tests::ROOM.get();
+    #[cfg(not(test))]
+    let cells = match tui_core::term::Terminal::size() {
+        Ok((cols, _)) if cols > 0 => tui_core::app::list_label_cells(cols) as usize,
+        _ => LIST,
+    };
+    cells.min(LIST)
+}
 
 /// An icon and the space after it.
 const ICON: usize = 3;
@@ -299,7 +314,7 @@ impl Info {
     /// Visibility, license, and the default branch with when it was last
     /// pushed to. GitHub does not say which license it is for one it cannot
     /// match, only that there is a file.
-    fn facts(&self) -> String {
+    fn facts(&self, cells: usize) -> String {
         let seen = self.visibility.to_lowercase();
         let mut parts = vec![format!(
             "{}{seen}{}",
@@ -325,12 +340,18 @@ impl Info {
                         age => format!(" \u{b7} {age} ago"),
                     },
                 );
-            parts.push(format!("\u{1f33f} {}{}", b.name, age.unwrap_or_default()));
+            parts.push(format!("\u{1f33f} {}", b.name));
+            let dated = format!("{}{}", parts[2], age.unwrap_or_default());
+            // Whole or not at all: "2h" and half an "ago" is worse than neither.
+            let whole = [&parts[..2], std::slice::from_ref(&dated)].concat();
+            if width(&spaced(&whole, cells)) <= cells {
+                parts[2] = dated;
+            }
         }
-        spaced(&parts)
+        spaced(&parts, cells)
     }
 
-    fn counts(&self) -> String {
+    fn counts(&self, cells: usize) -> String {
         let mut parts = vec![
             format!("\u{2b50} {}", compact(self.stargazer_count)),
             format!("\u{1f440} {}", compact(self.watchers.total_count)),
@@ -339,27 +360,26 @@ impl Info {
         if let Some(r) = &self.latest_release {
             parts.push(r.tag_name.clone());
         }
-        spaced(&parts)
+        spaced(&parts, cells)
     }
 
     /// The description, broken to the list's width, or that there is none.
-    fn description_lines(&self) -> Vec<String> {
+    fn description_lines(&self, cells: usize) -> Vec<String> {
         match self.description() {
-            Some(d) => wrap(d, LIST),
+            Some(d) => wrap(d, cells),
             None => vec!["no description".into()],
         }
     }
 
-    fn topic_lines(&self) -> Vec<String> {
+    fn topic_lines(&self, cells: usize) -> Vec<String> {
         match self.topics() {
             t if t.is_empty() => vec!["no topics".into()],
-            t => flow(&t, "  ", LIST - ICON),
+            t => flow(&t, "  ", cells - ICON),
         }
     }
 
-    /// The biggest languages with their shares, on two lines at most. The
-    /// pane has all of them.
-    fn legend(&self) -> Vec<String> {
+    /// The biggest languages with their shares. The pane has all of them.
+    fn legend(&self, cells: usize) -> Vec<String> {
         let named: Vec<String> = self
             .langs()
             .iter()
@@ -373,8 +393,10 @@ impl Info {
             })
             .collect();
         let named: Vec<&str> = named.iter().map(String::as_str).collect();
-        let mut lines = flow(&named, "   ", LIST - ICON);
-        lines.truncate(2);
+        let mut lines = flow(&named, "   ", cells - ICON);
+        // Four of them, which is two lines at the full width and one each in a
+        // column with no room for two abreast.
+        lines.truncate(if cells < LIST { 4 } else { 2 });
         lines
     }
 
@@ -696,6 +718,8 @@ pub struct About {
     people: Maybe<Vec<Person>>,
     /// The README, asked for by the first pane that shows it.
     readme: ReadmePane,
+    /// `list_cells` when the rows were last laid out.
+    cells: usize,
     sel: usize,
     status: String,
     epoch_seen: u64,
@@ -758,6 +782,7 @@ impl About {
             info: Maybe::Waiting,
             people: Maybe::Waiting,
             readme: ReadmePane::new(repo, Some(clone.to_path_buf()), fetch.clone()),
+            cells: list_cells(),
             sel: 0,
             status: String::new(),
             epoch_seen: 0,
@@ -978,11 +1003,14 @@ impl About {
             Maybe::Got(info) => {
                 let more = |what, lines: usize| (1..lines).map(move |n| At::More(what, n));
                 v.push(At::Description);
-                v.extend(more(More::Description, info.description_lines().len()));
+                v.extend(more(
+                    More::Description,
+                    info.description_lines(self.cells).len(),
+                ));
                 v.extend([At::Nothing, At::Facts, At::Counts, At::Nothing, At::Topics]);
-                v.extend(more(More::Topics, info.topic_lines().len()));
+                v.extend(more(More::Topics, info.topic_lines(self.cells).len()));
                 v.extend([At::Nothing, At::Langs]);
-                v.extend((0..info.legend().len()).map(|n| At::More(More::Legend, n)));
+                v.extend((0..info.legend(self.cells).len()).map(|n| At::More(More::Legend, n)));
                 v.extend([At::Nothing, At::Actions]);
             }
             _ => v.push(At::Waiting),
@@ -1114,7 +1142,7 @@ impl About {
             .got_info()
             .map(|i| i.langs().iter().map(|l| l.size).collect())
             .unwrap_or_default();
-        blocks(&sizes, LIST - ICON)
+        blocks(&sizes, self.cells - ICON)
     }
 
     /// How many of the left-pane bar's blocks are lit right now.
@@ -1783,9 +1811,9 @@ pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
 }
 
 /// `parts` on one row, three spaces apart, or two where three do not fit.
-fn spaced(parts: &[String]) -> String {
+fn spaced(parts: &[String], cells: usize) -> String {
     let wide = parts.join("   ");
-    if width(&wide) <= LIST {
+    if width(&wide) <= cells {
         wide
     } else {
         parts.join("  ")
@@ -1872,6 +1900,17 @@ impl Screen for About {
     }
 
     fn tick(&mut self) -> Tick {
+        // The rows wrap to the column, so another width is other rows, and the
+        // cursor goes with what it was on.
+        let cells = list_cells();
+        if cells != self.cells {
+            let at = self.at(self.sel);
+            self.cells = cells;
+            if let Some(row) = self.layout().iter().position(|a| *a == at) {
+                self.sel = row;
+            }
+            return Tick::Retarget;
+        }
         if self.writes.since(&mut self.wrote_seen) {
             self.refresh();
             return Tick::Changed;
@@ -1951,6 +1990,10 @@ impl Screen for About {
         let names = names.min(15);
         let commits = people.iter().map(|p| width(&compact(p.contributions)));
         let commits = commits.max().unwrap_or(0);
+        // What a contributor's row takes: its indent, the face, the name, the
+        // gap, the number and the word. Without room for all of it and a badge,
+        // the number stands alone, and a bot's name says it is one.
+        let spelled = 2 + 3 + names + 5 + commits + " commits".len() + 4 <= self.cells;
         self.layout()
             .into_iter()
             .map(|at| match (at, info) {
@@ -1962,31 +2005,43 @@ impl Screen for About {
                     _ => Row::leaf("asking github\u{2026}"),
                 },
                 (At::Description, Some(i)) => {
-                    Row::leaf(format!("{BOLD}{}{OFF}", i.description_lines()[0]))
+                    Row::leaf(format!("{BOLD}{}{OFF}", i.description_lines(self.cells)[0]))
                 }
                 (At::More(More::Description, n), Some(i)) => {
                     let bold = |l| format!("{BOLD}{l}{OFF}");
-                    more(i.description_lines().into_iter().map(bold).collect(), n, 0)
+                    more(
+                        i.description_lines(self.cells)
+                            .into_iter()
+                            .map(bold)
+                            .collect(),
+                        n,
+                        0,
+                    )
                 }
-                (At::Facts, Some(i)) => Row::leaf(i.facts()),
+                (At::Facts, Some(i)) => Row::leaf(i.facts(self.cells)),
                 (At::Counts, Some(i)) => {
-                    let r = Row::leaf(i.counts());
+                    let r = Row::leaf(i.counts(self.cells));
                     if i.is_archived {
                         r.badged("archived", idx::YEL)
                     } else {
                         r
                     }
                 }
-                (At::Topics, Some(i)) => {
-                    Row::leaf(format!("\u{1f516} {BLU}{}{OFF}", i.topic_lines()[0]))
-                }
+                (At::Topics, Some(i)) => Row::leaf(format!(
+                    "\u{1f516} {BLU}{}{OFF}",
+                    i.topic_lines(self.cells)[0]
+                )),
                 (At::More(More::Topics, n), Some(i)) => {
                     let blue = |l| format!("{BLU}{l}{OFF}");
-                    more(i.topic_lines().into_iter().map(blue).collect(), n, ICON)
+                    more(
+                        i.topic_lines(self.cells).into_iter().map(blue).collect(),
+                        n,
+                        ICON,
+                    )
                 }
                 (At::Langs, Some(i)) => {
                     let sizes: Vec<u64> = i.langs().iter().map(|l| l.size).collect();
-                    let counts = blocks(&sizes, LIST - ICON);
+                    let counts = blocks(&sizes, self.cells - ICON);
                     let lit = self.list_lit(&counts);
                     self.list_bar_lit.set(lit);
                     Row::leaf(if sizes.is_empty() {
@@ -1995,7 +2050,7 @@ impl Screen for About {
                         format!("\u{1f9ec} {}", bar(i.langs(), &counts, lit))
                     })
                 }
-                (At::More(More::Legend, n), Some(i)) => more(i.legend(), n, ICON),
+                (At::More(More::Legend, n), Some(i)) => more(i.legend(self.cells), n, ICON),
                 (At::Actions, Some(_)) => {
                     let detail = match self.actions_metrics() {
                         Some(m) if m.total_jobs > 0 => {
@@ -2020,19 +2075,19 @@ impl Screen for About {
                 (At::Person(p), _) => {
                     let person = &people[p];
                     let mut r = child(tui_core::width::pad(&person.login, names)).detail(format!(
-                        "{:>commits$} {}",
+                        "{:>commits$}{}",
                         compact(person.contributions),
-                        if person.contributions == 1 {
-                            "commit"
-                        } else {
-                            "commits"
+                        match person.contributions {
+                            _ if !spelled => "",
+                            1 => " commit",
+                            _ => " commits",
                         }
                     ));
                     let face = self.faces.get(&person.login).and_then(|f| f.row.clone());
                     if let Some(png) = face.or_else(|| self.no_face.clone()) {
                         r = r.pictured(png);
                     }
-                    if person.is_bot() {
+                    if person.is_bot() && spelled {
                         r.badged("bot", idx::GRY)
                     } else {
                         r
@@ -2196,6 +2251,35 @@ mod tests {
     use base64::{engine::general_purpose::STANDARD, Engine};
 
     const SLUG: &str = "roest1/dotfiles";
+
+    thread_local! {
+        /// What `list_cells` finds.
+        pub(super) static ROOM: std::cell::Cell<usize> = const { std::cell::Cell::new(LIST) };
+    }
+
+    /// A split terminal's column: everything wraps to it, the rows and `at`
+    /// still agree, and the cursor stays on what it was on.
+    #[test]
+    fn it_is_laid_out_again_for_a_narrower_column() {
+        let mut a = full();
+        let first = a.layout().iter().position(|x| *x == At::Person(0));
+        a.sel = first.unwrap();
+        let before = a.layout().len();
+        ROOM.set(31);
+        assert!(matches!(a.tick(), Tick::Retarget));
+        assert!(a.layout().len() > before, "nothing wrapped");
+        assert_eq!(a.at(a.initial_sel()), At::Person(0));
+        assert_eq!(a.rows().len(), a.layout().len());
+        for r in a.rows() {
+            let detail = r.detail.as_ref().map_or(0, |d| 5 + width(d));
+            let wide = usize::from(r.depth) * 2 + width(&r.label) + detail;
+            assert!(wide <= 31, "{wide}: {:?} {:?}", r.label, r.detail);
+        }
+        ROOM.set(LIST);
+        assert!(matches!(a.tick(), Tick::Retarget));
+        assert_eq!(a.layout().len(), before);
+        assert_eq!(a.at(a.initial_sel()), At::Person(0));
+    }
 
     /// What GitHub answered for dotfiles on 2026-12-03, trimmed of nothing.
     fn measured() -> serde_json::Value {

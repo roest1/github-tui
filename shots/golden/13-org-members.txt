@@ -1,40 +1,40 @@
  harborworks  📦 Repos  [ 👥 Members ]  🏷 Teams                                                                                  ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-     [ sam-dev ]                                    │sam-dev
-       mika-ito                                     │member of harborworks
-                                                    │────────────────────────────────────────────────────────────────────────
-                                                    │Roles and team membership need admin:org, which
-                                                    │this token does not have.
-                                                    │
-                                                    │o opens their profile
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
+ [ sam-dev ]            │sam-dev
+   mika-ito             │member of harborworks
+                        │────────────────────────────────────────────────────────────────────────
+                        │Roles and team membership need admin:org, which
+                        │this token does not have.
+                        │
+                        │o opens their profile
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
  o profile · r refresh
- k at the top row reaches the tabs · - back · ctrl-c quit
+ k at the top row reaches the tabs · < collapse · - back · ctrl-c quit

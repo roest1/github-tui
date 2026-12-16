@@ -1,0 +1,40 @@
+ sam-dev/lighthouse  …  [  Pull Requests ]…     ⚙️ Settings
+────────────────────────────────────────────────────────────
+   ▸ □ 0 of 5 ticked     space ticks one · a ticks all
+ [ □ #214 Keep the beam level when the win… ]✅ approved ✅
+   □ #213 Read tide tables from the harbor A…  👀 review ⏳
+   □ #211 Fog horn: one blast every thirty …  🔄 changes ❌
+   □ #208 Sketch a dashboard for the keeper o…  📝 draft ✅
+   □ #203 Bump serde from 1.0.219 to 1.0.228   👀 review ✅
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ enter what you can do to it · o browser · r refresh
+ space tick · a tick all · h for the filters
+ k at the top row reaches the tabs · - back · ctrl-c quit

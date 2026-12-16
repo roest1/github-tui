@@ -130,8 +130,10 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   the selected row again and was otherwise empty. So everything the list has is in
   view without moving: the description whole, the topics on a line, the bar
   always drawn. Only the languages and a contributor put something else in the
-  pane, because they have something more to say. What makes it work: `LIST` is
-  the width the rows are laid out to, and a test holds them to it; a line a row
+  pane, because they have something more to say. What makes it work: the rows
+  are laid out to `list_cells`, the width the column has now and `LIST` at most, and a test
+  holds them to it. The screen keeps that width, so `rows` and `at` wrap alike, and a
+  window resized is `Tick::Retarget` with the cursor on the same item; a line a row
   runs on to is an `At::More`, drawn and never landed on; and linguist's colours
   are lightened (`on_dark`), since Lua's navy was not there on a dark terminal.
 
@@ -153,6 +155,10 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   *The terminal is not handed over.* A plugin writes to a terminal it thinks is all its
   own. `Screen::sent` takes the pictures out, answers its questions from tui-core's
   `probe`, and drops the rest. A question passed on would be answered as keystrokes.
+
+  *It is a moment behind a resize.* The pane is drawn at its new width before Neovim has
+  answered, so `Screen::room` cuts the old frame to it. Past Neovim's new edge nothing is
+  ever drawn over, and a column of `…` stayed there.
 
   *Pictures are remembered here.* The plugin sends one once. After a clear the pane has to
   draw it again itself, so `Screen` keeps each until text goes over it.
@@ -471,6 +477,10 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   request is made. `%(ahead-behind:)` needs git >= 2.41 and an unsupported atom
   fails the WHOLE command, so the fallback re-runs without it rather than
   trying to salvage a partial answer.
+
+  **A narrow window loses columns, never names.** `SPARE` is the order: author, behind and
+  ahead, age, checks. It names badges by position, so a badge added to
+  `decorate_branch_row` moves it.
 
   **Checks are one call of their own.** A run carries its `head_branch`, so the
   newest run per branch is that branch's status — but only a run from THIS

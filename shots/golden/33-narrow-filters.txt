@@ -1,0 +1,24 @@
+ sam-dev/lighthouse  📓 About   Branches  [  Pull Requests ]…      ⚙️ Settings
+────────────────────────────────────────────────────────────────────────────────
+ [ ▸ state ]   open
+   ▸ sort     newest
+   ▸ created by     any
+   ▸ assigned to     any
+   ▸ involves     any
+   ▸ labels     any
+   new pull request
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k move · enter pick · l to the list · k for the tabs · - back · ctrl-c quit

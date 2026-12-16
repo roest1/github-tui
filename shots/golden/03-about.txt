@@ -1,40 +1,40 @@
  sam-dev/lighthouse  [ 📓 About ]   Branches   Pull Requests   Actions                                                        ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-     [ Keeps the light on: beam, horn and tide ]    │README.md
-       control for small harbors                    │────────────────────────────────────────────────────────────────────────
-                                                    │Lighthouse
-       🌎 public   📜 MIT   🌿 main · 2h ago        │
-       ⭐ 1284   👀 31   🍴 97   v2.4.0             │Keeps the light on for small harbors. One board drives the beam, the fog horn and the
-                                                    │tide gauge, and keeps going when the network does not.
-       🔖 rust  embedded  maritime  iot             │
-                                                    │Quick start
-       🧬 ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■    │
-          ● Rust 71.2%   ● TypeScript 16.8%         │┃ cargo install lighthouse
-          ● Shell 7.4%   ● Lua 4.6%                 │┃ lighthouse run --harbor portland
-                                                    │
-        Actions     7 recent runs                  │┃ Tip
-                                                    │┃ Add --dry-run to see what the lamp would do without turning it.
-       👥 5 contributors                            │
-            sam-dev             412 commits         │What it does
-            mika-ito            268 commits         │
-            jo-park              91 commits         │• Turns the lamp once a minute, and says so when it is late
-            dependabot[bot]      57 commits     bot │• Sounds the horn every thirty seconds in fog
-            ana-reyes            12 commits         │• Reads tide tables from the harbor API and keeps a day of them on disk
-                                                    │
-                                                    │Pin │ Drives         │ Idle
-                                                    │────┼────────────────┼─────
-                                                    │4   │ the lamp motor │ low
-                                                    │7   │ the horn relay │ low
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
+ [ Keeps the light on: beam, horn and tide ]  │README.md
+   control for small harbors                  │────────────────────────────────────────────────────────────────────────
+                                              │Lighthouse
+   🌎 public   📜 MIT   🌿 main · 2h ago      │
+   ⭐ 1284   👀 31   🍴 97   v2.4.0           │Keeps the light on for small harbors. One board drives the beam, the fog horn and the tide
+                                              │gauge, and keeps going when the network does not.
+   🔖 rust  embedded  maritime  iot           │
+                                              │Quick start
+   🧬 ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■  │
+      ● Rust 71.2%   ● TypeScript 16.8%       │┃ cargo install lighthouse
+      ● Shell 7.4%   ● Lua 4.6%               │┃ lighthouse run --harbor portland
+                                              │
+    Actions     7 recent runs                │┃ Tip
+                                              │┃ Add --dry-run to see what the lamp would do without turning it.
+   👥 5 contributors                          │
+        sam-dev             412 commits       │What it does
+        mika-ito            268 commits       │
+        jo-park              91 commits       │• Turns the lamp once a minute, and says so when it is late
+        dependabot[bot]      57 commits   bot │• Sounds the horn every thirty seconds in fog
+        ana-reyes            12 commits       │• Reads tide tables from the harbor API and keeps a day of them on disk
+                                              │
+                                              │Pin │ Drives         │ Idle
+                                              │────┼────────────────┼─────
+                                              │4   │ the lamp motor │ low
+                                              │7   │ the horn relay │ low
+                                              │
+                                              │
+                                              │
+                                              │
+                                              │
+                                              │
+                                              │
+                                              │
+                                              │
+                                              │
+                                              │
  enter edit · v read the README · o browser · r refresh
- k at the top row reaches the tabs · - back · ctrl-c quit
+ k at the top row reaches the tabs · < collapse · - back · ctrl-c quit

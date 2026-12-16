@@ -1,8 +1,8 @@
 selection · 2 pull requests
-     [ Close all ]   gh pr close ×2               ! │Close all
-       Reopen all     gh pr reopen ×2             ! │2 pull requests
-       Add a label to all     gh pr edit --add-lab… │────────────────────────────────────────────────────────────────────────
-       Add a reviewer to all     gh pr edit --add-… │This cannot be undone.
+ [ Close all ]   gh pr close ×2                   ! │Close all
+   Reopen all     gh pr reopen ×2                 ! │2 pull requests
+   Add a label to all     gh pr edit --add-label ×2 │────────────────────────────────────────────────────────────────────────
+   Add a reviewer to all     gh pr edit --add-revi… │This cannot be undone.
                                                     │
                                                     │Runs gh once for each ticked pull request,
                                                     │because it takes one number at a time.
@@ -37,4 +37,4 @@ selection · 2 pull requests
                                                     │
                                                     │
                                                     │
- enter asks, then y · cannot be undone · - back · ctrl-c quit
+ enter asks, then y · cannot be undone · < collapse · - back · ctrl-c quit

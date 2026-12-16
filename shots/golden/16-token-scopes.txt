@@ -1,40 +1,40 @@
  👤 sam-dev  📂 Repos  🏢 Orgs                                                                                               [ ⚙️ Settings ]
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-       🔑 Keys     SSH & GPG keys                   │What this token may do
-     [ token scopes ]   6 granted                   │────────────────────────────────────────────────────────────────────────
-       not available here     tokens, 2FA           │  ✓ read:gpg_key
-                                                    │  ✓ read:org
-                                                    │  ✓ read:public_key
-                                                    │  ✓ read:ssh_signing_key
-                                                    │  ✓ repo
-                                                    │  ✓ workflow
-                                                    │
-                                                    │Read from the X-OAuth-Scopes header of whatever
-                                                    │call last ran, so it costs no request of its own.
-                                                    │
-                                                    │To widen it:
-                                                    │  gh auth refresh -h github.com -s <scope>
-                                                    │
-                                                    │Keys names the exact scope it needs, so there is
-                                                    │nothing to look up.
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
+   🔑 Keys     SSH & GPG keys          │What this token may do
+ [ token scopes ]   6 granted          │────────────────────────────────────────────────────────────────────────
+   not available here     tokens, 2FA  │  ✓ read:gpg_key
+                                       │  ✓ read:org
+                                       │  ✓ read:public_key
+                                       │  ✓ read:ssh_signing_key
+                                       │  ✓ repo
+                                       │  ✓ workflow
+                                       │
+                                       │Read from the X-OAuth-Scopes header of whatever
+                                       │call last ran, so it costs no request of its own.
+                                       │
+                                       │To widen it:
+                                       │  gh auth refresh -h github.com -s <scope>
+                                       │
+                                       │Keys names the exact scope it needs, so there is
+                                       │nothing to look up.
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
  o browser · r refresh
- k at the top row reaches the tabs · ctrl-c quit
+ k at the top row reaches the tabs · < collapse · ctrl-c quit

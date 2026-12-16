@@ -1,7 +1,7 @@
  sam-dev/lighthouse  📓 About   Branches   Pull Requests   Actions                                                        [ ⚙️ Settings ]
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-     [ 🗝️ Secrets ]   Actions & environment secrets  │🗝️ Secrets
-       🎯 Environments     deployment gates & revi… │────────────────────────────────────────────────────────────────────────
+ [ 🗝️ Secrets ]   Actions & environment secrets      │🗝️ Secrets
+   🎯 Environments     deployment gates & reviewers │────────────────────────────────────────────────────────────────────────
                                                     │Actions secrets for sam-dev/lighthouse and each deployment
                                                     │environment.
                                                     │
@@ -37,4 +37,4 @@
                                                     │
                                                     │
  enter open · o browser
- k at the top row reaches the tabs · - back · ctrl-c quit
+ k at the top row reaches the tabs · < collapse · - back · ctrl-c quit

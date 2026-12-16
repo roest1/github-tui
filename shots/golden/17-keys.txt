@@ -1,40 +1,40 @@
 keys
-     [ ▾ 🔑 ssh keys ]   1                          │🔑 ssh keys
-         workbench     ssh-ed25519 …0harbor1        │GET /user/keys
-                                                    │────────────────────────────────────────────────────────────────────────
-       ▾ 🔐 gpg keys     none                       │workbench
-         none on this account                       │  ssh-ed25519 …0harbor1
-                                                    │
-       ▾ 📝 signing keys     1                      │
-         workbench     ssh-ed25519 …0harbor1        │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
- enter open/close · r refresh · - back · ctrl-c quit
+ [ ▾ 🔑 ssh keys ]   1                    │🔑 ssh keys
+     workbench     ssh-ed25519 …0harbor1  │GET /user/keys
+                                          │────────────────────────────────────────────────────────────────────────
+   ▾ 🔐 gpg keys     none                 │workbench
+     none on this account                 │  ssh-ed25519 …0harbor1
+                                          │
+   ▾ 📝 signing keys     1                │
+     workbench     ssh-ed25519 …0harbor1  │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+                                          │
+ enter open/close · r refresh · < collapse · - back · ctrl-c quit

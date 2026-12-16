@@ -9,7 +9,7 @@
 - **About has the README beside the facts**, drawn close to how github.com shows it: headings in their sizes, and pictures from the clone. That takes Neovim 0.12 or later and a terminal with sixel or kitty graphics, such as WezTerm. Your own Neovim is used if it has [scaled_markdown.nvim](https://github.com/ETieppo/scaled_markdown.nvim). If not, the plugin is downloaded once, to a folder of its own, and your settings are left alone. Without Neovim the README is plain text. `v` opens it full screen.
 - **A pull request's diff opens in two columns**, old beside new with syntax colors, if you have [delta](https://github.com/dandavison/delta) and a wide enough window. Your own delta settings are used. `s` switches to one column, which is what you get without delta.
 - **Account is your GitHub profile:** name, bio, links and achievements beside your profile README, then what your token may do.
-- **`hjkl` everywhere**, `/` to filter any list, and `enter` on a row for its actions.
+- **`hjkl` everywhere**, `/` to filter any list, and `enter` on a row for its actions. `<` puts the left column away and `>` brings it back; `enter` in the pane beside it gives that the whole window.
 
 | About | Actions |
 | --- | --- |

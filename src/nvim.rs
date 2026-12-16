@@ -255,6 +255,7 @@ impl Reader {
         }
         self.size = size;
         if let Some(nvim) = &mut self.nvim {
+            nvim.screen.room = size.0.into();
             nvim.call("nvim_ui_try_resize", vec![size.0.into(), size.1.into()]);
         }
     }
@@ -537,6 +538,10 @@ struct Picture {
 struct Screen {
     cols: usize,
     rows: usize,
+    /// The columns there is room for. Fewer than `cols` from when a narrower
+    /// size is asked for until Neovim answers, and what is drawn in between has
+    /// to fit: the cells past its new edge are never drawn over again.
+    room: usize,
     cell: (u32, u32),
     cells: Vec<Cell>,
     looks: HashMap<u64, Value>,
@@ -562,6 +567,7 @@ impl Screen {
         let mut s = Self {
             cols: 0,
             rows: 0,
+            room: cols.into(),
             cell,
             cells: Vec::new(),
             looks: HashMap::new(),
@@ -712,6 +718,7 @@ impl Screen {
     }
 
     fn text(&self, row: usize, from: usize, to: usize) -> Paint {
+        let to = to.min(self.room).max(from);
         let mut text = String::new();
         let mut look = None;
         for cell in &self.cells[row * self.cols + from..row * self.cols + to] {
@@ -990,6 +997,19 @@ mod tests {
                 Paint::Picture { row, col, .. } => format!("{row},{col} picture"),
             })
             .collect()
+    }
+
+    /// The pane gets narrower at once and Neovim a moment later. What was drawn
+    /// in between left its last column on the screen, a row of `\u{2026}`.
+    #[test]
+    fn a_frame_from_before_a_resize_is_cut_to_the_new_size() {
+        let mut s = screen();
+        line(&mut s, 2, 0, "abcdefghij");
+        s.room = 4;
+        assert_eq!(said(&s.paint(true))[2], "2,0 abcd");
+        line(&mut s, 3, 2, "klmnop");
+        s.redraw(&event("flush", vec![]));
+        assert_eq!(said(&s.paint(false)).last().unwrap(), "3,2 kl");
     }
 
     /// Only the cells that changed: a whole row would go over the picture
