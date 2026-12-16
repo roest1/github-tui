@@ -5,9 +5,18 @@
 # to the options in src/delta.rs or to the width of a scene that opens one:
 #
 #   cargo test record_what_delta_draws -- --ignored
+#
+# A width with no recording goes in $GH_MISSED, which fails the run: the viewer says what
+# went wrong, and that was once taken for the screen.
 while [ $# -gt 0 ]; do
 	[ "$1" != --width ] || width=$2
 	shift
 done
 cat >/dev/null
-exec cat "$(dirname "$0")/../delta/$width"
+drawn="$(dirname "$0")/../delta/$width"
+if [ ! -r "$drawn" ]; then
+	echo "delta --width $width" >>"${GH_MISSED:-/dev/null}"
+	echo "no recording $width cells wide" >&2
+	exit 1
+fi
+exec cat "$drawn"

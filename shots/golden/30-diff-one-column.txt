@@ -37,4 +37,4 @@ PR #213 · diff
 
 
 
- delta could not draw this one: r tries again · - back · ctrl-c quit
+ line 1 of 23 · n/N next/prev file · s two columns · / filter · o browser · r refresh · - back · ctrl-c quit
