@@ -876,7 +876,20 @@ impl Screen for Actions {
                         detail.push_str(&format!(" \u{b7} {}", logs::plain(br)));
                     }
                 }
-                Row::leaf(label).detail(detail).badged(badge, color)
+                // The names github.com's own box on the Actions page takes.
+                let mut row = Row::leaf(label).detail(detail).badged(badge, color);
+                for (name, value) in [
+                    ("workflow", run.name.as_deref()),
+                    ("is", run.conclusion.as_deref().or(run.status.as_deref())),
+                    ("branch", run.head_branch.as_deref()),
+                    ("event", Some(run.event.as_str())),
+                    ("actor", run.actor.as_ref().map(|a| a.login.as_str())),
+                ] {
+                    if let Some(value) = value {
+                        row = row.field(name, logs::plain(value));
+                    }
+                }
+                row
             })
             .collect()
     }

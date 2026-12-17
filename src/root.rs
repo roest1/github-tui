@@ -91,6 +91,12 @@ impl Screen for RepoHost {
     fn rows(&mut self) -> Vec<Row> {
         self.host.rows()
     }
+    fn folds(&mut self) -> Vec<&mut bool> {
+        self.host.folds()
+    }
+    fn narrowed(&mut self, left: Option<&[usize]>) -> bool {
+        self.host.narrowed(left)
+    }
     fn split(&self) -> Split {
         self.host.split()
     }
@@ -508,6 +514,10 @@ impl Screen for Root {
         self.start_sel
     }
 
+    fn folds(&mut self) -> Vec<&mut bool> {
+        self.open.iter_mut().collect()
+    }
+
     fn rows(&mut self) -> Vec<Row> {
         if self.lanes.is_empty() {
             return vec![Row::leaf("no clones found")
@@ -529,6 +539,12 @@ impl Screen for Root {
                     // would put `main` down the whole column to say nothing;
                     // being on something else is the thing worth seeing from
                     // the list.
+                    if let Remote::GitHub { owner, .. } = &repo.remote {
+                        r = r.field("owner", owner);
+                    }
+                    if let Some(b) = &repo.branch {
+                        r = r.field("branch", b);
+                    }
                     match repo.branch.as_deref() {
                         Some("main") | Some("master") | None => {}
                         Some(b) => r = r.badged(b, 179),

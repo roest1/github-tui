@@ -37,10 +37,11 @@
 //! `state` goes into the `gh pr list` call, because it changes which pull
 //! requests exist. Everything else -- author, assignee, involvement, review
 //! requests, labels, sort, and the `/` search -- is applied to the fifty that
-//! came back, which is instant and needs no round trip. The user lists are
-//! derived from those fifty rather than fetched: the people who have pull
-//! requests here are the people worth filtering by, and it saves two
-//! endpoints.
+//! came back, which is instant and needs no round trip. `/` asks by GitHub's
+//! own names (`Pr::fields`), and what it hides is hidden from `a` and the bulk
+//! menu too (`narrowed`). The user lists are derived from those fifty rather
+//! than fetched: the people who have pull requests here are the people worth
+//! filtering by, and it saves two endpoints.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -188,6 +189,55 @@ impl Pr {
         } else {
             Some(("\u{23f3}", idx::YEL))
         }
+    }
+
+    /// What `/` can ask for by name, under the names github.com's own search
+    /// takes. `me` has a second name there, so it has one here.
+    fn fields(&self, me: &str) -> Vec<(&'static str, String)> {
+        let mut out = Vec::new();
+        let mut person = |name, login: &str| {
+            out.push((name, login.to_string()));
+            if !me.is_empty() && login == me {
+                out.push((name, "@me".into()));
+            }
+        };
+        let author = self.author.as_ref().map(|a| a.login.as_str());
+        let assigned = || self.assignees.iter().map(|a| a.login.as_str());
+        author.iter().for_each(|who| person("author", who));
+        assigned().for_each(|who| person("assignee", who));
+        author
+            .into_iter()
+            .chain(assigned())
+            .for_each(|who| person("involves", who));
+        for l in &self.labels {
+            out.push(("label", l.name.clone()));
+        }
+        if let Some(state) = &self.state {
+            out.push(("is", state.to_lowercase()));
+        }
+        if self.is_draft {
+            out.push(("is", "draft".into()));
+        }
+        let review = match self.review_decision.as_deref() {
+            Some("APPROVED") => Some("approved"),
+            Some("CHANGES_REQUESTED") => Some("changes_requested"),
+            Some("REVIEW_REQUIRED") => Some("required"),
+            _ => None,
+        };
+        let status = self.checks().map(|(_, color)| match color {
+            idx::GRN => "success",
+            idx::RED => "failure",
+            _ => "pending",
+        });
+        for (name, value) in [
+            ("review", review),
+            ("status", status),
+            ("head", self.head_ref_name.as_deref()),
+            ("base", self.base_ref_name.as_deref()),
+        ] {
+            out.extend(value.map(|v| (name, v.to_string())));
+        }
+        out
     }
 
     /// `feat/a -> main  +10 -2` -- the branch pair and the diff size, which the
@@ -341,6 +391,8 @@ pub struct Prs {
     /// a ticked one without unticking it, so what a bulk action touches is
     /// `picked()`, never this.
     ticked: BTreeSet<u64>,
+    /// The numbers `/` has left of `shown`, when it has something to look for.
+    left: Option<BTreeSet<u64>>,
     controls: Vec<Control>,
     open: Vec<bool>,
     epoch_seen: u64,
@@ -418,6 +470,7 @@ impl Prs {
             prs: Vec::new(),
             shown: Vec::new(),
             ticked: BTreeSet::new(),
+            left: None,
             controls,
             open,
             epoch_seen: 0,
@@ -710,11 +763,15 @@ impl Prs {
     /// without unticking it, and "close all" must mean all of what the row
     /// above the list counted, not that plus some nobody can see.
     fn picked(&self) -> Vec<u64> {
+        self.on_show().filter(|n| self.ticked.contains(n)).collect()
+    }
+
+    /// The pull requests that can be seen: past the sidebar, and past `/`.
+    fn on_show(&self) -> impl Iterator<Item = u64> + '_ {
         self.shown
             .iter()
             .map(|&i| self.prs[i].number)
-            .filter(|n| self.ticked.contains(n))
-            .collect()
+            .filter(|n| self.left.as_ref().is_none_or(|left| left.contains(n)))
     }
 
     fn at(&self, sel: usize) -> At {
@@ -1204,7 +1261,7 @@ impl Screen for Prs {
         let mut head = Row::leaf(format!(
             "{} {picked} of {} ticked",
             if picked > 0 { "\u{25a3}" } else { "\u{25a1}" },
-            self.shown.len()
+            self.on_show().count()
         ));
         head.group = true;
         head.selectable = picked > 0;
@@ -1217,6 +1274,11 @@ impl Screen for Prs {
         // bulk action touches it, and both of those are worth one clause.
         if hidden > 0 {
             says.push_str(&format!(" \u{b7} {hidden} more hidden by the filters"));
+        }
+        // Everything here narrows the ones that were asked for, so an older
+        // one is not found and nothing else would say why.
+        if self.prs.len() >= LISTED {
+            says.push_str(&format!(" \u{b7} only the newest {LISTED}"));
         }
         rows.push(head.detail(says));
         for &i in &self.shown {
@@ -1242,9 +1304,29 @@ impl Screen for Prs {
             if let Some((c, cc)) = pr.checks() {
                 r = r.badged(c, cc);
             }
+            for (name, value) in pr.fields(&self.me) {
+                r = r.field(name, value);
+            }
             rows.push(r);
         }
         rows
+    }
+
+    /// `a` ticked all fifty over a list `/` had narrowed to one, and the menu
+    /// behind it would have closed them. So what `/` hides is hidden from the
+    /// count, from `a` and from a bulk action, as what the sidebar hides is.
+    fn narrowed(&mut self, left: Option<&[usize]>) -> bool {
+        let left = left.map(|rows| {
+            rows.iter()
+                .filter_map(|&row| match self.at(row) {
+                    At::Pr(i) => Some(self.prs[i].number),
+                    _ => None,
+                })
+                .collect()
+        });
+        let moved = left != self.left;
+        self.left = left;
+        moved
     }
 
     /// Never drawn: `Split::Sidebar` has no pane, by the mock's design.
@@ -1359,7 +1441,7 @@ impl Screen for Prs {
             // hidden as there are rows showing, and counting them called that
             // "all ticked" and cleared instead.
             (Action::Key('a'), _) if self.listed() => {
-                let shown: BTreeSet<u64> = self.shown.iter().map(|&i| self.prs[i].number).collect();
+                let shown: BTreeSet<u64> = self.on_show().collect();
                 if shown.is_subset(&self.ticked) {
                     self.ticked.clear();
                 } else {
@@ -1913,6 +1995,79 @@ mod tests {
                 item.label
             );
         }
+    }
+
+    /// What `/` hides is hidden from `a` and from a bulk action. It ticked
+    /// every pull request there was over a list narrowed to one.
+    #[test]
+    fn what_the_search_hides_is_not_ticked_or_acted_on() {
+        use tui_core::filter::visible;
+        let mut p = screen();
+        p.on_action(Action::Key(' '), 3); // #68, about to be hidden
+        let left = visible(&p.rows(), "author:someone");
+        assert!(p.narrowed(Some(&left)), "the count is another one now");
+        assert!(!p.narrowed(Some(&left)), "and then it is not");
+        assert_eq!(p.rows().len(), 4, "they have to be the same rows");
+        p.on_action(Action::Key('a'), 2);
+        assert_eq!(p.picked(), [69]);
+        assert_eq!(p.bulk_menu().title(), "selection \u{b7} 1 pull requests");
+        let head = p.rows().remove(0);
+        assert!(head.label.contains("1 of 1 ticked"), "{}", head.label);
+        assert!(head.detail.unwrap().contains("1 more hidden"));
+
+        assert!(p.narrowed(None));
+        assert_eq!(p.picked(), [69, 68], "and #70 never was");
+    }
+
+    /// The names are github.com's, so a search known from there works here.
+    #[test]
+    fn a_pull_request_is_found_by_what_github_calls_it() {
+        let mut p = screen();
+        let rows = p.rows();
+        let found = |typed: &str| -> Vec<u64> {
+            tui_core::filter::visible(&rows, typed)
+                .into_iter()
+                .filter_map(|r| match p.at(r) {
+                    At::Pr(i) => Some(p.prs[i].number),
+                    _ => None,
+                })
+                .collect()
+        };
+        for (typed, numbers) in [
+            ("author:roest1", &[70, 68][..]),
+            ("author:@me -is:draft", &[70]),
+            ("assignee:@me", &[69]),
+            ("involves:@me", &[70, 69, 68]),
+            ("is:draft", &[68]),
+            ("is:open", &[70, 69, 68]),
+            ("is:closed", &[]),
+            ("label:bug,enhancement", &[70, 69]),
+            ("review:approved", &[69]),
+            ("review:required", &[70]),
+            ("status:failure", &[69]),
+            ("status:success thing", &[70]),
+            ("head:wip base:main", &[68]),
+        ] {
+            assert_eq!(found(typed), numbers, "{typed}");
+        }
+    }
+
+    /// Fifty came back because fifty were asked for, and `author:` looks in
+    /// those.
+    #[test]
+    fn a_list_that_was_cut_says_so() {
+        let mut p = screen();
+        let says = |p: &mut Prs| p.rows().remove(0).detail.unwrap_or_default();
+        assert!(!says(&mut p).contains("only the newest"));
+        let one = p.prs[0].clone();
+        p.prs = (0..LISTED as u64)
+            .map(|number| Pr {
+                number,
+                ..one.clone()
+            })
+            .collect();
+        p.apply();
+        assert!(says(&mut p).contains("only the newest 50"));
     }
 
     /// `a` asks whether everything on show is ticked, not whether as many

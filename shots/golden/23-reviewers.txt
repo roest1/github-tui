@@ -37,4 +37,4 @@ required reviewers · production
                                   │
                                   │
                                   │
- enter sends the ticked set · j into the list · < collapse · - back · ctrl-c quit
+ enter sends the ticked set · j into the list · / filter · < collapse · - back · ctrl-c quit

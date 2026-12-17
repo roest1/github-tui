@@ -37,4 +37,4 @@
                                         │
  enter jobs & steps · o browser · r refresh · b just fix/beam-drift
  e rerun · x cancel · L whole log
- k at the top row reaches the tabs · < collapse · - back · ctrl-c quit
+ k at the top row reaches the tabs · / filter · < collapse · - back · ctrl-c quit

@@ -43,6 +43,10 @@ fn main() -> std::io::Result<()> {
             println!("  j/k move · h/l close/open, or across · gg/G ends");
             println!("  ctrl-d/u page · enter open · / filter · - back · ctrl-c quit");
             println!();
+            println!("  / takes words, and on repos, branches, pull requests and runs");
+            println!("  GitHub's names: author:@me label:bug,docs -is:draft. tab fills");
+            println!("  one in.");
+            println!();
             println!("  o browser · r refresh, on every screen that fetches");
             println!("  on the runs list: b the other scope · e rerun · x cancel · L log");
         }

@@ -37,4 +37,4 @@ pull request · #213  Read tide tables from the harbor API
                                                     │
                                                     │
                                                     │
- enter asks, then y · < collapse · - back · ctrl-c quit
+ enter asks, then y · / filter · < collapse · - back · ctrl-c quit

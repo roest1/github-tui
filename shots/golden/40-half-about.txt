@@ -37,4 +37,4 @@
                                         │
                                         │
  enter edit · v read the README · o browser · r refresh
- k at the top row reaches the tabs · < collapse · - back · ctrl-c quit
+ k at the top row reaches the tabs · / filter · < collapse · - back · ctrl-c quit

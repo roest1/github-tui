@@ -1,0 +1,40 @@
+ sam-dev/lighthouse  📓 About   Branches  [  Pull Requests ]   Actions                                                        ⚙️ Settings
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   ▸ state     open       │   ▸ ▣ 2 of 2 ticked     enter for what to do with them
+   ▸ sort     newest      │ [ ▣ #214 Keep the beam level when the wind shifts ]   sam-dev · 6h · fix/beam-drift → main  +4…  ✅ approved ✅
+   ▸ created by     any   │   ▣ #208 Sketch a dashboard for the keeper on duty     sam-dev · 1w · feat/keeper-dashboard → mai…  📝 draft ✅
+   ▸ assigned to     any  │
+   ▸ involves     any     │
+   ▸ labels     any       │
+   new pull request       │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+ enter what you can do to it · o browser · r refresh
+ space tick · a tick all · h for the filters
+ k at the top row reaches the tabs · filtering on "author:sam-dev" · / to change · esc to clear · < collapse · - back · ctrl-c quit

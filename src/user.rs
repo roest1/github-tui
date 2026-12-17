@@ -1161,6 +1161,10 @@ impl Screen for Keys {
         self.fetch.waiting()
     }
 
+    fn folds(&mut self) -> Vec<&mut bool> {
+        self.open.iter_mut().collect()
+    }
+
     fn rows(&mut self) -> Vec<Row> {
         let mut rows = Vec::new();
         for (l, lane) in self.lanes.iter().enumerate() {

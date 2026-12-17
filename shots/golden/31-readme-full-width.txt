@@ -37,4 +37,4 @@
 
 
 
- j/k scroll · ctrl-d/u page · h back to the list · line 1 of 25 · > expand · - back · ctrl-c quit
+ j/k scroll · ctrl-d/u page · h back to the list · line 1 of 25 · / filter · > expand · - back · ctrl-c quit

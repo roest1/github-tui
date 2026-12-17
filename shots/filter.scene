@@ -1,0 +1,22 @@
+# `/`: looking in a closed folder, the names a pull request can be asked for by,
+# and what a list narrowed to some of it ticks.
+size 140 40
+run github
+wait Pair Extraordinaire
+keys ggkl
+wait public
+keys j/light
+shot 44-filter-repos
+
+keys <cr><cr>
+wait Keeps the light on
+keys ggkll
+wait Keep the beam level
+keys j/
+shot 45-filter-names
+
+keys author:<tab>
+shot 46-filter-author
+
+keys <cr>a
+shot 47-filter-ticked

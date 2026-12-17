@@ -37,4 +37,4 @@ selection · 2 pull requests
                                                     │
                                                     │
                                                     │
- enter asks, then y · cannot be undone · < collapse · - back · ctrl-c quit
+ enter asks, then y · cannot be undone · / filter · < collapse · - back · ctrl-c quit

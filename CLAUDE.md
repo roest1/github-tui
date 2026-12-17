@@ -107,11 +107,11 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   failing, and refusing. A write has to come out of `y` pressed straight after
   the key that asked; another key or a cursor move has to withdraw it; `l`
   runs and closes nothing; every command names its repository; and a refused
-  screen has to look different from a waiting one and say why. Five lists in
+  screen has to look different from a waiting one and say why. Six lists in
   that file are decisions, each with its reason beside it: `ONE_KEY` (what may
   run unasked), `OPENS_ELSEWHERE` (what `o` may open off github.com),
   `CONFIRMED` (every kind of write the crawl saw confirmed, so the rule cannot
-  pass by reaching none), `ASKS_NOTHING` and `NOT_REACHED`. A
+  pass by reaching none), `ASKS_NOTHING`, `FOLDS_ITS_OWN` and `NOT_REACHED`. A
   new screen needs nothing added; a new write shows up as a diff to
   `CONFIRMED`. Rules 1, 5, 6 and 7 are still each screen's own tests.
 
@@ -323,6 +323,24 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   Only `state` refetches, because it is the only control that changes which
   pull requests EXIST. Author, assignee, involvement, labels, sort and the `/`
   search are all applied to the fifty that came back.
+
+- **`/` takes the names github.com's search takes** (`author:`, `is:`, `label:`…), and
+  tui-core's `filter` is what reads them. A list joins in by giving its rows `Row::field`s:
+  Repos, Branches, Pull Requests and Actions do. The diff viewer has none on purpose, so
+  that `-1` and `x: u32` are looked for as typed. What has to stay true:
+
+  *What `/` hides, nothing acts on.* `a` ticked all fifty pull requests over a list
+  narrowed to one, and "close" would have closed them. `Prs::narrowed` is told what is
+  left, and `picked`, `a` and the count all go by `on_show`. Any other screen that acts on
+  more than the row under the cursor needs the same.
+
+  *It looks in closed groups.* Repos opens with every folder closed, so `/` there did
+  nothing at all. `Screen::folds` hands over the open flags, in the order the groups are
+  drawn, and the crawl holds every screen to it (`FOLDS_ITS_OWN` for the two that are no
+  list of groups).
+
+  *It looks only in what was fetched*: the newest 50 pull requests, the newest 40 runs. The
+  pull request count says so when there may be more.
 
 - **`enter` on a row opens that row's MENU, and that is the design's
   three-dots.** It needs nothing from `tui-core` — a menu is a list of rows and

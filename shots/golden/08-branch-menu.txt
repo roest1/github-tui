@@ -37,4 +37,4 @@ branch · fix/beam-drift
                                                     │
                                                     │
                                                     │
- enter runs it · < collapse · - back · ctrl-c quit
+ enter runs it · / filter · < collapse · - back · ctrl-c quit

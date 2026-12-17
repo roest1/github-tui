@@ -133,6 +133,19 @@ impl Verdict {
         !matches!(self, Self::Running | Self::Queued)
     }
 
+    /// GitHub's own word for it, which is what `status:` in its search takes.
+    pub fn named(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Passed => "success",
+            Self::Failed => "failure",
+            Self::Running => "in_progress",
+            Self::Queued => "queued",
+            Self::Cancelled => "cancelled",
+            Self::Skipped => "skipped",
+            Self::Other => return None,
+        })
+    }
+
     /// Glyph AND word, with its colour index.
     ///
     /// The glyph is back. It was dropped because an emoji is two cells where a

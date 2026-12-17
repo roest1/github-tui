@@ -385,6 +385,10 @@ impl Screen for Steps {
         }
     }
 
+    fn folds(&mut self) -> Vec<&mut bool> {
+        self.open.iter_mut().collect()
+    }
+
     fn rows(&mut self) -> Vec<Row> {
         if self.jobs.is_empty() {
             if let Some(why) = &self.trouble {
