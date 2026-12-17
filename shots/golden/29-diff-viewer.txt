@@ -37,4 +37,4 @@ PR #213 · diff
 
 
 
- line 1 of 25 · n/N next/prev file · s one column · / filter · o browser · r refresh · - back · ctrl-c quit
+ line 1 of 25 · n/N next/prev file · s one column · o browser · r refresh · / filter · - back · ctrl-c quit

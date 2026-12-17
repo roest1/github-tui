@@ -1,0 +1,40 @@
+ sam-dev/lighthouse  📓 About   Branches  [  Pull Requests ]   Actions                                                        ⚙️ Settings
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   ▸ state     open       │   ▸ □ 0 of 5 ticked     space ticks one · a ticks all
+   ▸ sort     newest      │ [ □ #214 Keep the beam level when the wind shifts ]   sam-dev · 6h · fix/beam-drift → main  +4…  ✅ approved ✅
+   ▸ created by     any   │   □ #213 Read tide tables from the harbor API     mika-ito · 15h · feat/tide-tables → main  +612…  👀 review ⏳
+   ▸ assigned to     any  │   □ #211 Fog horn: one blast every thirty seconds, not every three     jo-park · 3d · fix/fog-h…  🔄 changes ❌
+   ▸ involves     any     │   □ #208 Sketch a dashboard for the keeper on duty     sam-dev · 1w · feat/keeper-dashboard → mai…  📝 draft ✅
+   ▸ labels     any       │   □ #203 Bump serde from 1.0.219 to 1.0.228     dependabot · 2w · deps/serde → main  +6 −6         👀 review ✅
+   new pull request       │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+                          │
+ filter: █  5 of 5 · ↑↓ move · enter keep · esc clear
+ tab  author:  assignee:  involves:  label:  is:  review:  status:  head:  base:

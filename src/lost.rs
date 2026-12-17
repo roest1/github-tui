@@ -178,6 +178,12 @@ impl Screen for Told {
     fn rows(&mut self) -> Vec<Row> {
         self.inner.rows()
     }
+    fn folds(&mut self) -> Vec<&mut bool> {
+        self.inner.folds()
+    }
+    fn narrowed(&mut self, left: Option<&[usize]>) -> bool {
+        self.inner.narrowed(left)
+    }
     fn split(&self) -> Split {
         self.inner.split()
     }

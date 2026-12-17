@@ -706,7 +706,6 @@ impl Screen for Viewer {
                 parts.push(format!("s {other}"));
             }
         }
-        parts.push("/ filter".into());
         if self.url.is_some() {
             parts.push("o browser".into());
         }

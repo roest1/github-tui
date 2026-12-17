@@ -24,6 +24,7 @@
 //! - A `gh` or `git` command says which repository it means.
 //! - `o` opens github.com and nowhere else, but on the screens in
 //!   `OPENS_ELSEWHERE`, and there only a web address.
+//! - `/` can open every group on it, or it is in `FOLDS_ITS_OWN`.
 //! - A screen that asks GitHub for anything looks different once the answer
 //!   is "no" than while it is still waiting.
 //!
@@ -75,6 +76,18 @@ const ONE_KEY: &[(&[&str], &str)] = &[
     (
         &["gh", "auth", "refresh"],
         "gh prints what it is about to grant and waits",
+    ),
+];
+
+/// The screens with a group row that `/` is not to open, and why.
+const FOLDS_ITS_OWN: &[(&str, &str)] = &[
+    (
+        "Prs",
+        "its count of ticks is a group so that `/` keeps it; there is nothing in it",
+    ),
+    (
+        "Merge",
+        "its group is a choice of method, and the rest is a form",
     ),
 ];
 
@@ -321,6 +334,7 @@ impl Crawl {
         let kind = short(screen);
         let text = self.draw(screen);
         self.drew.insert(trail.to_string(), Drawn { kind, text });
+        self.folds(screen, kind, trail);
         let mut on = Press {
             net,
             trail,
@@ -375,6 +389,33 @@ impl Crawl {
     }
 
     /// Every key on one row.
+    /// `/` opens the groups by what `folds` hands it, so that has to be every
+    /// group, in the order they are drawn. Asked through the hosts around the
+    /// screen, which have each to pass it on.
+    fn folds(&mut self, screen: &mut dyn Screen, kind: &'static str, trail: &str) {
+        let groups = |screen: &mut dyn Screen| -> Vec<bool> {
+            let rows = screen.rows();
+            rows.iter()
+                .filter(|r| r.group)
+                .map(|r| r.expanded)
+                .collect()
+        };
+        let drawn = groups(screen);
+        if drawn.is_empty() || FOLDS_ITS_OWN.iter().any(|(k, _)| *k == kind) {
+            return;
+        }
+        let was: Vec<bool> = screen.folds().iter().map(|f| **f).collect();
+        screen.folds().into_iter().for_each(|f| *f = !*f);
+        let turned: Vec<bool> = drawn.iter().map(|open| !open).collect();
+        if was != drawn || groups(screen) != turned {
+            self.broken
+                .push(format!("{trail} [{kind}]: `/` cannot open every group"));
+        }
+        for (f, was) in screen.folds().into_iter().zip(was) {
+            *f = was;
+        }
+    }
+
     fn row(&mut self, screen: &mut dyn Screen, on: &Press) {
         // The cursor arrives, which is the only time the app says so.
         screen.focus(on.sel);

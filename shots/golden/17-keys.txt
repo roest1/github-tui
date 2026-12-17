@@ -37,4 +37,4 @@ keys
                                           │
                                           │
                                           │
- enter open/close · r refresh · < collapse · - back · ctrl-c quit
+ enter open/close · r refresh · / filter · < collapse · - back · ctrl-c quit

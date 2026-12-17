@@ -835,7 +835,27 @@ impl Branches {
             ),
             None => (" ".repeat(6), idx::DIM),
         };
-        row.badged(pr, pr_colour).spare(SPARE)
+        row = row.badged(pr, pr_colour).spare(SPARE);
+
+        if !who.is_empty() {
+            row = row.field("author", who);
+            if self.local.is_mine(f) {
+                row = row.field("author", "@me");
+            }
+        }
+        for (is, so) in [
+            ("protected", b.protected),
+            ("local", self.local.locals.contains(&b.name)),
+            ("default", self.is_default(&b.name)),
+        ] {
+            if so {
+                row = row.field("is", is);
+            }
+        }
+        match self.checks.get(&b.name).and_then(|v| v.named()) {
+            Some(status) => row.field("status", status),
+            None => row,
+        }
     }
 
     /// The branch's action menu -- the three-dots from the design.
@@ -1210,6 +1230,10 @@ impl Screen for Branches {
     /// `unreachable!()` in case a caller ever composes this differently.
     fn pane(&mut self, _sel: usize, _cols: u16, _rows: u16) -> Pane {
         Pane::default()
+    }
+
+    fn folds(&mut self) -> Vec<&mut bool> {
+        self.open.iter_mut().collect()
     }
 
     fn on_action(&mut self, action: Action, sel: usize) -> Flow {

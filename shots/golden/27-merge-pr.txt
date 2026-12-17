@@ -37,4 +37,4 @@ merge · sam-dev/lighthouse #214
                                                     │
                                                     │
                                                     │
- enter open/close · o browser · r refresh · < collapse · - back · ctrl-c quit
+ enter open/close · o browser · r refresh · / filter · < collapse · - back · ctrl-c quit

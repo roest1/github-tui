@@ -433,6 +433,10 @@ impl Screen for Rules {
         self.fetch.waiting()
     }
 
+    fn folds(&mut self) -> Vec<&mut bool> {
+        self.open.iter_mut().collect()
+    }
+
     fn rows(&mut self) -> Vec<Row> {
         if let Some(e) = &self.error {
             return vec![Row::leaf("could not read the rules").detail(e.clone())];

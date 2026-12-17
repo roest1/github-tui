@@ -529,6 +529,10 @@ impl Screen for Secrets {
         Tick::Wake(LIST_EVERY - waited)
     }
 
+    fn folds(&mut self) -> Vec<&mut bool> {
+        self.lanes.iter_mut().map(|l| &mut l.open).collect()
+    }
+
     fn rows(&mut self) -> Vec<Row> {
         let mut rows = Vec::new();
         for lane in &self.lanes {

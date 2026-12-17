@@ -37,4 +37,4 @@ sam-dev/lighthouse · #405 · Fog horn: one blast every thirty seconds
                                            │
                                            │
                                            │
- L this step's log · o browser · r refresh · < collapse · - back · ctrl-c quit
+ L this step's log · o browser · r refresh · / filter · < collapse · - back · ctrl-c quit
