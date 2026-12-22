@@ -34,10 +34,85 @@ them without checking its license and saying so in the pull request.
 
 Out of scope: staging, committing and rebasing. That is lazygit's job.
 
-## 1. GraphQL held to GitHub's schema
+## 1. A repository opens on its tab strip
 
-**Why first.** Items 2 to 4 are GraphQL, and `shots/schema` checks REST only. Without this,
-the stand-in's answers to them are unchecked inventions.
+**What.** Opening a repository puts the keys on the tab strip, with About selected, where
+today they start on About's first row, the description. From the strip `l` goes along
+Branches, Pull Requests, Actions and Settings, and `j` goes down into About. Starting on a
+row meant `k` first, every time, to reach any other tab.
+
+If tui-core has no way for a screen to say it starts on the strip, that is a change there,
+which this scope allows.
+
+**Requests.** None added. **Writes.** None.
+**Scene.** Every scene that opens a repository presses `ggk` to reach the strip. They lose
+those keys, and the goldens show the strip lit on the first frame.
+
+## 2. The merge screen sends nothing GitHub will refuse
+
+**What.** Four things on the merge screen (`src/merge.rs`), which today arms `gh pr merge`
+on `enter` whatever state the pull request is in:
+
+- `Merge PR #N` on a pull request that cannot merge (a draft, conflicts, or
+  `mergeStateStatus` of `BLOCKED` or `BEHIND` without the bypass ticked) is not armed. The
+  row says why in the words the pane uses, and the cursor starts on the row that will work:
+  `Update branch`, `Merge when ready`, or the bypass.
+- A refusal is shown whole and wrapped. `gh::first_line` keeps one line, and gh's second
+  line is the one that says what to do instead.
+- On conflicts, `Checkout to resolve` is a row, running the `gh pr checkout` the pull
+  request's menu has. Whether GitHub names the conflicted files is not checked: the item
+  checks, and promises the names only if an API has them.
+- The bypass is offered where GitHub says the viewer may: `viewerCanMergeAsAdmin`, which is
+  on `PullRequest` in the pinned schema, in place of `viewerCanAdminister`. A ruleset's
+  bypass list can name a role, a team or an app.
+
+**Requests.** None added: one field more in `pull.rs`'s query.
+**Writes.** None new. Checkout is confirmed from the menu already.
+**Scene.** `merge.scene`: the cursor's starting row on the blocked pull request, and a new
+conflicted pull request in the stand-in with `Checkout to resolve`.
+
+## 3. The merge screen and the pane read again while checks run
+
+**What.** `pull::Reader` asks again every 15 seconds while a check on the pull request is
+unfinished, and stops when none is: the clock Actions has for its list, armed from what
+arrived. It asks again only for GitHub's `UNKNOWN` today, so a screen opened while checks
+run says "running" until `r`. A missing review is not waited on this way: nothing says
+when it will come, and a clock that cannot stop is a request for as long as the screen is
+open. `r` asks.
+
+This is what "Watch checks" (`gh pr checks --watch`) was for. That item is dropped: it
+hands the terminal to gh to show what the pane shows.
+
+**Requests.** The one the screen makes, again, at most once in 15 seconds for a screen.
+**Writes.** None.
+**Scene.** None new: the clock is tested with `Fetcher::seed`, as Actions' is.
+
+## 4. The merge screen's writes, run once against GitHub
+
+**Why.** `gh pr merge --auto`, `--disable-auto`, `gh pr update-branch`, and `--admin` on a
+pull request that is behind have only ever run against the stand-in, which refuses nothing.
+
+**What.** A repository made to be thrown away, holding invented files and nothing else,
+with a ruleset that wants one approval, a passing status and an up-to-date branch, and
+auto-merge allowed. It is public where the account's plan keeps rulesets and auto-merge to
+public repositories, as GitHub Free does. In it, a pull request in each state the merge
+screen draws, and each write sent from the app: the four above, a plain merge that GitHub
+refuses, and the checkout from item 2. What GitHub answered goes into the stand-in where it
+differs, and into `CLAUDE.md` with the date.
+
+Run by a person, or by an agent with the owner's yes for that run. Never by CI, and never
+against a repository that holds anything.
+
+**Requests and writes.** None added to the app.
+**Done when** each of those writes has an answer from GitHub written down, and the
+repository is gone.
+
+## 5. GraphQL held to GitHub's schema
+
+**Why before item 8.** Two screens ask GraphQL already (`about.rs`, `pull.rs`), items 8
+and 9 are GraphQL too, and `shots/schema` checks REST only. Every field `pull.rs` reads has a
+default, so one misspelled in the query, the parser or the stand-in reads as false, zero or
+empty and passes every other check.
 
 **What.** `shots/schema` also checks every `api graphql` request in the stored calls against
 GitHub's public GraphQL schema (`schema.docs.graphql`, published with GitHub's docs). It is
@@ -55,10 +130,38 @@ Also here: `gh pr list --json` and `gh secret list --json` name their fields in 
 so check the stand-in's answer has exactly those fields.
 
 **Requests.** None added.
-**Done when** a misspelled field in `about.rs`'s query, and one in the stand-in's answer to
+**Done when** a misspelled field in `pull.rs`'s query, and one in the stand-in's answer to
 it, each fail `shots/schema`, shown in the pull request.
 
-## 2. Pull requests across repositories
+## 6. After a merge, the clone catches up
+
+**What.** One confirmed row on the merge screen once a merge has landed, where the
+repository is cloned: switch to the default branch, pull, and delete the local branch that
+was merged. gh skips every local step when `--repo` is passed, which this app always does,
+so the clone is left on a branch that no longer exists on GitHub.
+
+Offered only when the clone is on the merged branch or has it, and never when the working
+tree has changes: the row then says so and runs nothing.
+
+**Requests.** None. **Writes.** One new line in `CONFIRMED`: three `git -C` commands, run
+one after another, stopping at the first that fails.
+**Scene.** None: the stand-in answers nothing that writes, so no scene gets past a merge.
+When the row is offered, and that it runs nothing over a changed working tree, are tests.
+
+## 7. Approve all, and merge all when ready
+
+**What.** Two items in the bulk menu, for a batch of Dependabot pull requests: `Approve all`
+and `Merge all when ready`. Each is `gh` once for each ticked pull request, through `EACH`
+as the other bulk items are: `gh pr review N --approve` and `gh pr merge N --auto`.
+
+`Merge all when ready` is offered only where the repository allows auto-merge, which the
+Pull Requests tab does not know today.
+
+**Requests.** One, for the repository's `allow_auto_merge`, when the bulk menu first opens.
+**Writes.** Two new lines in `CONFIRMED`.
+**Scene.** `deep.scene`, the bulk menu with both rows.
+
+## 8. Pull requests across repositories
 
 **What.** A tab at the user level, after Repos: every open pull request that is waiting on
 me or that I am waiting on, whatever repository it is in. Three groups: review requested,
@@ -74,7 +177,7 @@ query {
 }
 ```
 
-Written without the fragment if item 1's checker refuses fragments. Each row needs
+Written without the fragment if item 5's checker refuses fragments. Each row needs
 `number title isDraft reviewDecision updatedAt url author{login} repository{nameWithOwner}`
 and `commits(last:1){nodes{commit{statusCheckRollup{state}}}}`. `@me` is resolved by the
 token, so it works when `user::login` is `None`.
@@ -88,82 +191,66 @@ on github.com. `/` narrows across all three groups.
 **Writes.** None new: the menu's are already in `CONFIRMED`.
 **Scene.** `account.scene`, a shot of the tab and one of a menu opened from it.
 **Prior art.** gh-dash's sections, which are saved searches. This is the same idea with the
-three searches fixed. Configurable searches wait for the config file (item 10).
+three searches fixed. Configurable searches wait for the config file (item 18).
 
-## 3. A pane for the selected pull request
+## 9. The pull request pane beside the list
 
-**Built so far.** A pull request's menu and the merge screen draw it (`src/pull.rs`): the
+**Built.** A pull request's menu and the merge screen draw it (`src/pull.rs`): the
 description, each check that did not pass, the review decision and how many approvals are
-missing, behind and ahead, and why it cannot merge. Left: the same beside the list, for the
-pull request the cursor rests on, and each review's text and the changed files.
+missing, behind and ahead, and why it cannot merge.
 
-**What.** On a repository's Pull Requests tab, and on item 2's tab, the selected pull
-request is readable without leaving: its description, each check with its result, each
-review with its verdict, the changed files with their `+`/`-`, and whether it can merge and
-why not (`mergeStateStatus`).
+**What.** The same beside the list, on a repository's Pull Requests tab and on item 8's
+tab, for the pull request the cursor rests on, with each review's text and the changed
+files with their `+`/`-`.
 
-The Pull Requests tab is `Split::Sidebar` today: filters, then the list, no pane. Where the
-pane goes is a question of looks, so the pull request proposes one layout with pictures. If
-it needs a third region, that is a change in tui-core, which this scope allows.
+The Pull Requests tab is `Split::Sidebar`: filters, then the list, no pane. Where the pane
+goes is a question of looks, so the pull request proposes one layout with pictures. If it
+needs a third region, that is a change in tui-core, which this scope allows.
 
 **Requests.** One GraphQL request for each pull request the cursor rests on, none for one
-it does not, and none again for one already read unless `updatedAt` has moved. It also asks
-for `viewerCanUpdateBranch viewerCanEnableAutoMerge viewerCanDisableAutoMerge
-viewerCanMergeAsAdmin autoMergeRequest{enabledAt} headRefOid`, which item 4 reads. All of
-these exist on `PullRequest` (checked against the live schema on 2026-12-08).
+it does not, and none again for one already read unless `updatedAt` has moved.
 
 **Rule 8 applies.** While it has not arrived the pane says so; refused or failed, it says
-which and why. The description is somebody else's text: it goes through the same scrub a log
+which and why. A review's text is somebody else's: it goes through the same scrub a log
 does before it is drawn.
 
 **Scene.** A shot with the pane on a pull request that has a failed check and a requested
 change.
-
-## 4. More in the pull request menu
-
-**Built so far**, on the merge screen and not in the menu: Update branch, Merge when checks
-pass ("Merge when ready"), Stop auto-merge and Merge past the rules. Left: Watch checks.
-
-Each is offered only when item 3's answer says the viewer can. While that is not known the
-item is absent, never greyed with a guess.
-
-| Item | Command | Asks |
-| --- | --- | --- |
-| Update branch | `gh pr update-branch N --repo R` | confirm |
-| Merge when checks pass | `gh pr merge N --auto --repo R` | confirm |
-| Stop auto-merge | `gh pr merge N --disable-auto --repo R` | confirm |
-| Watch checks | `gh pr checks N --watch --repo R` | reads; add to `menu::check::kind` |
-| Merge past the rules | `gh pr merge N --admin --match-head-commit SHA --repo R` | `danger()` |
-
-All of these flags exist in gh 2.97 (checked 2026-12-08). "Merge past the rules" is shown
-only when `viewerCanMergeAsAdmin` is true and `mergeStateStatus` is `BLOCKED`: with nothing
-blocking, the ordinary merge is the right item. Its note says in words what is being passed
-over, and `--match-head-commit` is the `headRefOid` the pane showed, so what merges is what
-was looked at.
-
-**Writes.** Four new lines in `CONFIRMED`.
-**Scene.** `deep.scene`, the menu on a blocked pull request the invented account may bypass.
 
 ## Not specified yet
 
 Each needs its requests, writes and scenes written here, as above, before it is built. A
 build that reaches one of these stops and says so.
 
-5. **Issues.** A repository tab shaped like Pull Requests: filters, list, pane, menu
-   (close, reopen, comment, label, assign). Then issues in item 2's tab.
-6. **Notifications.** At the user level: unread, by reason, with done, mute and open. See
-   gh-news.
-7. **Security.** Dependabot, code scanning and secret scanning alerts. Read-only first.
-8. **Review in the app.** The diff, with comments on lines, pending reviews and suggestions.
-   See octorus and gh-review. Until then the menu's `gh pr diff` and `o` are the review.
-9. **A live check before a release.** `shots/live`: the reads against real GitHub, the writes
-   against a repository made to be thrown away. Run by a person, never by CI.
-10. **A config file.** Saved searches for item 2, keys, the palette.
-11. **Releases.** Binaries on GitHub Releases. crates.io needs tui-core published first: it
+10. **Merge settings.** In a repository's Settings tab: the allowed methods, auto-merge,
+    delete branch on merge, and "always suggest updating pull request branches", which
+    decides whether `Update branch` is offered. `gh repo edit` has a flag for each.
+11. **Ask when shown, and a limit on every `gh` call.** Opening a repository asks for
+    `actions/runs?per_page=100` and `actions/runs?per_page=40`, and for every tab's data
+    before any tab but the first is shown. And a call waits for as long as gh does: on a
+    hung network the merge screen's spinner turns for good.
+12. **The message of a squash or a merge commit.** Show the message GitHub will write, and
+    let the subject and the body be edited: `--subject` and `--body`.
+13. **Issues.** A repository tab shaped like Pull Requests: filters, list, pane, menu
+    (close, reopen, comment, label, assign). Then issues in item 8's tab.
+14. **Notifications.** At the user level: unread, by reason, with done, mute and open. See
+    gh-news.
+15. **Security and quality.** Dependabot, code scanning and secret scanning alerts, and code
+    quality findings (`code-quality/findings`). Read-only first.
+16. **Review in the app.** The diff, with comments on lines, pending reviews and suggestions.
+    See octorus and gh-review. Until then the menu's `gh pr diff` and `o` are the review.
+17. **A live check before a release.** `shots/live`: item 4 as a script. The reads against
+    real GitHub, the writes against a repository made to be thrown away. Run by a person,
+    never by CI.
+18. **A config file.** Saved searches for item 8, keys, the palette.
+19. **Releases.** Binaries on GitHub Releases. crates.io needs tui-core published first: it
     cannot take a git dependency.
 
-## Known and not yet fixed
+After those, in no order yet: Insights (traffic first; About has the contributors' charts),
+a repository's releases and tags, commit history, opening a repository that is not cloned,
+starting a workflow, rerunning one job, and Actions variables.
 
-- Opening a repository asks for `actions/runs?per_page=100` and `actions/runs?per_page=40`,
-  and for every tab's data before any tab but the first is shown. Fix with item 2's rule
-  (ask when shown), as its own pull request.
+## Done
+
+- **More on the merge screen** (#16, #30): `Update branch`, `Merge when ready`,
+  `Stop auto-merge` and merging past the rules, each where GitHub says the viewer may.

@@ -30,7 +30,7 @@ import json, os, pathlib, re, subprocess, sys, tempfile, urllib.parse, urllib.re
 PIN = "4cc45d4f2cba0e63c0ac7c129334339ca8fa31d2"  # 2026-12-08
 URL = f"https://raw.githubusercontent.com/github/rest-api-description/{PIN}/descriptions/api.github.com/api.github.com.json"
 # GitHub's GraphQL schema, as its docs publish it (github/docs). Nothing here reads it yet:
-# docs/roadmap.md item 1 does, and is built in a sandbox that cannot fetch, so every run
+# docs/roadmap.md item 5 does, and is built in a sandbox that cannot fetch, so every run
 # that can fetch keeps it where that build will find it.
 GRAPHQL_PIN = "e1895d327f61625f8496b8039512870047d62cc4"  # 2026-12-07
 GRAPHQL_URL = f"https://raw.githubusercontent.com/github/docs/{GRAPHQL_PIN}/src/graphql/data/fpt/schema.docs.graphql"
