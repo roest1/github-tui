@@ -2,7 +2,7 @@
 
 `github`: GitHub for the machine you are on, as a terminal UI. Run it anywhere for every clone under `~/github`, grouped by where you filed them. Run it inside a repo and it opens on that one.
 
-![github-tui walkthrough: repo list, branches, about, pull requests, failing workflow run and account](docs/media/demo.gif)
+![github-tui walkthrough: account, repo list, about, branches, pull requests and a failing workflow run](docs/media/demo.gif)
 
 - **The repo list reads the disk, not the API**, so it opens instantly and works offline. Set `GITHUB_DIR` if your clones live elsewhere.
 - **Enter on a repo opens its tabs:** about, branches, pull requests, workflow runs, and settings with its secrets and environments. A failing run opens with the failing step's log in the pane, and a run still going refreshes until it stops.
