@@ -99,11 +99,25 @@ api -i repos/sam-dev/lighthouse/pulls/213
 api -i repos/sam-dev/lighthouse/pulls/214
 api -i repos/sam-dev/lighthouse/pulls?state=open&per_page=100
 api -i repos/sam-dev/lighthouse/readme
+api -i repos/sam-dev/lighthouse/rules/branches/deps/serde
 api -i repos/sam-dev/lighthouse/rules/branches/feat/keeper-dashboard
+api -i repos/sam-dev/lighthouse/rules/branches/feat/tide-tables
 api -i repos/sam-dev/lighthouse/rules/branches/fix/beam-drift
+api -i repos/sam-dev/lighthouse/rules/branches/fix/fog-horn
 api -i repos/sam-dev/lighthouse/rules/branches/main
 api -i repos/sam-dev/lighthouse/rulesets/77
 api -i repos/sam-dev/sam-dev/readme
+api -i repos/sam-dev/tide-clock
+api -i repos/sam-dev/tide-clock/actions/runs?per_page=100
+api -i repos/sam-dev/tide-clock/actions/runs?per_page=40
+api -i repos/sam-dev/tide-clock/actions/runs?per_page=40&branch=main
+api -i repos/sam-dev/tide-clock/branches?per_page=100
+api -i repos/sam-dev/tide-clock/community/profile
+api -i repos/sam-dev/tide-clock/contributors?per_page=100
+api -i repos/sam-dev/tide-clock/environments?per_page=100
+api -i repos/sam-dev/tide-clock/pulls?state=open&per_page=100
+api -i repos/sam-dev/tide-clock/readme
+api -i repos/sam-dev/tide-clock/rules/branches/main
 api -i user
 api -i user/gpg_keys?per_page=100
 api -i user/keys?per_page=100
@@ -116,6 +130,7 @@ api graphql -f owner=harborworks -f name=charts -f query=query($owner:String!,$n
 api graphql -f owner=sam-dev -f name=dotfiles -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
 api graphql -f owner=sam-dev -f name=ledger -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
 api graphql -f owner=sam-dev -f name=lighthouse -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
+api graphql -f owner=sam-dev -f name=tide-clock -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
 pr diff 203 --name-only --repo sam-dev/lighthouse
 pr diff 203 --repo sam-dev/lighthouse
 pr diff 208 --name-only --repo sam-dev/lighthouse
@@ -132,6 +147,7 @@ pr list --repo harborworks/charts --state open --limit 50 --json number,title,au
 pr list --repo sam-dev/dotfiles --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
 pr list --repo sam-dev/ledger --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
 pr list --repo sam-dev/lighthouse --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
+pr list --repo sam-dev/tide-clock --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
 secret list --repo BurntSushi/ripgrep --json name,updatedAt
 secret list --repo harborworks/buoys --json name,updatedAt
 secret list --repo harborworks/charts --json name,updatedAt
@@ -140,3 +156,4 @@ secret list --repo sam-dev/ledger --json name,updatedAt
 secret list --repo sam-dev/lighthouse --env production --json name,updatedAt
 secret list --repo sam-dev/lighthouse --env staging --json name,updatedAt
 secret list --repo sam-dev/lighthouse --json name,updatedAt
+secret list --repo sam-dev/tide-clock --json name,updatedAt
