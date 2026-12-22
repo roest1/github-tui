@@ -263,8 +263,19 @@ impl Merge {
         if !std::mem::replace(&mut self.asked, true) {
             self.epoch_seen = self.fetch.epoch();
             self.fetch.request(self.repo_req());
-            self.fetch.request(self.pr_req());
+            // `refresh`, not `request`: what the fetcher remembers is from the
+            // last time this was opened. A pull request whose checks had passed
+            // since was still blocked here, and one pushed to since was refused
+            // for its old commit.
+            self.fetch.refresh(self.pr_req());
         }
+    }
+
+    /// The pull request as GitHub has it now, or nothing until that is in. One
+    /// from before is not shown meanwhile: its rows are other rows.
+    fn answered_pr(&self) -> Option<Got> {
+        let req = self.pr_req();
+        (!self.fetch.flying(&req)).then(|| self.fetch.get(&req))?
     }
 
     fn allowed_methods(&self) -> Vec<Method> {
@@ -295,7 +306,7 @@ impl Merge {
             _ => {}
         }
 
-        match self.fetch.get(&self.pr_req()) {
+        match self.answered_pr() {
             Some(Got::Json(v)) => match PullDetail::deserialize(v.as_ref()) {
                 Ok(p) => {
                     self.pr = Some(p);
@@ -341,19 +352,17 @@ impl Merge {
             let req = Req::Do {
                 args: flight.args.clone(),
             };
-            match self.fetch.get(&req) {
-                Some(Got::Pending) | None => {}
-                Some(Got::Failed(e)) => {
-                    self.phase = Phase::Failed(e);
-                }
-                Some(Got::Denied(d)) => {
-                    self.phase = Phase::Failed(d.fix());
-                }
-                Some(_) => {
-                    let msg = flight.done_msg.clone();
-                    self.phase = Phase::Done(msg);
-                    self.fetch.refresh(self.pr_req());
-                }
+            let landed = match self.fetch.get(&req) {
+                Some(Got::Pending) | None => None,
+                Some(Got::Failed(e)) => Some(Phase::Failed(e)),
+                Some(Got::Denied(d)) => Some(Phase::Failed(d.fix())),
+                Some(_) => Some(Phase::Done(flight.done_msg.clone())),
+            };
+            if let Some(phase) = landed {
+                self.phase = phase;
+                // Failed too. A merge that could not delete the branch has
+                // merged, and one refused for its commit needs the new one.
+                self.fetch.refresh(self.pr_req());
             }
         }
     }
@@ -423,6 +432,15 @@ impl Merge {
 
     fn at(&self, sel: usize) -> At {
         self.layout().get(sel).copied().unwrap_or(At::Nothing)
+    }
+
+    /// How the last command went, once it has.
+    fn outcome(&self) -> Option<String> {
+        match &self.phase {
+            Phase::Idle | Phase::Running(_) => None,
+            Phase::Done(msg) => Some(format!("{GRN}\u{2713} {msg}{OFF}")),
+            Phase::Failed(why) => Some(format!("{RED}{why}{OFF}")),
+        }
     }
 
     fn display_cmd(args: &[String]) -> Vec<String> {
@@ -580,6 +598,10 @@ impl Screen for Merge {
         let wide = (cols as usize).saturating_sub(2);
         if let Some(e) = &self.pr_err {
             lines.push(format!("{RED}{e}{OFF}"));
+            // How a merge went is still news when the read after it failed.
+            if let Some(said) = self.outcome() {
+                lines.extend([String::new(), said]);
+            }
             return Pane { image: None, lines };
         }
         let Some(pr) = &self.pr else {
@@ -697,23 +719,15 @@ impl Screen for Merge {
             }
         }
 
-        match &self.phase {
-            Phase::Idle => {}
-            Phase::Running(flight) => {
-                lines.push(String::new());
-                lines.push(format!(
-                    "{ORG}{} #{}\u{2026}{OFF}",
-                    flight.verb, self.number
-                ));
-            }
-            Phase::Done(msg) => {
-                lines.push(String::new());
-                lines.push(format!("{GRN}\u{2713} {msg}{OFF}"));
-            }
-            Phase::Failed(err) => {
-                lines.push(String::new());
-                lines.push(format!("{RED}{err}{OFF}"));
-            }
+        if let Phase::Running(flight) = &self.phase {
+            lines.push(String::new());
+            lines.push(format!(
+                "{ORG}{} #{}\u{2026}{OFF}",
+                flight.verb, self.number
+            ));
+        }
+        if let Some(said) = self.outcome() {
+            lines.extend([String::new(), said]);
         }
 
         if !self.status.is_empty() {
@@ -915,16 +929,38 @@ mod tests {
         );
     }
 
+    fn merge(fetch: &Arc<Fetcher>, writes: Writes) -> Merge {
+        Merge::open("sam-dev/lighthouse", 214, Arc::clone(fetch), writes)
+    }
+
+    /// The screen once what was seeded has answered what it asks on opening.
+    fn opened(fetch: &Arc<Fetcher>, writes: Writes) -> Merge {
+        let mut m = merge(fetch, writes);
+        m.rows();
+        fetch.settle();
+        m.sync();
+        m
+    }
+
+    /// `y` on the row that merges.
+    fn send_merge(m: &mut Merge) {
+        let row = m.layout().iter().position(|a| *a == At::MergeNow).unwrap();
+        m.on_action(Action::Activate, row);
+        m.on_action(Action::Key('y'), row);
+        assert!(matches!(m.phase, Phase::Running(_)));
+    }
+
     #[test]
     fn rows_and_at_agree_in_every_state() {
         let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
         let writes = Writes::default();
-        let mut m = Merge::open("sam-dev/lighthouse", 214, Arc::clone(&fetch), writes);
+        let mut m = merge(&fetch, writes);
 
         // Waiting
         let rows = m.rows();
         assert_eq!(rows.len(), 1);
         assert_eq!(m.at(0), At::Nothing);
+        fetch.settle();
 
         // Denied
         fetch.seed(
@@ -970,13 +1006,7 @@ mod tests {
         let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
         seed_repo(&fetch, true, true, true, true, false);
         seed_pr(&fetch, "open", false, "clean");
-        let mut m = Merge::open(
-            "sam-dev/lighthouse",
-            214,
-            Arc::clone(&fetch),
-            Writes::default(),
-        );
-        m.rows();
+        let m = opened(&fetch, Writes::default());
         assert_eq!(m.method, Method::Merge);
         assert!(m.delete_branch);
 
@@ -984,13 +1014,7 @@ mod tests {
         let fetch2 = Arc::new(Fetcher::new("sam-dev/lighthouse"));
         seed_repo(&fetch2, false, true, false, false, false);
         seed_pr(&fetch2, "open", false, "clean");
-        let mut m2 = Merge::open(
-            "sam-dev/lighthouse",
-            214,
-            Arc::clone(&fetch2),
-            Writes::default(),
-        );
-        m2.rows();
+        let m2 = opened(&fetch2, Writes::default());
         assert_eq!(m2.method, Method::Squash);
         assert!(!m2.delete_branch);
         assert_eq!(m2.allowed_methods(), vec![Method::Squash]);
@@ -1001,13 +1025,7 @@ mod tests {
         let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
         seed_repo(&fetch, true, true, true, false, true);
         seed_pr(&fetch, "open", false, "clean");
-        let mut m = Merge::open(
-            "sam-dev/lighthouse",
-            214,
-            Arc::clone(&fetch),
-            Writes::default(),
-        );
-        m.rows();
+        let mut m = opened(&fetch, Writes::default());
         assert!(!m.layout().contains(&At::Bypass));
 
         seed_pr(&fetch, "open", false, "blocked");
@@ -1026,13 +1044,7 @@ mod tests {
         seed_repo(&fetch, true, true, true, true, true);
         seed_pr(&fetch, "open", false, "blocked");
         let writes = Writes::default();
-        let mut m = Merge::open(
-            "sam-dev/lighthouse",
-            214,
-            Arc::clone(&fetch),
-            writes.clone(),
-        );
-        m.rows();
+        let mut m = opened(&fetch, writes.clone());
 
         // Toggle bypass on.
         let bypass_row = m.layout().iter().position(|a| *a == At::Bypass).unwrap();
@@ -1090,13 +1102,7 @@ mod tests {
         let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
         seed_repo(&fetch, true, true, true, true, true);
         seed_pr(&fetch, "open", false, "blocked");
-        let mut m = Merge::open(
-            "sam-dev/lighthouse",
-            214,
-            Arc::clone(&fetch),
-            Writes::default(),
-        );
-        m.rows();
+        let mut m = opened(&fetch, Writes::default());
 
         let merge_row = m.layout().iter().position(|a| *a == At::MergeNow).unwrap();
         let expected_args = m.merge_args();
@@ -1131,5 +1137,54 @@ mod tests {
         assert!(matches!(m.tick(), Tick::Changed));
         assert!(matches!(m.phase, Phase::Done(_)));
         assert!(!matches!(m.tick(), Tick::Changed));
+    }
+
+    /// The fetcher is the repository's, so it still has what the last visit was
+    /// told. Checks pass and commits land between two visits.
+    #[test]
+    fn opened_again_it_shows_the_pull_request_as_it_is_now() {
+        let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
+        seed_repo(&fetch, true, true, true, false, true);
+        seed_pr(&fetch, "open", false, "blocked");
+        assert!(opened(&fetch, Writes::default()).can_bypass());
+
+        let mut again = merge(&fetch, Writes::default());
+        assert_eq!(again.rows()[0].label, "asking github\u{2026}");
+        assert!(matches!(again.tick(), Tick::Wake(_)));
+
+        seed_pr(&fetch, "open", false, "clean");
+        fetch.settle();
+        again.sync();
+        assert!(!again.can_bypass());
+        assert_eq!(again.pr.as_ref().unwrap().state_label().0, "ready");
+    }
+
+    /// `gh` merges and then deletes the branch, so it can fail having merged.
+    #[test]
+    fn after_a_merge_that_failed_the_pull_request_is_read_again() {
+        let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
+        seed_repo(&fetch, true, true, true, true, true);
+        seed_pr(&fetch, "open", false, "clean");
+        let mut m = opened(&fetch, Writes::default());
+        send_merge(&mut m);
+
+        let why = "failed to delete remote branch";
+        crate::gh::probe::land(|_, _, _| Got::Failed(why.into()));
+        m.tick();
+        assert!(matches!(m.phase, Phase::Failed(_)));
+        assert!(fetch.flying(&m.pr_req()), "nothing asked how it is now");
+
+        // That read failing too does not hide what the merge said.
+        fetch.seed(m.pr_req(), Got::Failed("HTTP 502".into()));
+        fetch.settle();
+        m.sync();
+        let said = m.pane(0, 80, 20).lines.join("\n");
+        assert!(said.contains("HTTP 502") && said.contains(why), "{said}");
+
+        seed_pr(&fetch, "closed", true, "unknown");
+        m.sync();
+        assert_eq!(m.layout(), vec![At::Status]);
+        let said = m.pane(0, 80, 20).lines.join("\n");
+        assert!(said.contains("merged") && said.contains(why), "{said}");
     }
 }

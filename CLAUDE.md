@@ -370,7 +370,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   replaced a description with nothing when it was saved first. The form also asks
   again each time it opens, since what the fetcher remembers is from before the
   last save. A diff does too: approving from the one that was remembered approved
-  a push nobody had read.
+  a push nobody had read. So does the merge screen, on opening and after every
+  command: the remembered pull request was still blocked once its checks had passed.
 
 - **A new pull request names a base only once somebody picked one.** The clone's
   `origin/HEAD` can be missing, and stays where it was when the default branch moves, so
