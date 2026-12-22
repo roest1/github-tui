@@ -103,6 +103,27 @@ differs, and into `CLAUDE.md` with the date.
 Run by a person, or by an agent with the owner's yes for that run. Never by CI, and never
 against a repository that holds anything.
 
+**Run on 2026-12-22**, by hand, with the commands the merge screen builds. The ruleset had
+the admin role on its bypass list, and the repository was archived after.
+
+- `gh pr update-branch N --repo R` on `BEHIND`: updated. The next read says `UNKNOWN`, then
+  `BLOCKED`, and the new head has no checks until one reports.
+- `gh pr merge N --merge --auto --repo R` on `BEHIND` with a review missing: taken.
+  `autoMergeRequest` is set and `viewerCanDisableAutoMerge` turns true.
+- `gh pr merge N --disable-auto --repo R`: taken, and both go back.
+- `--admin --match-head-commit SHA`, on `BEHIND` and on `BLOCKED`: merged.
+- The same with a commit that is not the head: `GraphQL: Head branch was modified. Review
+  and try the merge again. (mergePullRequest)`.
+- A plain merge on `BEHIND` and on `BLOCKED`: gh refuses by itself, in three lines. The
+  second and third name `--auto` and `--admin`.
+- With no terminal gh prints nothing when `--auto`, `--disable-auto` or an `--admin` merge
+  works. Only the exit status says so.
+- A pull request that is behind and lacks a review reads `BEHIND`, never `BLOCKED`.
+
+Left: the same from the app's own screens, a pull request with conflicts, `Merge when
+ready` going through once its review arrives (that takes a second account), and item 2's
+checkout.
+
 **Requests and writes.** None added to the app.
 **Done when** each of those writes has an answer from GitHub written down, and the
 repository is gone.
