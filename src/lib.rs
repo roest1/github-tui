@@ -45,6 +45,7 @@ pub mod orgs;
 pub mod paint;
 pub mod pr_form;
 pub mod prs;
+pub mod pull;
 pub mod readme;
 pub mod render;
 pub mod root;
@@ -267,6 +268,7 @@ mod tests {
         ("OrgSettings", "26-org-settings"),
         ("Merge", "27-merge-pr"),
         ("PrForm", "28-pr-form"),
+        ("PrMenu", "19-pull-request-menu"),
         ("Viewer", "29-diff-viewer"),
     ];
 

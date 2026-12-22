@@ -92,6 +92,11 @@ three searches fixed. Configurable searches wait for the config file (item 10).
 
 ## 3. A pane for the selected pull request
 
+**Built so far.** A pull request's menu and the merge screen draw it (`src/pull.rs`): the
+description, each check that did not pass, the review decision and how many approvals are
+missing, behind and ahead, and why it cannot merge. Left: the same beside the list, for the
+pull request the cursor rests on, and each review's text and the changed files.
+
 **What.** On a repository's Pull Requests tab, and on item 2's tab, the selected pull
 request is readable without leaving: its description, each check with its result, each
 review with its verdict, the changed files with their `+`/`-`, and whether it can merge and
@@ -115,6 +120,9 @@ does before it is drawn.
 change.
 
 ## 4. More in the pull request menu
+
+**Built so far**, on the merge screen and not in the menu: Update branch, Merge when checks
+pass ("Merge when ready"), Stop auto-merge and Merge past the rules. Left: Watch checks.
 
 Each is offered only when item 3's answer says the viewer can. While that is not known the
 item is absent, never greyed with a guess.

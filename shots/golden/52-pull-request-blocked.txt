@@ -1,0 +1,40 @@
+pull request · #211  Fog horn: one blast every thirty seconds, not every three
+ [ Checkout locally ]   gh pr checkout              │#211 Fog horn: one blast every thirty seconds, not every three
+   Diff     view diff in github-tui                 │jo-park · 3d · +9 −9 in 3 files
+   Changed files     view changed files in github-… │────────────────────────────────────────────────────────────────────────
+   Comment     gh pr comment --body                 │Checks  1 failed · 1 passed
+   Workflow runs for this commit     head f318168   │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Approve     gh pr review --approve               │  ❌ ci / rust  required
+   Request changes     gh pr review --request-chan… │
+   Add a label     gh pr edit --add-label           │Approvals  changes requested by sam-dev
+   Add a reviewer     gh pr edit --add-reviewer     │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Edit title / body     edit in github-tui         │
+   Merge     merge or update branch in github-tui   │Branch  fix/fog-horn → main
+   Mark draft     gh pr ready --undo                │0 behind │ 1 ahead ━━
+   Close     gh pr close                          ! │
+   Open in browser     github.com/sam-dev/lighthou… │Merge  blocked
+                                                    │  changes were requested
+                                                    │  a required check failed: ci / rust
+                                                    │────────────────────────────────────────────────────────────────────────
+                                                    │Checkout locally
+                                                    │Fetches its head and switches the clone at
+                                                    │~/github/public/lighthouse
+                                                    │to it.
+                                                    │────────────────────────────────────────────────────────────────────────
+                                                    │Updates fix/fog-horn for the harbor controller.
+                                                    │
+                                                    │• Tested on bench hardware
+                                                    │• Keeps lamp and horn timings deterministic
+                                                    │
+                                                    │Why
+                                                    │
+                                                    │The keeper on duty reads this at night, on the small screen by the
+                                                    │stairs.
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ enter asks, then y · r refresh · / filter      │  $ cd ~/github/public/lighthouse && gh pr checkout 211 --repo sam-dev/lighthouse
+ y copy · < collapse · - back · ctrl-c quit     │

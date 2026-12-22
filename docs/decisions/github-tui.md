@@ -585,8 +585,8 @@ not catch any of them.
 3. **A long command was truncated in the confirm.** `argv.join(" ")` was fine
    while every item was `gh pr merge 86 --repo x`; an environment PUT comes to
    three hundred characters. Showing the command IS the confirmation here, so a
-   confirm you cannot read all of is not one. `menu::wrap_argv` breaks it at
-   argument boundaries and keeps a flag with its value.
+   confirm you cannot read all of is not one. It was wrapped in the pane, and is
+   whole in the corner now: see "A command is in the corner" in `CLAUDE.md`.
 
 A fourth, smaller: the pane sat on `asking github…` forever for a repo you can
 only read, because "not yet" and "cannot" were the same `None`. Listing an

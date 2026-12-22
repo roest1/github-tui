@@ -1,0 +1,40 @@
+pull request · #203  Bump serde from 1.0.219 to 1.0.228
+ [ Checkout locally ]   gh pr checkout              │#203 Bump serde from 1.0.219 to 1.0.228
+   Diff     view diff in github-tui                 │dependabot · 2w · +6 −6 in 3 files
+   Changed files     view changed files in github-… │────────────────────────────────────────────────────────────────────────
+   Comment     gh pr comment --body                 │Checks  2 passed
+   Workflow runs for this commit     head ab7e6b9   │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Approve     gh pr review --approve               │
+   Request changes     gh pr review --request-chan… │Approvals  1 still required
+   Add a label     gh pr edit --add-label           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Add a reviewer     gh pr edit --add-reviewer     │
+   Edit title / body     edit in github-tui         │Branch  deps/serde → main
+   Merge     merge or update branch in github-tui   │━━ 1 behind │ 1 ahead ━━
+   Mark draft     gh pr ready --undo                │
+   Close     gh pr close                          ! │Merge  blocked
+   Open in browser     github.com/sam-dev/lighthou… │  1 approval still required
+                                                    │  auto-merge is on · merge commit · turned on by github-actions
+                                                    │  github merges it once nothing above is in the way
+                                                    │────────────────────────────────────────────────────────────────────────
+                                                    │Checkout locally
+                                                    │Fetches its head and switches the clone at
+                                                    │~/github/public/lighthouse
+                                                    │to it.
+                                                    │────────────────────────────────────────────────────────────────────────
+                                                    │Updates deps/serde for the harbor controller.
+                                                    │
+                                                    │• Tested on bench hardware
+                                                    │• Keeps lamp and horn timings deterministic
+                                                    │
+                                                    │Why
+                                                    │
+                                                    │The keeper on duty reads this at night, on the small screen by the
+                                                    │stairs.
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ enter asks, then y · r refresh · / filter      │  $ cd ~/github/public/lighthouse && gh pr checkout 203 --repo sam-dev/lighthouse
+ y copy · < collapse · - back · ctrl-c quit     │

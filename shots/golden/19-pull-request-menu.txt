@@ -1,40 +1,40 @@
 pull request · #213  Read tide tables from the harbor API
- [ Checkout locally ]   gh pr checkout              │Checkout locally
-   Diff     view diff in github-tui                 │#213  Read tide tables from the harbor API
+ [ Checkout locally ]   gh pr checkout              │#213 Read tide tables from the harbor API
+   Diff     view diff in github-tui                 │mika-ito · 15h · +612 −88 in 3 files
    Changed files     view changed files in github-… │────────────────────────────────────────────────────────────────────────
-   Comment     gh pr comment --body                 │Fetches its head and switches the clone at
-   Workflow runs for this commit     head 9c1d809   │~/github/public/lighthouse
-   Approve     gh pr review --approve               │to it.
+   Comment     gh pr comment --body                 │Checks  1 running · 1 passed
+   Workflow runs for this commit     head 9c1d809   │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Approve     gh pr review --approve               │  ⏳ ci / clippy  required
    Request changes     gh pr review --request-chan… │
-   Add a label     gh pr edit --add-label           │runs:
-   Add a reviewer     gh pr edit --add-reviewer     │  gh pr checkout 213 --repo sam-dev/lighthouse
-   Edit title / body     edit in github-tui         │  in ~/github/public/lighthouse
-   Merge     merge or update branch in github-tui   │
-   Mark draft     gh pr ready --undo                │runs in github-tui without leaving the terminal.
+   Add a label     gh pr edit --add-label           │Approvals  1 still required
+   Add a reviewer     gh pr edit --add-reviewer     │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Edit title / body     edit in github-tui         │
+   Merge     merge or update branch in github-tui   │Branch  feat/tide-tables → main
+   Mark draft     gh pr ready --undo                │━━━━ 3 behind │ 5 ahead ━━━━
    Close     gh pr close                          ! │
-   Open in browser     github.com/sam-dev/lighthou… │
+   Open in browser     github.com/sam-dev/lighthou… │Merge  behind
+                                                    │  main has moved, and a rule wants this branch up to date
+                                                    │  1 approval still required
+                                                    │────────────────────────────────────────────────────────────────────────
+                                                    │Checkout locally
+                                                    │Fetches its head and switches the clone at
+                                                    │~/github/public/lighthouse
+                                                    │to it.
+                                                    │────────────────────────────────────────────────────────────────────────
+                                                    │Updates feat/tide-tables for the harbor controller.
+                                                    │
+                                                    │• Tested on bench hardware
+                                                    │• Keeps lamp and horn timings deterministic
+                                                    │
+                                                    │Why
+                                                    │
+                                                    │The keeper on duty reads this at night, on the small screen by the
+                                                    │stairs.
                                                     │
                                                     │
                                                     │
                                                     │
                                                     │
                                                     │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
- enter asks, then y · / filter · < collapse · - back · ctrl-c quit
+ enter asks, then y · r refresh · / filter      │  $ cd ~/github/public/lighthouse && gh pr checkout 213 --repo sam-dev/lighthouse
+ y copy · < collapse · - back · ctrl-c quit     │

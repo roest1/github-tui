@@ -1,40 +1,40 @@
 merge · sam-dev/lighthouse #214
- [ ▸ Merge method ]   merge commit                  │#214 Keep the beam level when the wind shifts
-   Delete head branch     after merge           [x] │fix/beam-drift → main
-                                                    │────────────────────────────────────────────────────────────────────────
-   Update branch     sync with base                 │state      ready
-   Merge PR #214     merge commit             ready │head       a6b8d03
-                                                    │
-                                                    │Merge method
-                                                    │Only methods enabled in this repository's settings are offered.
-                                                    │enter expands/selects
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
-                                                    │
- enter open/close · o browser · r refresh · / filter · < collapse · - back · ctrl-c quit
+ [ ▸ Merge method ]   merge commit             │#214 Keep the beam level when the wind shifts
+   Delete head branch     after merge      [x] │sam-dev · 6h · +48 −12 in 3 files
+                                               │────────────────────────────────────────────────────────────────────────
+   Merge PR #214     merge commit        ready │Checks  2 passed
+                                               │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                                               │
+                                               │Approvals  approved by mika-ito
+                                               │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                                               │
+                                               │Branch  fix/beam-drift → main
+                                               │0 behind │ 2 ahead ━━
+                                               │
+                                               │Merge  ready
+                                               │────────────────────────────────────────────────────────────────────────
+                                               │Only methods enabled in this repository's settings are offered.
+                                               │────────────────────────────────────────────────────────────────────────
+                                               │Updates fix/beam-drift for the harbor controller.
+                                               │
+                                               │• Tested on bench hardware
+                                               │• Keeps lamp and horn timings deterministic
+                                               │
+                                               │Why
+                                               │
+                                               │The keeper on duty reads this at night, on the small screen by the
+                                               │stairs.
+                                               │
+                                               │
+                                               │
+                                               │
+                                               │
+                                               │
+                                               │
+                                               │
+                                               │
+                                               │
+                                               │
+ enter open/close · o browser · r refresh       │  $ gh pr merge 214 --merge --delete-branch --match-head-commit
+ / filter · y copy · < collapse · - back        │    a6b8d032141e68112e80cbc66bb1a2b1cacce281 --repo sam-dev/lighthouse
+ ctrl-c quit                                    │

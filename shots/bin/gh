@@ -76,6 +76,68 @@ def prs():
     ]
 
 
+# What stands between each pull request and merging, so that every shape the
+# merge box has is on some screen: ready, behind with a review missing, blocked
+# by a failed check and a requested change, a draft, and one set to merge by
+# itself. number: merge state, behind, ahead, reviews, auto-merge
+STANDING = {
+    214: ("CLEAN", 0, 2, [("APPROVED", "mika-ito")], None),
+    213: ("BEHIND", 3, 5, [], None),
+    211: ("BLOCKED", 0, 1, [("CHANGES_REQUESTED", ME)], None),
+    208: ("DRAFT", 12, 9, [], None),
+    203: ("BLOCKED", 1, 1, [], {"mergeMethod": "MERGE", "enabledBy": {"login": "github-actions"}}),
+}
+
+BODY = """Updates `{branch}` for the harbor controller.
+
+- Tested on bench hardware
+- Keeps lamp and horn timings **deterministic**
+
+## Why
+
+The keeper on duty reads this at night, on the small screen by the stairs.
+"""
+
+
+def pull(num):
+    """The answer to `pull::QUERY`: one pull request and the repository's merge settings."""
+    p = next((x for x in prs() if x["number"] == num), None)
+    if not p:
+        return None
+    state, behind, ahead, reviews, auto = STANDING[num]
+    checks = [{"__typename": "CheckRun", "name": name, "status": "COMPLETED" if c["conclusion"] else "IN_PROGRESS",
+               "conclusion": c["conclusion"] or None, "isRequired": True,
+               "checkSuite": {"workflowRun": {"workflow": {"name": "ci"}}}}
+              for name, c in zip(["rust", "clippy"], p["statusCheckRollup"])]
+    blocked = state in ("BLOCKED", "BEHIND")
+    return {"data": {"repository": {
+        "mergeCommitAllowed": True, "squashMergeAllowed": True, "rebaseMergeAllowed": True,
+        "deleteBranchOnMerge": True, "autoMergeAllowed": True, "allowUpdateBranch": True,
+        "viewerCanAdminister": True,
+        "pullRequest": {
+            "number": num, "title": p["title"], "body": BODY.format(branch=p["headRefName"]),
+            "state": "OPEN", "isDraft": p["isDraft"], "mergeable": "MERGEABLE", "mergeStateStatus": state,
+            "reviewDecision": p["reviewDecision"], "createdAt": p["createdAt"],
+            "additions": p["additions"], "deletions": p["deletions"], "changedFiles": 3,
+            "author": {"login": p["author"]["login"]},
+            "headRefName": p["headRefName"], "headRefOid": p["headRefOid"], "baseRefName": "main",
+            "viewerCanUpdateBranch": behind > 0,
+            "viewerCanEnableAutoMerge": blocked and not auto,
+            "viewerCanDisableAutoMerge": bool(auto),
+            "autoMergeRequest": auto,
+            "latestOpinionatedReviews": {"nodes": [{"state": s, "author": {"login": who}} for s, who in reviews]},
+            "baseRef": {
+                "compare": {"aheadBy": ahead, "behindBy": behind},
+                "branchProtectionRule": None,
+                "rules": {"nodes": [
+                    {"type": "DELETION", "parameters": None},
+                    {"type": "PULL_REQUEST", "parameters": {"requiredApprovingReviewCount": 1}},
+                    {"type": "REQUIRED_STATUS_CHECKS", "parameters": {}}]}},
+            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {
+                "totalCount": len(checks), "nodes": checks}}}}]},
+        }}}}
+
+
 RUNS = [  # id, workflow, title, branch, status, conclusion, minutes ago, seconds long
     (9007, "ci", "Read tide tables from the harbor API", "feat/tide-tables", "in_progress", None, 3, 0),
     (9006, "ci", "Keep the beam level when the wind shifts", "fix/beam-drift", "completed", "success", 120, 194),
@@ -496,6 +558,9 @@ def main(args):
     if args[:2] == ["secret", "list"]:
         names = ["DEPLOY_KEY", "LAMP_TOKEN"] if "--env" in args else ["CARGO_TOKEN", "HARBOR_API_KEY", "SLACK_WEBHOOK"]
         return json.dumps([{"name": n, "updatedAt": ago(days=11 * i + 3)} for i, n in enumerate(names)]).encode()
+    if args[:2] == ["api", "graphql"] and (number := [a[7:] for a in args if a.startswith("number=")]):
+        got = pull(int(number[0])) if here else None
+        return json.dumps(got).encode() if got else None
     if args[:2] == ["api", "graphql"] and "query=query(" in " ".join(args):
         return json.dumps(ABOUT if here else BARE).encode()
     if args[:2] == ["api", "-i"]:

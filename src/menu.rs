@@ -42,7 +42,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
+use tui_core::{nav::Action, CommandLine, Flow, Pane, Row, Screen, Tick};
 
 use crate::drafts::{Drafts, Fields};
 use crate::gh::{headline, Fetcher, Got, Req, Secret, IN_FLIGHT};
@@ -297,46 +297,80 @@ impl Item {
     }
 }
 
-/// An argv broken over lines that fit, at argument boundaries.
+/// A command as a person would type it at a shell: one word for each
+/// argument, quoted where a shell would otherwise read it as something else.
 ///
-/// `argv.join(" ")` was fine while every command was `gh pr merge 86 --repo
-/// x`. An environment's PUT carries the whole environment -- a wait timer,
-/// four reviewers, a branch policy -- and came to three hundred characters,
-/// which the pane truncated. A confirm you cannot read all of is not a
-/// confirm, so this wraps instead.
+/// For the box in the corner, which is copied from as it stands, so a word
+/// with a space, a `[` or a `$` in it has to arrive as the one argument it
+/// is. `{}`, where what a field is asked for will go, is drawn as `\u{2026}`.
+/// An argument under the home directory is drawn with `~` (`index::shown`),
+/// which a shell reads as the same path. The argv that runs is untouched.
 ///
-/// A flag keeps the value after it, because `-F` on one line and
-/// `reviewers[][id]=7` on the next reads as two things.
-///
-/// An argument under the home directory is drawn with `~` (`index::shown`).
-/// The argv that runs is untouched.
-pub(crate) fn wrap_argv(argv: &[String], width: usize) -> Vec<String> {
-    let width = width.max(12);
-    let mut out: Vec<String> = Vec::new();
-    let mut line = String::new();
-    let mut i = 0;
-    while i < argv.len() {
-        let mut piece = crate::index::shown(&argv[i]);
-        if piece.starts_with('-') && argv.get(i + 1).is_some_and(|n| !n.starts_with('-')) {
-            piece.push(' ');
-            piece.push_str(&crate::index::shown(&argv[i + 1]));
-            i += 1;
-        }
-        i += 1;
-        if line.is_empty() {
-            line = piece;
-        } else if tui_core::width::width(&line) + 1 + tui_core::width::width(&piece) <= width {
-            line.push(' ');
-            line.push_str(&piece);
-        } else {
-            out.push(std::mem::take(&mut line));
-            line = piece;
-        }
+/// A command that runs inside a directory starts with the `cd` to it: where
+/// it runs is part of what runs.
+pub(crate) fn typed_words(argv: &[String], dir: Option<&std::path::Path>) -> Vec<String> {
+    let mut words = Vec::with_capacity(argv.len() + 3);
+    if let Some(dir) = dir {
+        words.extend([
+            "cd".to_string(),
+            quoted(&dir.display().to_string()),
+            "&&".to_string(),
+        ]);
     }
-    if !line.is_empty() {
-        out.push(line);
+    words.extend(argv.iter().map(|arg| {
+        if long_text(arg) {
+            let first = arg.lines().next().unwrap_or_default();
+            let cut = tui_core::width::truncate(first, SHOWN_OF_LONG);
+            return format!(
+                "{}\u{2026}'",
+                quoted_always(cut.trim_end_matches('\u{2026}'))
+            );
+        }
+        let pieces: Vec<String> = arg
+            .split("{}")
+            .map(|p| {
+                if p.is_empty() {
+                    String::new()
+                } else {
+                    quoted(p)
+                }
+            })
+            .collect();
+        match pieces.len() {
+            1 if arg.is_empty() => "''".to_string(),
+            _ => pieces.join("\u{2026}"),
+        }
+    }));
+    words
+}
+
+/// Cells of a long text that the box shows before `\u{2026}`.
+const SHOWN_OF_LONG: usize = 48;
+
+/// Whether an argument is text somebody wrote and not a word of the command:
+/// a comment or a description, on several lines or longer than any name or
+/// list of numbers gets. The box shows where it starts, since whole it took
+/// the window, and the pane has all of it under the `y` (`Menu::said`).
+pub(crate) fn long_text(arg: &str) -> bool {
+    arg.contains('\n') || tui_core::width::width(arg) > 400
+}
+
+/// `arg` in quotes with the closing one left off, for a text that is cut.
+fn quoted_always(arg: &str) -> String {
+    format!("'{}", arg.replace('\'', "'\\''"))
+}
+
+/// One argument as a shell word.
+fn quoted(arg: &str) -> String {
+    // What a shell passes on as it is. `~` only where it leads, and no `#`,
+    // `*`, `[` or `{`, each of which a shell may read as its own.
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c);
+    let shown = crate::index::shown(arg);
+    let tail = shown.strip_prefix("~/").unwrap_or(&shown);
+    if !shown.is_empty() && tail.chars().all(plain) {
+        return shown;
     }
-    out
+    format!("'{}'", arg.replace('\'', "'\\''"))
 }
 
 /// What may be said about a secret about to be sent: how long it is, which is
@@ -486,6 +520,149 @@ impl Menu {
             *item = here(label).unwrap_or(*item);
             said
         });
+    }
+
+    /// The item the pane is about: the one a `y` is waiting on or that is
+    /// running, before the one under the cursor.
+    fn about(&self, sel: usize) -> usize {
+        self.running
+            .as_ref()
+            .map(|r| r.item)
+            .or_else(|| self.pending.as_ref().map(|p| p.item))
+            .unwrap_or(sel)
+    }
+
+    /// The name of the item the pane is about.
+    pub(crate) fn label(&self, sel: usize) -> Option<&str> {
+        self.items.get(self.about(sel)).map(|i| i.label.as_str())
+    }
+
+    /// What the pane says about that item, under whatever heads it: how the
+    /// last command went, what this one costs, and what `y` is waited for.
+    ///
+    /// Not the command. That is in the corner (`command`), whole, where it
+    /// can be read and copied; here it was a second copy that pushed
+    /// everything else down.
+    pub(crate) fn said(&self, sel: usize, cols: u16) -> Vec<String> {
+        let mut lines = Vec::new();
+        let about = self.about(sel);
+        let Some(item) = self.items.get(about) else {
+            return lines;
+        };
+        let wide = (cols as usize).saturating_sub(4);
+        if self.running.is_some() {
+            lines.push(format!("{ORG}Running in github-tui\u{2026}{OFF}"));
+            return lines;
+        }
+        if let Some(Pending { secret, argv, .. }) = &self.pending {
+            if item.destructive {
+                lines.push(format!("{RED}This cannot be undone.{OFF}"));
+            }
+            if let Some(secret) = secret {
+                lines.push(format!("{GRY}{}{OFF}", typed(secret)));
+            }
+            lines.push(format!(
+                "{ORG}y{OFF} to go ahead \u{b7} any other key leaves it"
+            ));
+            // What the box cut short, whole: it is what is being sent.
+            for text in argv.iter().filter(|a| long_text(a)) {
+                lines.push(String::new());
+                lines.push(format!("{GRY}with the text:{OFF}"));
+                lines.extend(text.lines().flat_map(|l| crate::about::wrap(l, wide)));
+            }
+            return lines;
+        }
+        if let Some(outcome) = &self.outcome {
+            match outcome {
+                Outcome::Ok {
+                    item: idx,
+                    label,
+                    output,
+                } if *idx == about => {
+                    lines.push(format!("{GRN}\u{2713} {label} succeeded{OFF}"));
+                    if let Some(out) = output {
+                        for line in crate::about::wrap(out, wide) {
+                            lines.push(format!("  {GRY}{line}{OFF}"));
+                        }
+                    }
+                    lines.push(String::new());
+                }
+                Outcome::Err {
+                    item: idx,
+                    label,
+                    why,
+                } if *idx == about => {
+                    lines.push(format!("{RED}\u{2717} {label} failed{OFF}"));
+                    for line in why.lines().flat_map(|l| crate::about::wrap(l, wide)) {
+                        lines.push(format!("  {RED}{line}{OFF}"));
+                    }
+                    lines.push(String::new());
+                }
+                _ => {}
+            }
+        }
+        if item.destructive {
+            lines.push(format!("{RED}This cannot be undone.{OFF}"));
+            lines.push(String::new());
+        }
+        lines.extend(item.note.iter().cloned());
+        if !item.note.is_empty() {
+            lines.push(String::new());
+        }
+        if let Some(key) = self.draft_key(about) {
+            let said: &[&str] = if self.drafts.sending(&key).is_some() {
+                &["What you wrote is still on its way to GitHub."]
+            } else if self.drafts.get(&key).is_some() {
+                &[
+                    "What you wrote is kept: enter opens it again.",
+                    "Saved with nothing in it, it is dropped.",
+                ]
+            } else {
+                &[]
+            };
+            lines.extend(said.iter().map(|l| format!("{ORG}{l}{OFF}")));
+            if !said.is_empty() {
+                lines.push(String::new());
+            }
+        }
+        match &item.act {
+            Act::Run(_) if self.runs_in_tui(about) => {}
+            Act::Run(_) => {
+                lines.push(format!(
+                    "{DIM}on the real terminal, so it can prompt and you see{OFF}"
+                ));
+                lines.push(format!("{DIM}its own output.{OFF}"));
+            }
+            Act::Browse(url) => {
+                lines.push(format!("{GRY}opens:{OFF}"));
+                lines.push(format!("  {ORG}{url}{OFF}"));
+            }
+            Act::Open(_) => lines.push(format!("{DIM}opens a screen{OFF}")),
+            Act::Switch(_) => lines.push(format!("{DIM}switches to the pull requests tab{OFF}")),
+            Act::Prompt { label, .. } => {
+                lines.push(format!("{GRY}asks:{OFF}"));
+                lines.push(format!("  {ORG}{label}{OFF}"));
+            }
+            Act::Edit { title, .. } => {
+                lines.push(format!("{GRY}opens textbox:{OFF}"));
+                lines.push(format!("  {ORG}{title}{OFF}"));
+            }
+            Act::Secret { title, .. } => {
+                lines.push(format!("{GRY}opens hidden input:{OFF}"));
+                lines.push(format!("  {ORG}{title}{OFF}"));
+                lines.push(format!("{DIM}its value goes to the command on stdin.{OFF}"));
+            }
+            Act::PromptSecret { label, .. } => {
+                lines.push(format!("{GRY}asks name, then hidden value:{OFF}"));
+                lines.push(format!("  {ORG}{label}{OFF}"));
+                lines.push(format!("{DIM}the value goes to the command on stdin.{OFF}"));
+            }
+        }
+        // Nothing under the heading reads as a pane that failed to draw.
+        while lines.last().is_some_and(String::is_empty) {
+            lines.pop();
+        }
+        lines
     }
 
     /// Either run it, or ask first.
@@ -640,175 +817,39 @@ impl Screen for Menu {
 
     fn pane(&mut self, sel: usize, cols: u16, _rows: u16) -> Pane {
         let mut lines = Vec::new();
-        // The item a `y` is waiting on, or currently running, takes precedence
-        // over cursor movement.
-        let about = self
-            .running
-            .as_ref()
-            .map(|r| r.item)
-            .or_else(|| self.pending.as_ref().map(|p| p.item))
-            .unwrap_or(sel);
-        let Some(item) = self.items.get(about) else {
+        let Some(label) = self.label(sel) else {
             return Pane { image: None, lines };
         };
-        let wide = (cols as usize).saturating_sub(4);
-        // Where it runs is part of what runs, so it is said with the command.
-        let inside = item.dir.as_ref().map(|dir| {
-            let dir = crate::index::shown(&dir.display().to_string());
-            format!("  {GRY}in {dir}{OFF}")
-        });
-        lines.push(format!("{BOLD}{}{OFF}", item.label));
+        lines.push(format!("{BOLD}{label}{OFF}"));
         lines.push(format!("{GRY}{}{OFF}", self.subject));
         lines.push(crate::paint::rule(cols));
-        if let Some(run) = &self.running {
-            lines.push(format!("{ORG}Running in github-tui\u{2026}{OFF}"));
-            lines.push(String::new());
-            for line in wrap_argv(&run.argv, wide) {
-                lines.push(format!("  {DIM}{line}{OFF}"));
-            }
-            lines.extend(inside);
-            return Pane { image: None, lines };
-        }
-        if let Some(Pending { argv, secret, .. }) = &self.pending {
-            lines.push(format!("{ORG}About to run:{OFF}"));
-            lines.push(String::new());
-            for line in wrap_argv(argv, wide) {
-                lines.push(format!("  {BOLD}{line}{OFF}"));
-            }
-            if let Some(secret) = secret {
-                lines.push(format!("  {GRY}{}{OFF}", typed(secret)));
-            }
-            lines.extend(inside.clone());
-            lines.push(String::new());
-            if item.destructive {
-                lines.push(format!("{RED}This cannot be undone.{OFF}"));
-                lines.push(String::new());
-            }
-            lines.push(format!(
-                "{ORG}y{OFF} to go ahead \u{b7} any other key leaves it"
-            ));
-            return Pane { image: None, lines };
-        }
-        if let Some(outcome) = &self.outcome {
-            match outcome {
-                Outcome::Ok {
-                    item: idx,
-                    label,
-                    output,
-                } if *idx == about => {
-                    lines.push(format!("{GRN}\u{2713} {label} succeeded{OFF}"));
-                    if let Some(out) = output {
-                        for line in crate::about::wrap(out, wide) {
-                            lines.push(format!("  {GRY}{line}{OFF}"));
-                        }
-                    }
-                    lines.push(String::new());
-                }
-                Outcome::Err {
-                    item: idx,
-                    label,
-                    why,
-                } if *idx == about => {
-                    lines.push(format!("{RED}\u{2717} {label} failed{OFF}"));
-                    for line in why.lines().flat_map(|l| crate::about::wrap(l, wide)) {
-                        lines.push(format!("  {RED}{line}{OFF}"));
-                    }
-                    lines.push(String::new());
-                }
-                _ => {}
-            }
-        }
-        if item.destructive {
-            lines.push(format!("{RED}This cannot be undone.{OFF}"));
-            lines.push(String::new());
-        }
-        lines.extend(item.note.iter().cloned());
-        if !item.note.is_empty() {
-            lines.push(String::new());
-        }
-        if let Some(key) = self.draft_key(about) {
-            let said: &[&str] = if self.drafts.sending(&key).is_some() {
-                &["What you wrote is still on its way to GitHub."]
-            } else if self.drafts.get(&key).is_some() {
-                &[
-                    "What you wrote is kept: enter opens it again.",
-                    "Saved with nothing in it, it is dropped.",
-                ]
-            } else {
-                &[]
-            };
-            lines.extend(said.iter().map(|l| format!("{ORG}{l}{OFF}")));
-            if !said.is_empty() {
-                lines.push(String::new());
-            }
-        }
-        let in_tui = self.runs_in_tui(about);
-        match &item.act {
-            // Showing the command is the honest version of a confirmation: you
-            // can see exactly what is about to run, in the words you would
-            // have typed.
-            Act::Run(argv) => {
-                lines.push(format!("{GRY}runs:{OFF}"));
-                for line in wrap_argv(argv, wide) {
-                    lines.push(format!("  {ORG}{line}{OFF}"));
-                }
-                lines.extend(inside);
-                lines.push(String::new());
-                if in_tui {
-                    lines.push(format!(
-                        "{DIM}runs in github-tui without leaving the terminal.{OFF}"
-                    ));
-                } else {
-                    lines.push(format!(
-                        "{DIM}on the real terminal, so it can prompt and you see{OFF}"
-                    ));
-                    lines.push(format!("{DIM}its own output.{OFF}"));
-                }
-            }
-            Act::Browse(url) => {
-                lines.push(format!("{GRY}opens:{OFF}"));
-                lines.push(format!("  {ORG}{url}{OFF}"));
-            }
-            Act::Open(_) => lines.push(format!("{DIM}opens a screen{OFF}")),
-            Act::Switch(_) => lines.push(format!("{DIM}switches to the pull requests tab{OFF}")),
-            Act::Prompt { argv, label, .. } => {
-                lines.push(format!("{GRY}asks:{OFF}"));
-                lines.push(format!("  {ORG}{label}{OFF}"));
-                lines.push(String::new());
-                lines.push(format!("{GRY}then runs:{OFF}"));
-                for line in wrap_argv(argv, wide) {
-                    lines.push(format!("  {ORG}{line}{OFF}"));
-                }
-            }
-            Act::Edit { argv, title, .. } => {
-                lines.push(format!("{GRY}opens textbox:{OFF}"));
-                lines.push(format!("  {ORG}{title}{OFF}"));
-                lines.push(String::new());
-                lines.push(format!("{GRY}then runs:{OFF}"));
-                for line in wrap_argv(argv, wide) {
-                    lines.push(format!("  {ORG}{line}{OFF}"));
-                }
-            }
-            Act::Secret { argv, title } => {
-                lines.push(format!("{GRY}opens hidden input:{OFF}"));
-                lines.push(format!("  {ORG}{title}{OFF}"));
-                lines.push(String::new());
-                lines.push(format!("{GRY}then pipes via stdin to:{OFF}"));
-                for line in wrap_argv(argv, wide) {
-                    lines.push(format!("  {ORG}{line}{OFF}"));
-                }
-            }
-            Act::PromptSecret { argv, label } => {
-                lines.push(format!("{GRY}asks name, then hidden value:{OFF}"));
-                lines.push(format!("  {ORG}{label}{OFF}"));
-                lines.push(String::new());
-                lines.push(format!("{GRY}then pipes via stdin to:{OFF}"));
-                for line in wrap_argv(argv, wide) {
-                    lines.push(format!("  {ORG}{line}{OFF}"));
-                }
-            }
-        }
+        lines.extend(self.said(sel, cols));
         Pane { image: None, lines }
+    }
+
+    /// The command the row under the cursor stands for, in the corner: what
+    /// would be typed for it, lit amber where it changes something. While a
+    /// `y` is waited on it is that command, with whatever was typed into a
+    /// field in it, and `y` is this screen's and not the key that copies.
+    fn command(&self) -> Option<CommandLine> {
+        let dir = |i: usize| self.items.get(i).and_then(|it| it.dir.as_deref());
+        if let Some(run) = &self.running {
+            return Some(CommandLine::new(typed_words(&run.argv, dir(run.item))).acts(true));
+        }
+        if let Some(Pending { item, argv, .. }) = &self.pending {
+            let line = CommandLine::new(typed_words(argv, dir(*item)));
+            return Some(line.acts(true).asks(true));
+        }
+        let item = self.items.get(self.sel)?;
+        let argv = match &item.act {
+            Act::Run(argv)
+            | Act::Prompt { argv, .. }
+            | Act::Edit { argv, .. }
+            | Act::Secret { argv, .. }
+            | Act::PromptSecret { argv, .. } => argv,
+            Act::Browse(_) | Act::Open(_) | Act::Switch(_) => return None,
+        };
+        Some(CommandLine::new(typed_words(argv, item.dir.as_deref())).acts(item.asks))
     }
 
     fn on_action(&mut self, action: Action, sel: usize) -> Flow {
@@ -1187,53 +1228,80 @@ mod tests {
         m.pane(1, 2, 40);
     }
 
-    /// The pane SHOWS the command. That is the confirmation -- you read what is
-    /// about to run in the words you would have typed, rather than answering a
-    /// yes/no about a description of it.
+    /// The command is in the corner, in the words you would have typed, and
+    /// not in the pane as well. Reading it there is the confirmation.
     #[test]
-    fn the_pane_names_the_command_before_you_run_it() {
+    fn the_corner_names_the_command_before_you_run_it() {
         let mut m = menu();
+        m.focus(0);
+        let line = m.command().expect("no command for a row that runs one");
+        assert!(line.words.join(" ").contains("git switch"), "{line:?}");
         let text = m.pane(0, 60, 40).lines.join("\n");
-        assert!(text.contains("git switch"), "{text}");
+        assert!(!text.contains("git switch"), "{text}");
     }
 
-    /// A long command wraps at argument boundaries rather than being cut, and
-    /// a flag keeps the value that belongs to it. An environment PUT is three
-    /// hundred characters, and a confirm you cannot read all of is not one.
+    /// What is copied from the corner has to be the command that runs: an
+    /// argument a shell would split or expand arrives quoted, and the flags
+    /// of an environment's PUT, which is all brackets, are each one word.
     #[test]
-    fn a_long_command_wraps_instead_of_being_truncated() {
+    fn the_command_is_typed_as_a_shell_would_take_it() {
         let argv: Vec<String> = [
             "gh",
             "api",
             "-X",
             "PUT",
             "repos/vercel/next.js/environments/bot-approved",
-            "--silent",
-            "-F",
-            "wait_timer=5",
-            "-F",
-            "reviewers[][type]=Team",
             "-F",
             "reviewers[][id]=7",
+            "--body",
+            "it's two words",
+            "",
+            "-f",
+            "name={}",
         ]
         .iter()
         .map(|s| s.to_string())
         .collect();
-        let lines = wrap_argv(&argv, 44);
-        assert!(lines.len() > 1, "{lines:?}");
-        for l in &lines {
-            assert!(tui_core::width::width(l) <= 44 || !l.contains(' '), "{l:?}");
-        }
-        // Nothing lost, and the flags kept their values.
-        assert_eq!(lines.join(" "), argv.join(" "));
-        assert!(
-            lines.iter().any(|l| l.contains("-F wait_timer=5")),
-            "{lines:?}"
+        let words = typed_words(&argv, Some(std::path::Path::new("/srv/a b")));
+        assert_eq!(
+            words,
+            [
+                "cd",
+                "'/srv/a b'",
+                "&&",
+                "gh",
+                "api",
+                "-X",
+                "PUT",
+                "repos/vercel/next.js/environments/bot-approved",
+                "-F",
+                "'reviewers[][id]=7'",
+                "--body",
+                r"'it'\''s two words'",
+                "''",
+                "-f",
+                "name=\u{2026}",
+            ]
         );
-        assert!(
-            !lines.iter().any(|l| l.trim_end().ends_with("-F")),
-            "a flag was orphaned: {lines:?}"
-        );
+        // Text somebody wrote is cut in the corner, and whole in the pane.
+        let text = "first line\nsecond line".to_string();
+        let words = typed_words(&["--body".into(), text.clone()], None);
+        assert_eq!(words, ["--body", "'first line\u{2026}'"]);
+        assert!(long_text(&text) && !long_text("214 213 211"));
+    }
+
+    /// While a `y` is waited on the command says so, which is what sends the
+    /// key here and not to the corner's copy.
+    #[test]
+    fn a_command_waiting_on_y_asks_for_the_key() {
+        let mut m = menu();
+        m.focus(1);
+        let resting = m.command().unwrap();
+        assert!(resting.acts && !resting.asks, "{resting:?}");
+        m.on_action(Action::Activate, 1);
+        let asking = m.command().unwrap();
+        assert!(asking.asks, "{asking:?}");
+        assert_eq!(asking.words, resting.words);
     }
 
     /// A destructive item is marked in the row, in the pane and in the footer.
@@ -1264,8 +1332,8 @@ mod tests {
         assert!(matches!(m.on_action(Action::Activate, 1), Flow::Dirty));
         assert_eq!(ran.count(), 0, "it ran on the first enter");
         assert!(m.footer().contains("y to go ahead"));
-        // The pane shows the command about to run, which IS the confirmation.
-        assert!(m.pane(1, 60, 40).lines.join("\n").contains("About to run"));
+        // The corner shows the command about to run, which IS the confirmation.
+        assert!(m.command().is_some_and(|c| c.asks && c.acts));
         assert!(matches!(m.on_action(Action::Key('y'), 1), Flow::Detach(_)));
         assert_eq!(ran.count(), 1);
     }
@@ -1320,8 +1388,11 @@ mod tests {
         // The answer does not run it -- it asks.
         assert!(matches!(m.answered(Some("feat/y".into())), Flow::Dirty));
         assert_eq!(ran.count(), 0);
-        let pane = m.pane(0, 60, 40).lines.join("\n");
-        assert!(pane.contains("new_name=feat/y"), "{pane}");
+        let line = m.command().unwrap();
+        assert!(
+            line.asks && line.words.contains(&"new_name=feat/y".to_string()),
+            "{line:?}"
+        );
         match m.on_action(Action::Key('y'), 0) {
             Flow::Detach(argv) => assert_eq!(argv.last().unwrap(), "new_name=feat/y"),
             _ => panic!("y must run it"),

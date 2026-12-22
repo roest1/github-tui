@@ -39,10 +39,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
+use tui_core::{nav::Action, CommandLine, Flow, Pane, Row, Screen, Tick};
 
 use crate::gh::{headline, Fetcher, Got, Req, Secret as SecretInput, IN_FLIGHT};
-use crate::menu::{typed, wrap_argv, Act, Item, Menu, Writes};
+use crate::menu::{typed, typed_words, Act, Item, Menu, Writes};
 use crate::paint::{idx, BOLD, DIM, GRY, OFF, ORG, PUR, RED};
 use crate::time;
 
@@ -490,6 +490,20 @@ impl Drop for Secrets {
 }
 
 impl Screen for Secrets {
+    /// The `gh secret set` a `y` is waited on for, and then the one that is
+    /// out. The value is on its stdin and in neither.
+    fn command(&self) -> Option<CommandLine> {
+        if let Some(set) = &self.confirm {
+            return Some(
+                CommandLine::new(typed_words(&set.argv, None))
+                    .acts(true)
+                    .asks(true),
+            );
+        }
+        let set = self.setting.as_ref()?;
+        Some(CommandLine::new(typed_words(&set.argv, None)).acts(true))
+    }
+
     fn title(&self) -> String {
         "secrets".into()
     }
@@ -593,15 +607,9 @@ impl Screen for Secrets {
     fn pane(&mut self, sel: usize, cols: u16, _rows: u16) -> Pane {
         let mut lines = Vec::new();
         if let Some(set) = &self.confirm {
-            let wide = (cols as usize).saturating_sub(4);
             lines.push(format!("{BOLD}{}{OFF}", set.name));
             lines.push(crate::paint::rule(cols));
-            lines.push(format!("{ORG}About to run:{OFF}"));
-            lines.push(String::new());
-            for l in wrap_argv(&set.argv, wide) {
-                lines.push(format!("  {BOLD}{l}{OFF}"));
-            }
-            lines.push(format!("  {GRY}{}{OFF}", typed(&set.value)));
+            lines.push(format!("{GRY}{}{OFF}", typed(&set.value)));
             lines.push(String::new());
             if set.replaces {
                 lines.push(format!(
