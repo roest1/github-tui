@@ -1226,6 +1226,12 @@ impl Screen for EnvMenu {
         self.menu.title()
     }
 
+    /// The menu's, while the menu is what is on show: a `y` it waits on has
+    /// to be read with its command and has to reach it.
+    fn command(&self) -> Option<tui_core::CommandLine> {
+        self.current().then(|| self.menu.command())?
+    }
+
     fn focus(&mut self, sel: usize) {
         self.sel = sel;
         self.status.clear();
@@ -2496,9 +2502,12 @@ mod tests {
         };
         assert_eq!(labels(&menu.rows()), ["Create it"]);
         assert!(matches!(menu.on_action(Action::Activate, 0), Flow::Dirty));
-        let pane = menu.pane(0, 80, 40).lines.join("\n");
-        assert!(pane.contains("About to run"), "{pane}");
-        assert!(pane.contains("environments/blue%20green"), "{pane}");
+        let line = menu.command().expect("the command a y is waited on for");
+        let said = line.words.join(" ");
+        assert!(
+            line.asks && said.contains("environments/blue%20green"),
+            "{said}"
+        );
         crate::gh::probe::commands();
         assert!(
             matches!(menu.on_action(Action::Key('y'), 0), Flow::Dirty),
@@ -2616,7 +2625,11 @@ mod tests {
         let mut m = menu_of("staging");
         m.on_action(Action::Activate, 0);
         assert!(matches!(m.answered(Some("30".into())), Flow::Dirty));
-        assert!(m.pane(0, 80, 40).lines.join("\n").contains("wait_timer=30"));
+        let asked = m.command().unwrap();
+        assert!(
+            asked.asks && asked.words.join(" ").contains("wait_timer=30"),
+            "{asked:?}"
+        );
     }
 
     /// Over every item of every menu this file builds: a command names the

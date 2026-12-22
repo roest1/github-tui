@@ -1,0 +1,45 @@
+# 48-merge-behind
+api -i -H Authorization: none https://github.com/sam-dev?tab=achievements
+api -i https://avatars.githubusercontent.com/u/1?v=4&s=96
+api -i https://avatars.githubusercontent.com/u/2?v=4&s=96
+api -i https://avatars.githubusercontent.com/u/3?v=4&s=96
+api -i https://avatars.githubusercontent.com/u/4?v=4&s=96
+api -i https://avatars.githubusercontent.com/u/5?v=4&s=96
+api -i https://avatars.githubusercontent.com/u/90?v=4&s=96
+api -i https://github.githubassets.com/assets/pair-extraordinaire-default-0000.png
+api -i https://github.githubassets.com/assets/pull-shark-default-0000.png
+api -i https://github.githubassets.com/assets/quickdraw-default-0000.png
+api -i https://github.githubassets.com/assets/yolo-default-0000.png
+api -i repos/sam-dev/lighthouse
+api -i repos/sam-dev/lighthouse/actions/runs?per_page=100
+api -i repos/sam-dev/lighthouse/actions/runs?per_page=40
+api -i repos/sam-dev/lighthouse/actions/runs?per_page=40&head_sha=9c1d8099d7371df0be8f14055e15e7530a02d2a1
+api -i repos/sam-dev/lighthouse/branches?per_page=100
+api -i repos/sam-dev/lighthouse/contributors?per_page=100
+api -i repos/sam-dev/lighthouse/pulls/213
+api -i repos/sam-dev/lighthouse/pulls?state=open&per_page=100
+api -i repos/sam-dev/lighthouse/readme
+api -i repos/sam-dev/sam-dev/readme
+api -i user
+api -i user/orgs?per_page=100
+api -i users/sam-dev/social_accounts
+api graphql -f owner=sam-dev -f name=lighthouse -F number=213 -f head=refs/pull/213/head -f query=query($owner:String!,$name:String!,$number:Int!,$head:String!){repository(owner:$owner,name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed deleteBranchOnMerge autoMergeAllowed allowUpdateBranch viewerCanAdminister pullRequest(number:$number){number title body state isDraft mergeable mergeStateStatus reviewDecision createdAt additions deletions changedFiles author{login} headRefName headRefOid baseRefName viewerCanUpdateBranch viewerCanEnableAutoMerge viewerCanDisableAutoMerge autoMergeRequest{mergeMethod enabledBy{login}} latestOpinionatedReviews(first:30){nodes{state author{login}}} baseRef{compare(headRef:$head){aheadBy behindBy} branchProtectionRule{requiredApprovingReviewCount} rules(first:50){nodes{type parameters{... on PullRequestParameters{requiredApprovingReviewCount}}}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$number) checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state isRequired(pullRequestNumber:$number)}}}}}}}}}}
+api graphql -f owner=sam-dev -f name=lighthouse -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
+config get user -h github.com
+pr diff 213 --name-only --repo sam-dev/lighthouse
+pr diff 213 --repo sam-dev/lighthouse
+pr list --repo sam-dev/lighthouse --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
+# 49-merge-asks
+# 50-pull-request-auto-merge
+api -i repos/sam-dev/lighthouse/actions/runs?per_page=40&head_sha=ab7e6b94b46209f268d0bf8e2b9ef954faaa1bc2
+api -i repos/sam-dev/lighthouse/pulls/203
+api graphql -f owner=sam-dev -f name=lighthouse -F number=203 -f head=refs/pull/203/head -f query=query($owner:String!,$name:String!,$number:Int!,$head:String!){repository(owner:$owner,name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed deleteBranchOnMerge autoMergeAllowed allowUpdateBranch viewerCanAdminister pullRequest(number:$number){number title body state isDraft mergeable mergeStateStatus reviewDecision createdAt additions deletions changedFiles author{login} headRefName headRefOid baseRefName viewerCanUpdateBranch viewerCanEnableAutoMerge viewerCanDisableAutoMerge autoMergeRequest{mergeMethod enabledBy{login}} latestOpinionatedReviews(first:30){nodes{state author{login}}} baseRef{compare(headRef:$head){aheadBy behindBy} branchProtectionRule{requiredApprovingReviewCount} rules(first:50){nodes{type parameters{... on PullRequestParameters{requiredApprovingReviewCount}}}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$number) checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state isRequired(pullRequestNumber:$number)}}}}}}}}}}
+pr diff 203 --name-only --repo sam-dev/lighthouse
+pr diff 203 --repo sam-dev/lighthouse
+# 51-merge-auto
+# 52-pull-request-blocked
+api -i repos/sam-dev/lighthouse/actions/runs?per_page=40&head_sha=f318168cc6acc4639c2491b5acd0a2042379bb54
+api -i repos/sam-dev/lighthouse/pulls/211
+api graphql -f owner=sam-dev -f name=lighthouse -F number=211 -f head=refs/pull/211/head -f query=query($owner:String!,$name:String!,$number:Int!,$head:String!){repository(owner:$owner,name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed deleteBranchOnMerge autoMergeAllowed allowUpdateBranch viewerCanAdminister pullRequest(number:$number){number title body state isDraft mergeable mergeStateStatus reviewDecision createdAt additions deletions changedFiles author{login} headRefName headRefOid baseRefName viewerCanUpdateBranch viewerCanEnableAutoMerge viewerCanDisableAutoMerge autoMergeRequest{mergeMethod enabledBy{login}} latestOpinionatedReviews(first:30){nodes{state author{login}}} baseRef{compare(headRef:$head){aheadBy behindBy} branchProtectionRule{requiredApprovingReviewCount} rules(first:50){nodes{type parameters{... on PullRequestParameters{requiredApprovingReviewCount}}}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$number) checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state isRequired(pullRequestNumber:$number)}}}}}}}}}}
+pr diff 211 --name-only --repo sam-dev/lighthouse
+pr diff 211 --repo sam-dev/lighthouse

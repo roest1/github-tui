@@ -776,6 +776,8 @@ const CONFIRMED: &[&str] = &[
     "gh pr edit --add-label",
     "gh pr edit --add-reviewer",
     "gh pr edit --title",
+    "gh pr merge --disable-auto",
+    "gh pr merge --merge --delete-branch --auto",
     "gh pr merge --merge --delete-branch --match-head-commit",
     "gh pr ready",
     "gh pr ready --undo",

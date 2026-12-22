@@ -12,12 +12,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
+use tui_core::{nav::Action, CommandLine, Flow, Pane, Row, Screen, Tick};
 
 use crate::about::wrap;
 use crate::drafts::Fields;
 use crate::gh::{headline, Fetcher, Got, Req, IN_FLIGHT};
-use crate::menu::{spinner, wrap_argv, Writes};
+use crate::menu::{spinner, typed_words, Writes};
 use crate::paint::{idx, BOLD, DIM, GRN, GRY, OFF, ORG, RED, YEL};
 
 const SPINNER_EVERY: Duration = IN_FLIGHT;
@@ -556,6 +556,22 @@ impl Drop for PrForm {
 }
 
 impl Screen for PrForm {
+    /// What `y` is about to send, and then what is out. The title and the
+    /// description are the rows of the form; a long one is cut in the box.
+    fn command(&self) -> Option<CommandLine> {
+        if let Some(run) = &self.running {
+            return Some(CommandLine::new(typed_words(&run.argv, None)).acts(true));
+        }
+        match &self.armed {
+            Some(Armed::Send(argv)) => Some(
+                CommandLine::new(typed_words(argv, None))
+                    .acts(true)
+                    .asks(true),
+            ),
+            _ => None,
+        }
+    }
+
     fn title(&self) -> String {
         match &self.mode {
             Mode::Create { .. } => format!("new pull request \u{b7} {}", self.repo),
@@ -708,24 +724,14 @@ impl Screen for PrForm {
         }
         lines.push(crate::paint::rule(cols));
 
-        if let Some(run) = &self.running {
+        if self.running.is_some() {
             lines.push(format!("{ORG}Submitting in github-tui\u{2026}{OFF}"));
-            lines.push(String::new());
-            for l in wrap_argv(&run.argv, wide) {
-                lines.push(format!("  {DIM}{l}{OFF}"));
-            }
             return Pane { image: None, lines };
         }
 
         if let Some(armed) = &self.armed {
             match armed {
-                Armed::Send(argv) => {
-                    lines.push(format!("{ORG}About to run:{OFF}"));
-                    lines.push(String::new());
-                    for l in wrap_argv(argv, wide) {
-                        lines.push(format!("  {BOLD}{l}{OFF}"));
-                    }
-                    lines.push(String::new());
+                Armed::Send(_) => {
                     if let Some(warning) = &self.warning {
                         lines.extend(
                             wrap(warning, wide)

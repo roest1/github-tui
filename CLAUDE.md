@@ -17,7 +17,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   requests: filters in a sidebar, the list beside it), `secrets`, `envs`
   (environments, and the reviewer picker), `rules` (the rulesets that apply to a
   branch, read-only), `menu` (a row's actions — the design's three-dots), `merge` (merging
-  one pull request), `pr_form` (writing or editing one), `drafts` (what was typed and not sent yet),
+  one pull request), `pull` (one pull request as GitHub has it: the read both that
+  screen and the pull request's menu draw), `pr_form` (writing or editing one), `drafts` (what was typed and not sent yet),
   `lost` (a command that failed after its screen was closed), `viewer` (a diff, a log or a README,
   full width), `delta` (a diff in two columns), `charts` (About's donut and sparklines),
   `user` (the user level — the root, and its Account and Keys tabs), `readme` (a
@@ -382,14 +383,54 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   the answer is in, nothing is listed: the cursor would be on somebody else's, and `enter`
   opens what it is on.
 
-- **A long command WRAPS in the menu pane; it does not get truncated.**
-  `argv.join(" ")` was fine while every item was `gh pr merge 86 --repo x`. An
-  environment PUT carries the whole environment and comes to three hundred
-  characters, which the pane cut off — and a confirm you cannot read all of is
-  not a confirm, since showing the command IS the confirmation here.
-  `menu::wrap_argv` breaks it at argument boundaries and keeps a flag with the
-  value after it, because `-F` on one line and `reviewers[][id]=7` on the next
-  reads as two things.
+- **A command is in the corner, whole, and nowhere else.** tui-core's box
+  (`Screen::command`) has what the row under the cursor would run, in the words a
+  person would type, and the pane is left for what the command is about. Showing
+  the command IS the confirmation here, so what has to stay true:
+
+  *A command waiting on `y` says so* (`CommandLine::asks`). Otherwise `y` is the
+  box's own key, which copies, and no confirm in this program would hear it.
+  Asking also lifts the box's five lines: an environment PUT is three hundred
+  characters, and a confirm you cannot read all of is not one.
+
+  *A screen that wraps a `Menu` hands its `command` on*, as `EnvMenu` and `PrMenu`
+  do. Without that the menu still asked and nothing showed what for.
+
+  *It is copied as it stands*, so `menu::typed_words` quotes what a shell would
+  split or expand (`'reviewers[][id]=7'`), and a command that runs in a clone
+  starts with the `cd` to it. Text somebody wrote, a comment or a description, is
+  cut in the box and whole in the pane under the `y` (`menu::long_text`).
+
+- **A pull request is one read, and the merge screen and the menu both draw it.**
+  `pull::Reader` asks GraphQL once for what github.com's merge box shows, with the
+  repository's merge settings, and `pull::facts` draws it: checks, approvals,
+  behind and ahead, and what is in the way. REST has no review decision. What has
+  to stay true:
+
+  *`Update branch` is a row only where GitHub has the button*
+  (`Answer::offers_update`): behind, no conflict, and either the repository
+  suggests updating or a rule wants the branch up to date. `gh pr update-branch`
+  works anywhere; offered everywhere it read as a step to take before every merge.
+  `viewerCanUpdateBranch` alone is true for a branch with conflicts (measured
+  2026-12-22).
+
+  *`UNKNOWN` is not an answer.* GitHub says it first and works the real one out
+  behind the request. The reader asks again every two seconds, five times, and
+  then says it is not known; drawn as `open` it was a merge screen with nothing
+  wrong on it.
+
+  *Green is earned*, as on the list: a check counts as passed only when it says
+  so, and the ones that did not are named under the bar.
+
+  *How many approvals are missing is said only where the rules can be read.* A
+  classic branch protection is hidden from anyone who is not an admin, and a code
+  owner's review is not a count: both read "a review is still required".
+
+  *The bypass is offered on `BEHIND` too.* GitHub says that, not `BLOCKED`, for a
+  pull request that is behind and has no review either.
+
+  *The menu is made again when the pull request changed under it* (`PrMenu::sync`):
+  `Mark ready` stayed on offer for one just marked ready.
 
 - **Every environment change sends the WHOLE environment.** `PUT
   /repos/{owner}/{repo}/environments/{name}` is "create or update", and the

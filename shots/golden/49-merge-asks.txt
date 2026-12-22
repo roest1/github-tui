@@ -1,0 +1,40 @@
+merge · sam-dev/lighthouse #213
+   ▸ Merge method     merge commit                  │#213 Read tide tables from the harbor API
+   Delete head branch     after merge           [x] │mika-ito · 15h · +612 −88 in 3 files
+   Bypass rules (--admin)     requires admin    [ ] │────────────────────────────────────────────────────────────────────────
+                                                    │Checks  1 running · 1 passed
+ [ Update branch ]   merge main into fea…  3 behind │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Merge when ready     merge commit · auto-merge   │  ⏳ ci / clippy  required
+   Merge PR #213     merge commit            behind │
+                                                    │Approvals  1 still required
+                                                    │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                                                    │
+                                                    │Branch  feat/tide-tables → main
+                                                    │━━━━ 3 behind │ 5 ahead ━━━━
+                                                    │
+                                                    │Merge  behind
+                                                    │  main has moved, and a rule wants this branch up to date
+                                                    │  1 approval still required
+                                                    │────────────────────────────────────────────────────────────────────────
+                                                    │Press y to update branch for #213, any other key to cancel.
+                                                    │────────────────────────────────────────────────────────────────────────
+                                                    │Updates feat/tide-tables for the harbor controller.
+                                                    │
+                                                    │• Tested on bench hardware
+                                                    │• Keeps lamp and horn timings deterministic
+                                                    │
+                                                    │Why
+                                                    │
+                                                    │The keeper on duty reads this at night, on the small screen by the
+                                                    │stairs.
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ y confirm update branch · any other key cancels · / filter          │  $ gh pr update-branch 213 --repo sam-dev/lighthouse
+ < collapse · - back · ctrl-c quit                                   │

@@ -5,20 +5,21 @@
 //! back. Shared by both the Branches menu (`Merge PR #N`) and the Pull
 //! Requests menu (`Merge`).
 //!
-//! Reads the repository's allowed merge methods (`GET repos/{owner}/{repo}`)
-//! and the pull request's merge state (`GET repos/{owner}/{repo}/pulls/{N}`),
-//! then runs `gh pr merge` or `gh pr update-branch` asynchronously through
-//! `Fetcher::send(Req::Do)` after a two-key `y` confirmation.
+//! Reads the pull request and the repository's merge settings in one answer
+//! (`pull::Reader`), draws them as `pull::facts` does, and runs `gh pr merge`
+//! or `gh pr update-branch` asynchronously through `Fetcher::send(Req::Do)`
+//! after a two-key `y` confirmation. The command is in the corner
+//! (`Screen::command`), gaining and losing words as the rows are changed.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
-use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
+use tui_core::{nav::Action, CommandLine, Flow, Pane, Row, Screen, Tick};
 
-use crate::gh::{Fetcher, Got, Req, IN_FLIGHT};
-use crate::menu::{wrap_argv, Writes};
-use crate::paint::{idx, BOLD, DIM, GRN, GRY, OFF, ORG, PUR, RED, YEL};
+use crate::gh::{Fetcher, Got, Maybe, Req, IN_FLIGHT};
+use crate::menu::{typed_words, Writes};
+use crate::paint::{idx, GRN, GRY, OFF, ORG, RED};
+use crate::pull::{Answer, Policy, Pull, Reader};
 
 const SPINNER: [&str; 10] = [
     "\u{280b}", "\u{2819}", "\u{2839}", "\u{2838}", "\u{283c}", "\u{2834}", "\u{2826}", "\u{2827}",
@@ -59,104 +60,23 @@ impl Method {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-struct RepoPermissions {
-    #[serde(default)]
-    admin: bool,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct RepoPolicy {
-    #[serde(default = "yes")]
-    allow_merge_commit: bool,
-    #[serde(default = "yes")]
-    allow_squash_merge: bool,
-    #[serde(default = "yes")]
-    allow_rebase_merge: bool,
-    #[serde(default)]
-    delete_branch_on_merge: bool,
-    #[serde(default)]
-    permissions: Option<RepoPermissions>,
-}
-
-fn yes() -> bool {
-    true
-}
-
-impl RepoPolicy {
-    fn admin(&self) -> bool {
-        self.permissions.as_ref().is_some_and(|p| p.admin)
+/// The methods the repository's settings allow, merge commit first. One that
+/// allows none is offered a merge commit, and GitHub says no.
+fn allowed(policy: &Policy) -> Vec<Method> {
+    let mut out = Vec::new();
+    if policy.merge_commit {
+        out.push(Method::Merge);
     }
-
-    fn allowed_methods(&self) -> Vec<Method> {
-        let mut out = Vec::new();
-        if self.allow_merge_commit {
-            out.push(Method::Merge);
-        }
-        if self.allow_squash_merge {
-            out.push(Method::Squash);
-        }
-        if self.allow_rebase_merge {
-            out.push(Method::Rebase);
-        }
-        if out.is_empty() {
-            out.push(Method::Merge);
-        }
-        out
+    if policy.squash {
+        out.push(Method::Squash);
     }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct RefSide {
-    #[serde(rename = "ref")]
-    name: String,
-    #[serde(default)]
-    sha: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct PullDetail {
-    number: u64,
-    title: String,
-    state: String,
-    #[serde(default)]
-    draft: bool,
-    #[serde(default)]
-    merged: bool,
-    #[serde(default)]
-    mergeable: Option<bool>,
-    #[serde(default)]
-    mergeable_state: Option<String>,
-    head: RefSide,
-    base: RefSide,
-}
-
-impl PullDetail {
-    fn is_open(&self) -> bool {
-        self.state.eq_ignore_ascii_case("open") && !self.merged
+    if policy.rebase {
+        out.push(Method::Rebase);
     }
-
-    fn state_label(&self) -> (&'static str, u8) {
-        if self.merged {
-            return ("\u{1f7e3} merged", idx::GRY);
-        }
-        if !self.is_open() {
-            return ("closed", idx::GRY);
-        }
-        if self.draft {
-            return ("draft", idx::GRY);
-        }
-        match self.mergeable_state.as_deref() {
-            Some("clean") => ("ready", idx::GRN),
-            Some("behind") => ("behind", idx::YEL),
-            Some("blocked") => ("blocked", idx::YEL),
-            Some("dirty") => ("conflicts", idx::RED),
-            Some("unstable") => ("checks", idx::YEL),
-            Some("draft") => ("draft", idx::GRY),
-            _ if self.mergeable == Some(false) => ("conflicts", idx::RED),
-            _ => ("open", idx::DIM),
-        }
+    if out.is_empty() {
+        out.push(Method::Merge);
     }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,14 +87,31 @@ enum At {
     DeleteBranch,
     Bypass,
     UpdateBranch,
+    /// Merge by itself once nothing is in the way: `gh pr merge --auto`.
+    AutoOn,
+    AutoOff,
     MergeNow,
     Nothing,
 }
 
-#[derive(Debug, Clone)]
+/// What a `y` is waited on for.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Armed {
     Merge { args: Vec<String>, bypass: bool },
     Update { args: Vec<String> },
+    AutoOn { args: Vec<String> },
+    AutoOff { args: Vec<String> },
+}
+
+impl Armed {
+    fn args(&self) -> &[String] {
+        match self {
+            Armed::Merge { args, .. }
+            | Armed::Update { args }
+            | Armed::AutoOn { args }
+            | Armed::AutoOff { args } => args,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -207,10 +144,8 @@ pub struct Merge {
     writes: Writes,
     asked: bool,
     epoch_seen: u64,
-    policy: Option<RepoPolicy>,
-    policy_err: Option<String>,
-    pr: Option<PullDetail>,
-    pr_err: Option<String>,
+    /// The pull request and the repository's merge settings, in one answer.
+    reader: Reader,
     defaults_applied: bool,
     method_open: bool,
     method: Method,
@@ -227,14 +162,11 @@ impl Merge {
         Self {
             repo: repo.to_string(),
             number,
+            reader: Reader::new(repo, number, Arc::clone(&fetch)),
             fetch,
             writes,
             asked: false,
             epoch_seen: 0,
-            policy: None,
-            policy_err: None,
-            pr: None,
-            pr_err: None,
             defaults_applied: false,
             method_open: false,
             method: Method::Merge,
@@ -247,98 +179,40 @@ impl Merge {
         }
     }
 
-    fn repo_req(&self) -> Req {
-        Req::Json {
-            path: format!("repos/{}", self.repo),
-        }
-    }
-
-    fn pr_req(&self) -> Req {
-        Req::Json {
-            path: format!("repos/{}/pulls/{}", self.repo, self.number),
-        }
-    }
-
     fn ensure_asked(&mut self) {
         if !std::mem::replace(&mut self.asked, true) {
             self.epoch_seen = self.fetch.epoch();
-            self.fetch.request(self.repo_req());
-            // `refresh`, not `request`: what the fetcher remembers is from the
-            // last time this was opened. A pull request whose checks had passed
-            // since was still blocked here, and one pushed to since was refused
-            // for its old commit.
-            self.fetch.refresh(self.pr_req());
+            self.reader.open();
         }
     }
 
-    /// The pull request as GitHub has it now, or nothing until that is in. One
-    /// from before is not shown meanwhile: its rows are other rows.
-    fn answered_pr(&self) -> Option<Got> {
-        let req = self.pr_req();
-        (!self.fetch.flying(&req)).then(|| self.fetch.get(&req))?
+    fn got(&self) -> Option<&Answer> {
+        self.reader.got()
+    }
+
+    fn pr(&self) -> Option<&Pull> {
+        self.got().map(|a| &a.pull)
     }
 
     fn allowed_methods(&self) -> Vec<Method> {
-        self.policy
-            .as_ref()
-            .map(RepoPolicy::allowed_methods)
+        self.got()
+            .map(|a| allowed(&a.policy))
             .unwrap_or_else(|| vec![Method::Merge, Method::Squash, Method::Rebase])
     }
 
     fn can_bypass(&self) -> bool {
-        self.pr
-            .as_ref()
-            .is_some_and(|p| p.is_open() && p.mergeable_state.as_deref() == Some("blocked"))
-            && self.policy.as_ref().is_some_and(RepoPolicy::admin)
+        self.got().is_some_and(|a| a.pull.held() && a.policy.admin)
     }
 
     fn sync(&mut self) {
-        match self.fetch.get(&self.repo_req()) {
-            Some(Got::Json(v)) => match RepoPolicy::deserialize(v.as_ref()) {
-                Ok(p) => {
-                    self.policy = Some(p);
-                    self.policy_err = None;
-                }
-                Err(e) => self.policy_err = Some(format!("unreadable repo settings: {e}")),
-            },
-            Some(Got::Denied(d)) => self.policy_err = Some(d.fix()),
-            Some(Got::Failed(e)) => self.policy_err = Some(e),
-            _ => {}
-        }
+        self.reader.sync();
 
-        match self.answered_pr() {
-            Some(Got::Json(v)) => match PullDetail::deserialize(v.as_ref()) {
-                Ok(p) => {
-                    self.pr = Some(p);
-                    self.pr_err = None;
-                }
-                Err(e) => self.pr_err = Some(format!("unreadable pull request: {e}")),
-            },
-            Some(Got::Denied(d)) => {
-                self.pr = None;
-                self.pr_err = Some(d.fix());
-            }
-            Some(Got::Failed(e)) => {
-                self.pr = None;
-                self.pr_err = Some(e);
-            }
-            _ => {}
-        }
-
-        if !self.defaults_applied {
-            if let Some(p) = &self.policy {
-                let allowed = p.allowed_methods();
-                self.method = if allowed.contains(&Method::Merge) {
-                    Method::Merge
-                } else {
-                    allowed[0]
-                };
-                self.delete_branch = p.delete_branch_on_merge;
-                self.defaults_applied = true;
-            }
-        } else {
-            let allowed = self.allowed_methods();
-            if !allowed.contains(&self.method) {
+        if let Some(policy) = self.got().map(|a| a.policy) {
+            let allowed = allowed(&policy);
+            if !std::mem::replace(&mut self.defaults_applied, true) {
+                self.method = allowed[0];
+                self.delete_branch = policy.delete_branch_on_merge;
+            } else if !allowed.contains(&self.method) {
                 self.method = allowed[0];
             }
         }
@@ -362,12 +236,14 @@ impl Merge {
                 self.phase = phase;
                 // Failed too. A merge that could not delete the branch has
                 // merged, and one refused for its commit needs the new one.
-                self.fetch.refresh(self.pr_req());
+                self.reader.refresh();
             }
         }
     }
 
-    fn merge_args(&self) -> Vec<String> {
+    /// `gh pr merge` with the method and the branch's fate, and `extra`
+    /// before the repository.
+    fn merge_with(&self, extra: &[&str]) -> Vec<String> {
         let mut args = vec![
             "pr".into(),
             "merge".into(),
@@ -379,21 +255,37 @@ impl Merge {
         } else {
             args.push("--delete-branch=false".into());
         }
-        if self.bypass && self.can_bypass() {
-            args.push("--admin".into());
-        }
-        if let Some(sha) = self
-            .pr
-            .as_ref()
-            .map(|p| p.head.sha.as_str())
-            .filter(|s| !s.is_empty())
-        {
-            args.push("--match-head-commit".into());
-            args.push(sha.to_string());
-        }
+        args.extend(extra.iter().map(|s| s.to_string()));
         args.push("--repo".into());
         args.push(self.repo.clone());
         args
+    }
+
+    fn merge_args(&self) -> Vec<String> {
+        let mut extra = Vec::new();
+        if self.bypass && self.can_bypass() {
+            extra.push("--admin");
+        }
+        let sha = self.pr().map(|p| p.head_oid.as_str()).unwrap_or_default();
+        if !sha.is_empty() {
+            extra.extend(["--match-head-commit", sha]);
+        }
+        self.merge_with(&extra)
+    }
+
+    fn auto_on_args(&self) -> Vec<String> {
+        self.merge_with(&["--auto"])
+    }
+
+    fn auto_off_args(&self) -> Vec<String> {
+        vec![
+            "pr".into(),
+            "merge".into(),
+            self.number.to_string(),
+            "--disable-auto".into(),
+            "--repo".into(),
+            self.repo.clone(),
+        ]
     }
 
     fn update_args(&self) -> Vec<String> {
@@ -407,11 +299,10 @@ impl Merge {
     }
 
     fn layout(&self) -> Vec<At> {
-        if self.pr_err.is_some() || self.pr.is_none() {
+        let Some(a) = self.got() else {
             return vec![At::Nothing];
-        }
-        let pr = self.pr.as_ref().unwrap();
-        if !pr.is_open() {
+        };
+        if !a.pull.is_open() {
             return vec![At::Status];
         }
         let mut out = vec![At::MethodHead];
@@ -425,7 +316,15 @@ impl Merge {
             out.push(At::Bypass);
         }
         out.push(At::Nothing); // spacer
-        out.push(At::UpdateBranch);
+                               // Each only where GitHub has the button: see `Answer::offers_update`.
+        if a.offers_update() {
+            out.push(At::UpdateBranch);
+        }
+        if a.pull.can_stop_auto {
+            out.push(At::AutoOff);
+        } else if a.pull.can_auto {
+            out.push(At::AutoOn);
+        }
         out.push(At::MergeNow);
         out
     }
@@ -443,11 +342,11 @@ impl Merge {
         }
     }
 
-    fn display_cmd(args: &[String]) -> Vec<String> {
-        let mut full = Vec::with_capacity(args.len() + 1);
-        full.push("gh".to_string());
+    /// `args` as typed at a shell, for the box in the corner.
+    fn typed(args: &[String]) -> Vec<String> {
+        let mut full = vec!["gh".to_string()];
         full.extend(args.iter().cloned());
-        full
+        typed_words(&full, None)
     }
 }
 
@@ -492,32 +391,41 @@ impl Screen for Merge {
         if matches!(self.phase, Phase::Running(_)) {
             return Tick::Wake(SPINNER_EVERY);
         }
-        self.fetch.waiting()
+        // GitHub had not worked out yet whether it can merge: asked again
+        // here, a few times, and then left to `r`.
+        match self.reader.clock() {
+            Some(wait) => Tick::Wake(wait),
+            None => self.fetch.waiting(),
+        }
     }
 
     fn rows(&mut self) -> Vec<Row> {
         self.ensure_asked();
-        if self.pr.is_none() && self.pr_err.is_none() {
+        if self.got().is_none() {
             self.sync();
         }
-        if let Some(e) = &self.pr_err {
-            return vec![Row::leaf("could not load pull request")
-                .detail(e.clone())
-                .badged("!", idx::RED)];
-        }
-        let Some(pr) = self.pr.clone() else {
-            return vec![Row::leaf("asking github\u{2026}")
-                .detail(format!("repos/{}/pulls/{}", self.repo, self.number))];
+        let pr = match self.reader.answer() {
+            Maybe::Cannot(why) => {
+                return vec![Row::leaf("could not load pull request")
+                    .detail(why.clone())
+                    .badged("!", idx::RED)];
+            }
+            Maybe::Waiting => {
+                return vec![Row::leaf("asking github\u{2026}")
+                    .detail(format!("{} #{}", self.repo, self.number))];
+            }
+            Maybe::Got(a) => a.pull.clone(),
         };
+        let standing = pr.standing();
 
         let mut rows = Vec::new();
         for at in self.layout() {
             match at {
                 At::Nothing => rows.push(Row::spacer()),
                 At::Status => {
-                    let (badge, color) = pr.state_label();
                     rows.push(
-                        Row::leaf(format!("#{} {}", pr.number, pr.title)).badged(badge, color),
+                        Row::leaf(format!("#{} {}", pr.number, pr.title))
+                            .badged(standing.word, standing.colour),
                     );
                 }
                 At::MethodHead => {
@@ -565,22 +473,27 @@ impl Screen for Merge {
                     );
                 }
                 At::UpdateBranch => {
-                    let behind = pr.mergeable_state.as_deref() == Some("behind");
-                    let mut r = Row::leaf("Update branch").detail(if behind {
-                        format!("merge {} into {}", pr.base.name, pr.head.name)
-                    } else {
-                        "sync with base".into()
-                    });
-                    if behind {
-                        r = r.badged("behind", idx::YEL);
-                    }
-                    rows.push(r);
+                    let behind = pr.behind.unwrap_or(0);
+                    rows.push(
+                        Row::leaf("Update branch")
+                            .detail(format!("merge {} into {}", pr.base, pr.head))
+                            .badged(format!("{behind} behind"), idx::YEL),
+                    );
                 }
+                At::AutoOn => rows.push(
+                    Row::leaf("Merge when ready")
+                        .detail(format!("{} \u{b7} auto-merge", self.method.short())),
+                ),
+                At::AutoOff => rows.push(
+                    Row::leaf("Stop auto-merge")
+                        .detail("it is on")
+                        .badged("auto", idx::GRN),
+                ),
                 At::MergeNow => {
                     let (badge, color) = if self.bypass && self.can_bypass() {
                         ("bypass", idx::RED)
                     } else {
-                        pr.state_label()
+                        (standing.word, standing.colour)
                     };
                     rows.push(
                         Row::leaf(format!("Merge PR #{}", pr.number))
@@ -594,148 +507,109 @@ impl Screen for Merge {
     }
 
     fn pane(&mut self, sel: usize, cols: u16, _rows: u16) -> Pane {
-        let mut lines = Vec::new();
-        let wide = (cols as usize).saturating_sub(2);
-        if let Some(e) = &self.pr_err {
-            lines.push(format!("{RED}{e}{OFF}"));
+        let mut lines = crate::pull::pane(&self.reader, cols);
+        let Some(a) = self.got() else {
             // How a merge went is still news when the read after it failed.
             if let Some(said) = self.outcome() {
                 lines.extend([String::new(), said]);
             }
             return Pane { image: None, lines };
-        }
-        let Some(pr) = &self.pr else {
-            lines.push(format!(
-                "{DIM}fetching pull request #{} and merge settings\u{2026}{OFF}",
-                self.number
-            ));
-            return Pane { image: None, lines };
         };
+        let pr = &a.pull;
+        let mut said: Vec<String> = Vec::new();
 
-        lines.push(format!("{BOLD}#{} {}{OFF}", pr.number, pr.title));
-        lines.push(format!(
-            "{GRY}{} \u{2192} {}{OFF}",
-            pr.head.name, pr.base.name
-        ));
-        lines.push(crate::paint::rule(cols));
-
-        let (state_text, state_colour) = pr.state_label();
-        let state_ansi = match state_colour {
-            idx::GRN => GRN,
-            idx::RED => RED,
-            idx::YEL => YEL,
-            _ => GRY,
-        };
-        lines.push(format!("{:10} {state_ansi}{state_text}{OFF}", "state"));
-        if !pr.head.sha.is_empty() {
-            let short = &pr.head.sha[..pr.head.sha.len().min(7)];
-            lines.push(format!("{:10} {GRY}{short}{OFF}", "head"));
-        }
-        if let Some(e) = &self.policy_err {
-            lines.push(format!(
-                "{:10} {YEL}repo settings unavailable ({e}){OFF}",
-                "policy"
-            ));
-        }
-
-        // Action-specific notes and exact command preview.
-        if pr.is_open() {
-            lines.push(String::new());
-            match self.at(sel) {
-                At::MethodHead | At::MethodOpt(_) => {
-                    lines.push(format!("{BOLD}Merge method{OFF}"));
-                    lines.push(
-                        "Only methods enabled in this repository's settings are offered.".into(),
-                    );
-                    lines.push(format!("{DIM}enter expands/selects{OFF}"));
-                }
-                At::DeleteBranch => {
-                    lines.push(format!("{BOLD}Delete head branch{OFF}"));
-                    lines.push(
-                        "Deletes the PR branch on GitHub (and locally if checked out) once merged."
-                            .into(),
-                    );
-                    lines.push(format!("{DIM}enter or space toggles{OFF}"));
-                }
-                At::Bypass => {
-                    lines.push(format!("{RED}Bypass branch protection rules{OFF}"));
-                    lines.push(
-                        "Merges with --admin past failing checks or missing reviews, pinned to"
-                            .into(),
-                    );
-                    lines.push("the head commit shown above (--match-head-commit).".into());
-                }
-                At::UpdateBranch => {
-                    let cmd = Self::display_cmd(&self.update_args());
-                    lines.push(format!("{BOLD}Update branch{OFF}"));
-                    lines.extend(
-                        wrap_argv(&cmd, wide)
-                            .into_iter()
-                            .map(|l| format!("{PUR}{l}{OFF}")),
-                    );
-                    lines.push(String::new());
-                    lines.push("Merges the base branch into this PR branch on GitHub.".into());
-                }
-                At::MergeNow => {
-                    let cmd = Self::display_cmd(&self.merge_args());
-                    lines.push(format!("{BOLD}Command{OFF}"));
-                    lines.extend(
-                        wrap_argv(&cmd, wide)
-                            .into_iter()
-                            .map(|l| format!("{PUR}{l}{OFF}")),
-                    );
-                    if self.bypass && self.can_bypass() {
-                        lines.push(String::new());
-                        lines.push(format!(
-                            "{RED}Merging past branch protection rules cannot be undone.{OFF}"
-                        ));
-                    }
-                }
-                At::Status | At::Nothing => {}
-            }
-        }
-
-        // Confirmation prompt, live progress, or result.
+        // Confirmation prompt, live progress, or result: first, since it is
+        // what the last key was about.
         if let Some(armed) = &self.armed {
-            lines.push(String::new());
-            match armed {
-                Armed::Merge { bypass: true, .. } => {
-                    lines.push(format!(
-                        "{RED}Cannot be undone.{OFF} {ORG}Press y to merge past the rules, any other key to cancel.{OFF}"
-                    ));
-                }
-                Armed::Merge { bypass: false, .. } => {
-                    lines.push(format!(
-                        "{ORG}Press y to merge #{}, any other key to cancel.{OFF}",
-                        pr.number
-                    ));
-                }
-                Armed::Update { .. } => {
-                    lines.push(format!(
-                        "{ORG}Press y to update branch for #{}, any other key to cancel.{OFF}",
-                        pr.number
-                    ));
-                }
-            }
+            said.push(match armed {
+                Armed::Merge { bypass: true, .. } => format!(
+                    "{RED}Cannot be undone.{OFF} {ORG}Press y to merge past the rules, any other key to cancel.{OFF}"
+                ),
+                Armed::Merge { bypass: false, .. } => format!(
+                    "{ORG}Press y to merge #{}, any other key to cancel.{OFF}",
+                    pr.number
+                ),
+                Armed::Update { .. } => format!(
+                    "{ORG}Press y to update branch for #{}, any other key to cancel.{OFF}",
+                    pr.number
+                ),
+                Armed::AutoOn { .. } => format!(
+                    "{ORG}Press y to have #{} merge when it is ready, any other key to cancel.{OFF}",
+                    pr.number
+                ),
+                Armed::AutoOff { .. } => format!(
+                    "{ORG}Press y to stop auto-merge for #{}, any other key to cancel.{OFF}",
+                    pr.number
+                ),
+            });
         }
-
         if let Phase::Running(flight) = &self.phase {
-            lines.push(String::new());
-            lines.push(format!(
+            said.push(format!(
                 "{ORG}{} #{}\u{2026}{OFF}",
                 flight.verb, self.number
             ));
         }
-        if let Some(said) = self.outcome() {
-            lines.extend([String::new(), said]);
-        }
-
+        said.extend(self.outcome());
         if !self.status.is_empty() {
-            lines.push(String::new());
-            lines.push(self.status.clone());
+            said.push(self.status.clone());
         }
 
+        // What the row under the cursor does. Its command is in the corner.
+        if pr.is_open() && self.armed.is_none() {
+            let note: &[&str] = match self.at(sel) {
+                At::MethodHead | At::MethodOpt(_) => {
+                    &["Only methods enabled in this repository's settings are offered."]
+                }
+                At::DeleteBranch => &["Deletes the branch on GitHub once it has merged."],
+                At::Bypass => &[
+                    "Merges with --admin past failing checks or missing reviews,",
+                    "pinned to the head commit (--match-head-commit).",
+                ],
+                At::UpdateBranch => &["Merges the base branch into this branch, on GitHub."],
+                At::AutoOn => &[
+                    "GitHub merges it by itself once its checks and reviews are in.",
+                    "Nothing merges now.",
+                ],
+                At::AutoOff => &["It stays open until somebody merges it."],
+                At::MergeNow if self.bypass && self.can_bypass() => {
+                    &["Merging past branch protection rules cannot be undone."]
+                }
+                At::MergeNow | At::Status | At::Nothing => &[],
+            };
+            said.extend(note.iter().map(|l| format!("{GRY}{l}{OFF}")));
+        }
+
+        if !said.is_empty() {
+            lines.push(crate::paint::rule(cols));
+            lines.extend(said);
+        }
+        lines.push(crate::paint::rule(cols));
+        lines.extend(crate::pull::description(pr, cols));
         Pane { image: None, lines }
+    }
+
+    /// The `gh pr merge` this screen is putting together, which gains and
+    /// loses words as the rows above are changed; on the rows that run
+    /// something else, that. Amber on a row `enter` asks about.
+    fn command(&self) -> Option<CommandLine> {
+        if let Phase::Running(flight) = &self.phase {
+            return Some(CommandLine::new(Self::typed(&flight.args)).acts(true));
+        }
+        if let Some(armed) = &self.armed {
+            let line = CommandLine::new(Self::typed(armed.args()));
+            return Some(line.acts(true).asks(true));
+        }
+        if !self.pr()?.is_open() {
+            return None;
+        }
+        let (args, acts) = match self.at(self.sel) {
+            At::UpdateBranch => (self.update_args(), true),
+            At::AutoOn => (self.auto_on_args(), true),
+            At::AutoOff => (self.auto_off_args(), true),
+            At::MergeNow => (self.merge_args(), true),
+            _ => (self.merge_args(), false),
+        };
+        Some(CommandLine::new(Self::typed(&args)).acts(acts))
     }
 
     fn on_action(&mut self, action: Action, sel: usize) -> Flow {
@@ -747,8 +621,8 @@ impl Screen for Merge {
                 if matches!(self.phase, Phase::Running(_)) {
                     return Flow::Dirty;
                 }
-                let (verb, done_msg, args) = match armed {
-                    Armed::Merge { args, .. } => (
+                let (verb, done_msg) = match &armed {
+                    Armed::Merge { .. } => (
                         "merging",
                         format!(
                             "Merged #{} via {}{}",
@@ -760,14 +634,21 @@ impl Screen for Merge {
                                 ""
                             }
                         ),
-                        args,
                     ),
-                    Armed::Update { args } => (
+                    Armed::Update { .. } => (
                         "updating branch for",
                         format!("Updated branch for #{}", self.number),
-                        args,
+                    ),
+                    Armed::AutoOn { .. } => (
+                        "turning on auto-merge for",
+                        format!("#{} merges when it is ready", self.number),
+                    ),
+                    Armed::AutoOff { .. } => (
+                        "stopping auto-merge for",
+                        format!("Auto-merge is off for #{}", self.number),
                     ),
                 };
+                let args = armed.args().to_vec();
                 self.writes
                     .send(&self.fetch, Req::Do { args: args.clone() });
                 self.phase = Phase::Running(InFlight {
@@ -823,6 +704,18 @@ impl Screen for Merge {
                 });
                 Flow::Dirty
             }
+            (Action::Activate, At::AutoOn) => {
+                self.armed = Some(Armed::AutoOn {
+                    args: self.auto_on_args(),
+                });
+                Flow::Dirty
+            }
+            (Action::Activate, At::AutoOff) => {
+                self.armed = Some(Armed::AutoOff {
+                    args: self.auto_off_args(),
+                });
+                Flow::Dirty
+            }
             (Action::Activate, At::MergeNow) => {
                 self.armed = Some(Armed::Merge {
                     args: self.merge_args(),
@@ -838,8 +731,7 @@ impl Screen for Merge {
                 Flow::Dirty
             }
             (Action::Key('r'), _) => {
-                self.fetch.refresh(self.repo_req());
-                self.fetch.refresh(self.pr_req());
+                self.reader.refresh();
                 Flow::Dirty
             }
             _ => Flow::Continue,
@@ -859,6 +751,12 @@ impl Screen for Merge {
                 Armed::Update { .. } => {
                     "y confirm update branch \u{b7} any other key cancels".into()
                 }
+                Armed::AutoOn { .. } => {
+                    "y confirm merge when ready \u{b7} any other key cancels".into()
+                }
+                Armed::AutoOff { .. } => {
+                    "y confirm stop auto-merge \u{b7} any other key cancels".into()
+                }
             };
         }
         if let Phase::Running(flight) = &self.phase {
@@ -875,7 +773,7 @@ impl Screen for Merge {
             At::DeleteBranch | At::Bypass => {
                 "enter/space toggle \u{b7} o browser \u{b7} r refresh".into()
             }
-            At::UpdateBranch | At::MergeNow => {
+            At::UpdateBranch | At::AutoOn | At::AutoOff | At::MergeNow => {
                 "enter ask to run \u{b7} o browser \u{b7} r refresh".into()
             }
             At::Status | At::Nothing => "o browser \u{b7} r refresh".into(),
@@ -886,51 +784,24 @@ impl Screen for Merge {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scopes::Denied;
+    use crate::paint::unstyled;
+    use crate::pull::tests::{seed, wire, wire_repo};
+    use serde_json::{json, Value};
 
-    fn seed_repo(
-        fetch: &Fetcher,
-        allow_merge: bool,
-        allow_squash: bool,
-        allow_rebase: bool,
-        delete: bool,
-        admin: bool,
-    ) {
-        fetch.seed(
-            Req::Json {
-                path: "repos/sam-dev/lighthouse".into(),
-            },
-            Got::Json(Arc::new(serde_json::json!({
-                "allow_merge_commit": allow_merge,
-                "allow_squash_merge": allow_squash,
-                "allow_rebase_merge": allow_rebase,
-                "delete_branch_on_merge": delete,
-                "permissions": {"admin": admin}
-            }))),
-        );
-    }
+    const REPO: &str = "sam-dev/lighthouse";
 
-    fn seed_pr(fetch: &Fetcher, state: &str, merged: bool, mergeable_state: &str) {
-        fetch.seed(
-            Req::Json {
-                path: "repos/sam-dev/lighthouse/pulls/214".into(),
-            },
-            Got::Json(Arc::new(serde_json::json!({
-                "number": 214,
-                "title": "Keep the beam level",
-                "state": state,
-                "draft": false,
-                "merged": merged,
-                "mergeable": true,
-                "mergeable_state": mergeable_state,
-                "head": {"ref": "fix/beam-drift", "sha": "deadbeef12345678"},
-                "base": {"ref": "main"}
-            }))),
-        );
+    /// A pull request in `state` (GraphQL's word) for somebody who is an
+    /// admin or not.
+    fn seed_pr(fetch: &Fetcher, state: &str, admin: bool) {
+        let v = wire_repo(json!({"viewerCanAdminister": admin}), |pr| match state {
+            "MERGED" | "CLOSED" => pr["state"] = json!(state),
+            other => pr["mergeStateStatus"] = json!(other),
+        });
+        seed(fetch, 214, v);
     }
 
     fn merge(fetch: &Arc<Fetcher>, writes: Writes) -> Merge {
-        Merge::open("sam-dev/lighthouse", 214, Arc::clone(fetch), writes)
+        Merge::open(REPO, 214, Arc::clone(fetch), writes)
     }
 
     /// The screen once what was seeded has answered what it asks on opening.
@@ -942,17 +813,32 @@ mod tests {
         m
     }
 
+    /// The same for an answer made by `change`.
+    fn opened_on(repo: Value, change: impl FnOnce(&mut Value)) -> (Merge, Arc<Fetcher>) {
+        let fetch = Arc::new(Fetcher::new(REPO));
+        seed(&fetch, 214, wire_repo(repo, change));
+        (opened(&fetch, Writes::default()), fetch)
+    }
+
+    fn row(m: &Merge, at: At) -> usize {
+        m.layout().iter().position(|a| *a == at).unwrap()
+    }
+
     /// `y` on the row that merges.
     fn send_merge(m: &mut Merge) {
-        let row = m.layout().iter().position(|a| *a == At::MergeNow).unwrap();
+        let row = row(m, At::MergeNow);
         m.on_action(Action::Activate, row);
         m.on_action(Action::Key('y'), row);
         assert!(matches!(m.phase, Phase::Running(_)));
     }
 
+    fn pane(m: &mut Merge, sel: usize) -> String {
+        unstyled(&m.pane(sel, 80, 40).lines.join("\n"))
+    }
+
     #[test]
     fn rows_and_at_agree_in_every_state() {
-        let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
+        let fetch = Arc::new(Fetcher::new(REPO));
         let writes = Writes::default();
         let mut m = merge(&fetch, writes);
 
@@ -960,26 +846,28 @@ mod tests {
         let rows = m.rows();
         assert_eq!(rows.len(), 1);
         assert_eq!(m.at(0), At::Nothing);
-        fetch.settle();
 
-        // Denied
-        fetch.seed(
-            m.pr_req(),
-            Got::Denied(Denied {
-                accepted: vec!["repo".into()],
-                suggest: "repo".into(),
-            }),
-        );
+        // Failed
+        fetch.seed(m.reader.req(), Got::Failed("no route to host".into()));
+        fetch.settle();
         m.sync();
-        let denied = m.rows();
-        assert_eq!(denied.len(), 1);
-        assert_ne!(denied[0].label, rows[0].label);
+        let failed = m.rows();
+        assert_eq!(failed.len(), 1);
+        assert_ne!(failed[0].label, rows[0].label);
         assert_eq!(m.at(0), At::Nothing);
 
-        // Open, blocked, admin, both collapsed and expanded dropdown.
-        seed_repo(&fetch, true, true, false, true, true);
-        seed_pr(&fetch, "open", false, "blocked");
+        // Open, with every row there is, both collapsed and expanded dropdown.
+        let every = wire(|pr| {
+            pr["mergeStateStatus"] = json!("BLOCKED");
+            pr["baseRef"]["compare"]["behindBy"] = json!(2);
+            pr["viewerCanUpdateBranch"] = json!(true);
+            pr["viewerCanEnableAutoMerge"] = json!(true);
+        });
+        seed(&fetch, 214, every);
         m.sync();
+        for at in [At::Bypass, At::UpdateBranch, At::AutoOn, At::MergeNow] {
+            assert!(m.layout().contains(&at), "{at:?} is not offered");
+        }
         for open in [false, true] {
             m.method_open = open;
             let rows = m.rows();
@@ -994,7 +882,7 @@ mod tests {
         }
 
         // Merged
-        seed_pr(&fetch, "closed", true, "clean");
+        seed_pr(&fetch, "MERGED", true);
         m.sync();
         let rows = m.rows();
         assert_eq!(rows.len(), 1);
@@ -1003,18 +891,15 @@ mod tests {
 
     #[test]
     fn defaults_to_merge_commit_and_respects_allowed_methods() {
-        let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
-        seed_repo(&fetch, true, true, true, true, false);
-        seed_pr(&fetch, "open", false, "clean");
-        let m = opened(&fetch, Writes::default());
+        let (m, _) = opened_on(json!({}), |_| {});
         assert_eq!(m.method, Method::Merge);
         assert!(m.delete_branch);
 
         // When merge commit is disabled, falls back to first allowed method.
-        let fetch2 = Arc::new(Fetcher::new("sam-dev/lighthouse"));
-        seed_repo(&fetch2, false, true, false, false, false);
-        seed_pr(&fetch2, "open", false, "clean");
-        let m2 = opened(&fetch2, Writes::default());
+        let only_squash = json!({
+            "mergeCommitAllowed": false, "rebaseMergeAllowed": false,
+            "deleteBranchOnMerge": false});
+        let (m2, _) = opened_on(only_squash, |_| {});
         assert_eq!(m2.method, Method::Squash);
         assert!(!m2.delete_branch);
         assert_eq!(m2.allowed_methods(), vec![Method::Squash]);
@@ -1022,32 +907,128 @@ mod tests {
 
     #[test]
     fn bypass_row_appears_only_when_blocked_and_admin() {
-        let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
-        seed_repo(&fetch, true, true, true, false, true);
-        seed_pr(&fetch, "open", false, "clean");
+        let fetch = Arc::new(Fetcher::new(REPO));
+        seed_pr(&fetch, "CLEAN", true);
         let mut m = opened(&fetch, Writes::default());
         assert!(!m.layout().contains(&At::Bypass));
 
-        seed_pr(&fetch, "open", false, "blocked");
+        seed_pr(&fetch, "BLOCKED", true);
+        m.sync();
+        assert!(m.layout().contains(&At::Bypass));
+
+        // Behind as well: a rule holds it, and an admin may merge past that.
+        seed_pr(&fetch, "BEHIND", true);
         m.sync();
         assert!(m.layout().contains(&At::Bypass));
 
         // Non-admin never sees Bypass even when blocked.
-        seed_repo(&fetch, true, true, true, false, false);
+        seed_pr(&fetch, "BLOCKED", false);
         m.sync();
         assert!(!m.layout().contains(&At::Bypass));
     }
 
     #[test]
+    fn update_branch_is_a_row_only_where_github_has_the_button() {
+        let behind = |pr: &mut Value| {
+            pr["baseRef"]["compare"]["behindBy"] = json!(2);
+            pr["viewerCanUpdateBranch"] = json!(true);
+        };
+        let (mut m, _) = opened_on(json!({"allowUpdateBranch": true}), behind);
+        let at = row(&m, At::UpdateBranch);
+        assert_eq!(m.rows()[at].badges[0].0, "2 behind");
+        // The repository does not suggest it: the branch is as far behind,
+        // the pane says so, and there is no row.
+        let (mut m, _) = opened_on(json!({"allowUpdateBranch": false}), behind);
+        assert!(!m.layout().contains(&At::UpdateBranch));
+        assert!(pane(&mut m, 0).contains("2 behind"));
+        // Up to date.
+        let (m, _) = opened_on(json!({"allowUpdateBranch": true}), |_| {});
+        assert!(!m.layout().contains(&At::UpdateBranch));
+    }
+
+    #[test]
+    fn auto_merge_is_shown_and_can_be_stopped_or_started() {
+        let (mut m, fetch) = opened_on(json!({}), |pr| {
+            pr["mergeStateStatus"] = json!("BLOCKED");
+            pr["viewerCanDisableAutoMerge"] = json!(true);
+            pr["autoMergeRequest"] =
+                json!({"mergeMethod": "MERGE", "enabledBy": {"login": "github-actions"}});
+        });
+        assert!(pane(&mut m, 0).contains("auto-merge is on"));
+        assert!(!m.layout().contains(&At::AutoOn));
+        let off = row(&m, At::AutoOff);
+        m.focus(off);
+        m.on_action(Action::Activate, off);
+        let asked = m.command().unwrap();
+        assert!(asked.asks && asked.acts);
+        assert_eq!(
+            asked.words.join(" "),
+            "gh pr merge 214 --disable-auto --repo sam-dev/lighthouse"
+        );
+        assert!(
+            fetch
+                .get(&Req::Do {
+                    args: m.auto_off_args()
+                })
+                .is_none(),
+            "sent before y"
+        );
+        m.on_action(Action::Key('y'), off);
+        assert!(matches!(m.phase, Phase::Running(_)));
+
+        // Off, and GitHub says it may be turned on: that row and not the other.
+        let (mut m, _) = opened_on(json!({}), |pr| {
+            pr["mergeStateStatus"] = json!("BLOCKED");
+            pr["viewerCanEnableAutoMerge"] = json!(true);
+        });
+        assert!(!m.layout().contains(&At::AutoOff));
+        let on = row(&m, At::AutoOn);
+        m.focus(on);
+        assert_eq!(
+            m.command().unwrap().words.join(" "),
+            "gh pr merge 214 --merge --delete-branch --auto --repo sam-dev/lighthouse"
+        );
+        m.on_action(Action::Activate, on);
+        m.on_action(Action::Key('x'), on);
+        assert!(m.armed.is_none() && matches!(m.phase, Phase::Idle));
+    }
+
+    #[test]
+    fn the_command_is_in_the_corner_and_follows_the_rows() {
+        let (mut m, _) = opened_on(json!({}), |_| {});
+        let line = |m: &Merge| m.command().unwrap();
+        let said = line(&m).words.join(" ");
+        assert_eq!(
+            said,
+            "gh pr merge 214 --merge --delete-branch --match-head-commit deadbeef12345678 \
+             --repo sam-dev/lighthouse"
+        );
+        // Not in the pane as well.
+        assert!(!pane(&mut m, 0).contains("gh pr merge"));
+        // Looking at a setting is not about to run anything.
+        assert!(!line(&m).acts);
+        let delete = row(&m, At::DeleteBranch);
+        m.focus(delete);
+        m.on_action(Action::Activate, delete);
+        assert!(line(&m)
+            .words
+            .contains(&"--delete-branch=false".to_string()));
+        let now = row(&m, At::MergeNow);
+        m.focus(now);
+        assert!(line(&m).acts && !line(&m).asks);
+        m.on_action(Action::Activate, now);
+        assert!(line(&m).asks, "y has to reach this screen");
+    }
+
+    #[test]
     fn merge_requires_y_after_enter_and_marks_writes_on_completion() {
-        let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
-        seed_repo(&fetch, true, true, true, true, true);
-        seed_pr(&fetch, "open", false, "blocked");
+        let fetch = Arc::new(Fetcher::new(REPO));
+        seed_pr(&fetch, "BLOCKED", true);
         let writes = Writes::default();
         let mut m = opened(&fetch, writes.clone());
 
         // Toggle bypass on.
-        let bypass_row = m.layout().iter().position(|a| *a == At::Bypass).unwrap();
+        let bypass_row = row(&m, At::Bypass);
         assert!(matches!(
             m.on_action(Action::Activate, bypass_row),
             Flow::Dirty
@@ -1055,7 +1036,7 @@ mod tests {
         assert!(m.bypass);
 
         // Arm merge on MergeNow, then withdraw with another key.
-        let merge_row = m.layout().iter().position(|a| *a == At::MergeNow).unwrap();
+        let merge_row = row(&m, At::MergeNow);
         assert!(matches!(
             m.on_action(Action::Activate, merge_row),
             Flow::Dirty
@@ -1099,12 +1080,11 @@ mod tests {
 
     #[test]
     fn running_merge_wakes_on_a_timer_instead_of_spinning_changed() {
-        let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
-        seed_repo(&fetch, true, true, true, true, true);
-        seed_pr(&fetch, "open", false, "blocked");
+        let fetch = Arc::new(Fetcher::new(REPO));
+        seed_pr(&fetch, "BLOCKED", true);
         let mut m = opened(&fetch, Writes::default());
 
-        let merge_row = m.layout().iter().position(|a| *a == At::MergeNow).unwrap();
+        let merge_row = row(&m, At::MergeNow);
         let expected_args = m.merge_args();
         m.on_action(Action::Activate, merge_row);
         m.on_action(Action::Key('y'), merge_row);
@@ -1126,65 +1106,97 @@ mod tests {
         );
         assert!(foot.contains("merging #214"), "unexpected footer: {foot:?}");
 
-        // Once the worker lands the result and bumps epoch, tick() reports Changed once.
+        // Once the worker lands the result, the screen says how it went.
         fetch.seed(
             Req::Do {
                 args: expected_args,
             },
             Got::Json(Arc::new(serde_json::Value::Null)),
         );
-        m.epoch_seen = u64::MAX;
-        assert!(matches!(m.tick(), Tick::Changed));
+        m.sync();
         assert!(matches!(m.phase, Phase::Done(_)));
-        assert!(!matches!(m.tick(), Tick::Changed));
+        assert!(!SPINNER.iter().any(|s| m.footer().starts_with(s)));
     }
 
-    /// The fetcher is the repository's, so it still has what the last visit was
-    /// told. Checks pass and commits land between two visits.
     #[test]
     fn opened_again_it_shows_the_pull_request_as_it_is_now() {
-        let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
-        seed_repo(&fetch, true, true, true, false, true);
-        seed_pr(&fetch, "open", false, "blocked");
-        assert!(opened(&fetch, Writes::default()).can_bypass());
+        let fetch = Arc::new(Fetcher::new(REPO));
+        seed_pr(&fetch, "BLOCKED", true);
+        let first = opened(&fetch, Writes::default());
+        assert!(first.layout().contains(&At::Bypass));
+        drop(first);
 
+        // The checks passed meanwhile. What the fetcher remembers is the
+        // blocked one, and the screen opened again is not to show it.
         let mut again = merge(&fetch, Writes::default());
-        assert_eq!(again.rows()[0].label, "asking github\u{2026}");
-        assert!(matches!(again.tick(), Tick::Wake(_)));
-
-        seed_pr(&fetch, "open", false, "clean");
+        let rows = again.rows();
+        assert_eq!(
+            rows.len(),
+            1,
+            "the old rows are on show: {:?}",
+            rows[0].label
+        );
+        assert!(
+            rows[0].label.contains("asking github"),
+            "{:?}",
+            rows[0].label
+        );
+        assert!(fetch.flying(&again.reader.req()), "it did not ask again");
+        seed_pr(&fetch, "CLEAN", true);
         fetch.settle();
         again.sync();
-        assert!(!again.can_bypass());
-        assert_eq!(again.pr.as_ref().unwrap().state_label().0, "ready");
+        assert!(!again.layout().contains(&At::Bypass));
+        let now = row(&again, At::MergeNow);
+        assert_eq!(again.rows()[now].badges[0].0, "ready");
     }
 
-    /// `gh` merges and then deletes the branch, so it can fail having merged.
     #[test]
     fn after_a_merge_that_failed_the_pull_request_is_read_again() {
-        let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
-        seed_repo(&fetch, true, true, true, true, true);
-        seed_pr(&fetch, "open", false, "clean");
+        let fetch = Arc::new(Fetcher::new(REPO));
+        seed_pr(&fetch, "CLEAN", true);
         let mut m = opened(&fetch, Writes::default());
+        let args = m.merge_args();
         send_merge(&mut m);
 
-        let why = "failed to delete remote branch";
-        crate::gh::probe::land(|_, _, _| Got::Failed(why.into()));
-        m.tick();
+        // gh merged it and then could not delete the branch: it says failed.
+        let why = "failed to delete remote branch fix/beam-drift";
+        fetch.seed(Req::Do { args }, Got::Failed(why.into()));
+        m.sync();
         assert!(matches!(m.phase, Phase::Failed(_)));
-        assert!(fetch.flying(&m.pr_req()), "nothing asked how it is now");
-
-        // That read failing too does not hide what the merge said.
-        fetch.seed(m.pr_req(), Got::Failed("HTTP 502".into()));
+        assert!(fetch.flying(&m.reader.req()), "nothing asked how it is now");
+        seed_pr(&fetch, "MERGED", true);
         fetch.settle();
         m.sync();
-        let said = m.pane(0, 80, 20).lines.join("\n");
-        assert!(said.contains("HTTP 502") && said.contains(why), "{said}");
-
-        seed_pr(&fetch, "closed", true, "unknown");
-        m.sync();
-        assert_eq!(m.layout(), vec![At::Status]);
-        let said = m.pane(0, 80, 20).lines.join("\n");
+        assert_eq!(m.layout(), vec![At::Status], "the merge is still offered");
+        let said = pane(&mut m, 0);
         assert!(said.contains("merged") && said.contains(why), "{said}");
+
+        // And when that read fails as well, what the merge said is not lost.
+        fetch.seed(m.reader.req(), Got::Failed("no route to host".into()));
+        m.sync();
+        let said = pane(&mut m, 0);
+        assert!(
+            said.contains("no route to host") && said.contains(why),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn github_not_having_decided_is_said_and_asked_again() {
+        let (mut m, fetch) = opened_on(json!({}), |pr| {
+            pr["mergeable"] = json!("UNKNOWN");
+            pr["mergeStateStatus"] = json!("UNKNOWN");
+        });
+        let now = row(&m, At::MergeNow);
+        assert_eq!(m.rows()[now].badges[0].0, "checking");
+        assert!(pane(&mut m, now).contains("working out whether it can merge"));
+        // A clock, not a key: the screen wakes by itself to ask.
+        assert!(matches!(m.tick(), Tick::Wake(_)), "it went idle on unknown");
+        seed_pr(&fetch, "CLEAN", true);
+        m.reader.refresh();
+        fetch.settle();
+        m.sync();
+        assert_eq!(m.rows()[now].badges[0].0, "ready");
+        assert!(matches!(m.tick(), Tick::Idle));
     }
 }

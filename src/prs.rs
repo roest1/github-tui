@@ -52,7 +52,8 @@ use tui_core::{nav::Action, Flow, Pane, Row, Screen, Split, Tick};
 
 use crate::gh::{Fetcher, Got, Req};
 use crate::menu::{Act, Item, Menu, Writes};
-use crate::paint::{idx, DIM, OFF};
+use crate::paint::{idx, BOLD, DIM, OFF};
+use crate::pull::Reader;
 use crate::root::PrJump;
 use crate::time;
 
@@ -821,7 +822,28 @@ impl Prs {
         )))
     }
 
-    fn pr_menu(&self, pr: &Pr) -> Menu {
+    fn pr_menu(&self, pr: &Pr) -> PrMenu {
+        let made = Made {
+            repo: self.repo.clone(),
+            dir: self.dir.clone(),
+            fetch: Arc::clone(&self.fetch),
+            writes: self.writes.clone(),
+        };
+        PrMenu::of(made, pr.clone())
+    }
+}
+
+/// What a pull request's menu is made from, kept so it can be made again.
+#[derive(Clone)]
+struct Made {
+    repo: String,
+    dir: PathBuf,
+    fetch: Arc<Fetcher>,
+    writes: Writes,
+}
+
+impl Made {
+    fn menu(&self, pr: &Pr) -> Menu {
         let n = pr.number.to_string();
         let repo = self.repo.clone();
         let gh = |args: &[&str]| {
@@ -1071,7 +1093,142 @@ impl Prs {
             .with_fetch(&self.fetch)
             .marks(&self.writes)
     }
+}
 
+/// One pull request's menu beside the pull request: what github.com's page
+/// for it says, with the things to do about it as the list.
+///
+/// The menu is made again when what it was made from has changed under it.
+/// `Mark ready` stayed on offer for one just marked ready, and `Merge` for one
+/// just closed.
+struct PrMenu {
+    made: Made,
+    pr: Pr,
+    menu: Menu,
+    reader: Reader,
+    epoch_seen: u64,
+    /// The count of writes this was last read at.
+    wrote: u64,
+    sel: usize,
+}
+
+impl PrMenu {
+    fn of(made: Made, pr: Pr) -> Self {
+        Self {
+            menu: made.menu(&pr),
+            reader: Reader::new(&made.repo, pr.number, Arc::clone(&made.fetch)),
+            epoch_seen: made.fetch.epoch(),
+            wrote: made.writes.count(),
+            made,
+            pr,
+            sel: 0,
+        }
+    }
+
+    /// Take what GitHub says now, and make the menu again if it is no longer
+    /// the menu for that. True when it was.
+    fn sync(&mut self) -> bool {
+        self.reader.sync();
+        let Some(pull) = self.reader.got().map(|a| &a.pull) else {
+            return false;
+        };
+        let state = match pull.state {
+            crate::pull::State::Open => "OPEN",
+            crate::pull::State::Closed => "CLOSED",
+            crate::pull::State::Merged => "MERGED",
+        };
+        if pull.draft == self.pr.is_draft && self.pr.state.as_deref() == Some(state) {
+            return false;
+        }
+        self.pr.is_draft = pull.draft;
+        self.pr.state = Some(state.to_string());
+        let old = std::mem::replace(&mut self.menu, self.made.menu(&self.pr));
+        self.menu.inherit(old);
+        self.menu.focus(self.sel);
+        true
+    }
+}
+
+impl Screen for PrMenu {
+    fn title(&self) -> String {
+        self.menu.title()
+    }
+
+    fn focus(&mut self, sel: usize) {
+        self.sel = sel;
+        self.menu.focus(sel);
+    }
+
+    fn tick(&mut self) -> Tick {
+        let menu = self.menu.tick();
+        // Something ran: the pull request is not what it was.
+        if self.made.writes.since(&mut self.wrote) {
+            self.reader.refresh();
+        }
+        let landed = self.made.fetch.landed(&mut self.epoch_seen);
+        if landed {
+            self.sync();
+        }
+        if landed || matches!(menu, Tick::Changed) {
+            return Tick::Changed;
+        }
+        match (menu, self.reader.clock()) {
+            (Tick::Wake(a), Some(b)) => Tick::Wake(a.min(b)),
+            (Tick::Wake(a), None) => Tick::Wake(a),
+            (_, Some(b)) => Tick::Wake(b),
+            (_, None) => self.made.fetch.waiting(),
+        }
+    }
+
+    fn rows(&mut self) -> Vec<Row> {
+        self.reader.open();
+        self.menu.rows()
+    }
+
+    /// The pull request, then what the row under the cursor does, then the
+    /// description. In that order because the first is why the menu was
+    /// opened and the last is as long as its author made it.
+    fn pane(&mut self, sel: usize, cols: u16, _rows: u16) -> Pane {
+        if self.reader.got().is_none() {
+            self.sync();
+        }
+        let mut lines = crate::pull::pane(&self.reader, cols);
+        lines.push(crate::paint::rule(cols));
+        if let Some(label) = self.menu.label(sel) {
+            lines.push(format!("{BOLD}{label}{OFF}"));
+        }
+        lines.extend(self.menu.said(sel, cols));
+        if let Some(a) = self.reader.got() {
+            lines.push(crate::paint::rule(cols));
+            lines.extend(crate::pull::description(&a.pull, cols));
+        }
+        Pane { image: None, lines }
+    }
+
+    fn command(&self) -> Option<tui_core::CommandLine> {
+        self.menu.command()
+    }
+
+    fn on_action(&mut self, action: Action, sel: usize) -> Flow {
+        match self.menu.on_action(action, sel) {
+            Flow::Continue if action == Action::Key('r') => {
+                self.reader.refresh();
+                Flow::Dirty
+            }
+            flow => flow,
+        }
+    }
+
+    fn answered(&mut self, text: Option<String>) -> Flow {
+        self.menu.answered(text)
+    }
+
+    fn footer(&self) -> String {
+        format!("{} \u{b7} r refresh", self.menu.footer())
+    }
+}
+
+impl Prs {
     /// The menu for everything ticked and on show.
     fn bulk_menu(&self) -> Menu {
         let picked = self.picked();
@@ -1571,9 +1728,9 @@ mod tests {
         closed.state = Some("CLOSED".into());
         p.ticked = nums(p).into_iter().collect();
         let menus = [
-            p.pr_menu(&p.prs[0]),
-            p.pr_menu(&p.prs[2]),
-            p.pr_menu(&closed),
+            p.pr_menu(&p.prs[0]).menu,
+            p.pr_menu(&p.prs[2]).menu,
+            p.pr_menu(&closed).menu,
             p.bulk_menu(),
         ];
         let mut out = Vec::new();
@@ -2143,20 +2300,20 @@ mod tests {
         let p = screen();
         let labels = |m: &mut Menu| m.rows().iter().map(|r| r.label.clone()).collect::<Vec<_>>();
 
-        let open = labels(&mut p.pr_menu(&p.prs[0]));
+        let open = labels(&mut p.pr_menu(&p.prs[0]).menu);
         assert!(open.iter().any(|s| s == "Merge"), "{open:?}");
         assert!(open.iter().any(|s| s == "Approve"), "{open:?}");
         assert!(open.iter().any(|s| s == "Mark draft"), "{open:?}");
 
         let mut closed = p.prs[0].clone();
         closed.state = Some("CLOSED".into());
-        let shut = labels(&mut p.pr_menu(&closed));
+        let shut = labels(&mut p.pr_menu(&closed).menu);
         assert!(!shut.iter().any(|s| s == "Merge"), "{shut:?}");
         assert!(!shut.iter().any(|s| s == "Approve"), "{shut:?}");
         assert!(shut.iter().any(|s| s == "Open in browser"), "{shut:?}");
 
         // A draft offers to become ready rather than to become a draft.
-        let draft = labels(&mut p.pr_menu(&p.prs[2]));
+        let draft = labels(&mut p.pr_menu(&p.prs[2]).menu);
         assert!(draft.iter().any(|s| s == "Mark ready"), "{draft:?}");
     }
 
@@ -2168,7 +2325,7 @@ mod tests {
     #[test]
     fn the_menu_reaches_the_runs_for_the_head_commit() {
         let p = screen();
-        let mut m = p.pr_menu(&p.prs[0]);
+        let mut m = p.pr_menu(&p.prs[0]).menu;
         let row = m
             .rows()
             .into_iter()
@@ -2181,6 +2338,7 @@ mod tests {
         closed.state = Some("MERGED".into());
         assert!(
             p.pr_menu(&closed)
+                .menu
                 .rows()
                 .iter()
                 .any(|r| r.label == "Workflow runs for this commit"),
@@ -2193,6 +2351,7 @@ mod tests {
         headless.head_ref_oid = None;
         assert!(
             !p.pr_menu(&headless)
+                .menu
                 .rows()
                 .iter()
                 .any(|r| r.label == "Workflow runs for this commit"),
@@ -2218,10 +2377,10 @@ mod tests {
             Flow::Dirty => {}
             _ => panic!("a destructive bulk item must ask first"),
         }
-        let pane = m.pane(0, 60, 40).lines.join("\n");
+        let said = m.command().unwrap().words.join(" ");
         assert!(
-            pane.contains("68") && pane.contains("69") && pane.contains("70"),
-            "{pane}"
+            said.contains("68") && said.contains("69") && said.contains("70"),
+            "{said}"
         );
     }
 
@@ -2334,7 +2493,7 @@ mod tests {
         assert_eq!(local, 3, "checkout on three menus");
 
         // A row that names a directory runs inside it via Req::Exec once `y` arrives.
-        let mut m = p.pr_menu(&p.prs[0]);
+        let mut m = p.pr_menu(&p.prs[0]).menu;
         crate::gh::probe::commands();
         m.on_action(Action::Activate, 0);
         assert!(
@@ -2358,7 +2517,7 @@ mod tests {
     #[test]
     fn requesting_changes_asks_what_has_to_change() {
         let p = screen();
-        let mut m = p.pr_menu(&p.prs[0]);
+        let mut m = p.pr_menu(&p.prs[0]).menu;
         let row = m
             .rows()
             .iter()

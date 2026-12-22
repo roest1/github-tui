@@ -1,0 +1,40 @@
+merge · sam-dev/lighthouse #203
+ [ ▸ Merge method ]   merge commit                  │#203 Bump serde from 1.0.219 to 1.0.228
+   Delete head branch     after merge           [x] │dependabot · 2w · +6 −6 in 3 files
+   Bypass rules (--admin)     requires admin    [ ] │────────────────────────────────────────────────────────────────────────
+                                                    │Checks  2 passed
+   Update branch     merge main into dep…  1 behind │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Stop auto-merge     it is on                auto │
+   Merge PR #203     merge commit           blocked │Approvals  1 still required
+                                                    │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                                                    │
+                                                    │Branch  deps/serde → main
+                                                    │━━ 1 behind │ 1 ahead ━━
+                                                    │
+                                                    │Merge  blocked
+                                                    │  1 approval still required
+                                                    │  auto-merge is on · merge commit · turned on by github-actions
+                                                    │  github merges it once nothing above is in the way
+                                                    │────────────────────────────────────────────────────────────────────────
+                                                    │Only methods enabled in this repository's settings are offered.
+                                                    │────────────────────────────────────────────────────────────────────────
+                                                    │Updates deps/serde for the harbor controller.
+                                                    │
+                                                    │• Tested on bench hardware
+                                                    │• Keeps lamp and horn timings deterministic
+                                                    │
+                                                    │Why
+                                                    │
+                                                    │The keeper on duty reads this at night, on the small screen by the
+                                                    │stairs.
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ enter open/close · o browser · r refresh       │  $ gh pr merge 203 --merge --delete-branch --match-head-commit
+ / filter · y copy · < collapse · - back        │    ab7e6b94b46209f268d0bf8e2b9ef954faaa1bc2 --repo sam-dev/lighthouse
+ ctrl-c quit                                    │
