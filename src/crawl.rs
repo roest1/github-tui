@@ -351,9 +351,13 @@ impl Crawl {
                     s.rows().len()
                 }
             };
-            for sel in 0..count(screen).min(ROWS) {
+            // Counted again at each row: a key that opens a group puts rows in
+            // the list, and a count from before would leave the last ones out.
+            let mut sel = 0;
+            while sel < count(screen).min(ROWS) {
                 on.sel = sel;
                 self.row(screen, &on);
+                sel += 1;
             }
             // Tick everything that ticks, then enter on every row again: what
             // a row offers can depend on what is ticked below it.
@@ -361,13 +365,15 @@ impl Crawl {
                 vec![Action::Key(' ')],
                 vec![Action::Activate, Action::Key('y')],
             ] {
-                for sel in 0..count(screen).min(ROWS) {
+                let mut sel = 0;
+                while sel < count(screen).min(ROWS) {
                     on.sel = sel;
                     screen.focus(sel);
                     for (i, action) in pass.iter().enumerate() {
                         let may = if i == 0 { May::Read } else { May::Confirm };
                         self.press(screen, &on, *action, may);
                     }
+                    sel += 1;
                 }
             }
             // `h` closes a group and takes the rows under it away, so it is

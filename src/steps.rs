@@ -526,6 +526,9 @@ impl Screen for Steps {
             (Action::Key('o'), _) => self.browse(&at),
             (Action::Key('r'), _) => {
                 self.fetch.refresh(self.jobs_req());
+                for job in &self.jobs {
+                    self.fetch.retry(Req::Log { job: job.id });
+                }
                 // And the run itself, while it may still change: the list is
                 // what restarts a clock that a failed fetch stopped.
                 if !self.run.verdict().done() {
@@ -956,6 +959,25 @@ mod tests {
                     "{line:?}"
                 );
             }
+        }
+    }
+
+    /// One dropped connection was the answer for as long as the program ran:
+    /// `r` did not ask for the log again, and `L` said it had failed.
+    #[test]
+    fn r_and_l_ask_again_for_a_log_that_failed() {
+        for key in ['r', 'L'] {
+            let mut s = screen("failure", JOBS);
+            let whole = Req::Log { job: 10 };
+            let failed = Req::Log { job: 11 };
+            s.fetch
+                .seed(whole.clone(), Got::Log(Arc::new("all of it".into())));
+            s.fetch.seed(failed.clone(), Got::Failed("timeout".into()));
+            let row = s.rows().iter().position(|r| r.label == "test").unwrap();
+            s.on_action(Action::Key(key), row);
+            assert!(s.fetch.flying(&failed), "{key} did not ask");
+            assert!(matches!(s.log_of(11), Maybe::Waiting), "{key}");
+            assert!(!s.fetch.flying(&whole), "{key} asked for one it has");
         }
     }
 }
