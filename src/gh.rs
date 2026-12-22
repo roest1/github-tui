@@ -1011,7 +1011,22 @@ impl Fetcher {
         self.out(req);
     }
 
-    /// Ask for all of these and WAIT, up to `limit`.
+    /// Ask again for an answer that failed or was refused. Any other is left, and
+    /// so is what was never asked for.
+    ///
+    /// For what cannot change once it is here, like a finished job's log.
+    /// `request` takes the failure for the answer, and `refresh` would fetch
+    /// again what is already whole.
+    pub fn retry(&self, req: Req) {
+        if matches!(self.get(&req), Some(Got::Failed(_) | Got::Denied(_))) {
+            // `send` for the third state: the failure comes down, and the pane
+            // says it is fetching.
+            self.send(req);
+        }
+    }
+
+    /// Ask for all of these and WAIT, up to `limit`. One that failed before is
+    /// asked for again.
     ///
     /// The one blocking call here, and it exists for one caller: paging a log.
     /// Everything else resolves into the pane asynchronously because the pane
@@ -1025,6 +1040,7 @@ impl Fetcher {
     /// costs a few seconds rather than the session.
     pub fn block_on(&self, reqs: &[Req], limit: std::time::Duration) -> bool {
         for r in reqs {
+            self.retry(r.clone());
             self.request(r.clone());
         }
         // Nothing arrives under test, so waiting would only be waiting.
