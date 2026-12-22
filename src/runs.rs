@@ -566,6 +566,11 @@ impl Actions {
         self.fetch.refresh(self.list_req());
         if let Some(run) = self.run(self.sel) {
             self.fetch.refresh(self.jobs_req(run));
+            if let Maybe::Got(jobs) = self.jobs_of(run) {
+                for job in jobs.iter() {
+                    self.fetch.retry(Req::Log { job: job.id });
+                }
+            }
         }
         self.status = REFRESHING.into();
         Flow::Dirty
@@ -1786,5 +1791,22 @@ mod tests {
             s.fetch.flying(&s.list_req()),
             "the list is read again either way"
         );
+    }
+
+    /// A job's log never changes, so nothing here asks for one twice. That
+    /// went for one that had failed to arrive, too.
+    #[test]
+    fn r_and_l_ask_again_for_a_log_that_failed() {
+        for key in ['r', 'L'] {
+            let mut s = screen(&[("completed", Some("failure"))]);
+            s.fetch.seed(jobs_key(), jobs(&["completed", "completed"]));
+            let (whole, failed) = (Req::Log { job: 0 }, Req::Log { job: 1 });
+            s.fetch
+                .seed(whole.clone(), Got::Log(Arc::new("all of it".into())));
+            s.fetch.seed(failed.clone(), Got::Failed("timeout".into()));
+            s.on_action(Action::Key(key), 0);
+            assert!(s.fetch.flying(&failed), "{key} did not ask");
+            assert!(!s.fetch.flying(&whole), "{key} asked for one it has");
+        }
     }
 }
