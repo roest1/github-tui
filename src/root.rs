@@ -525,6 +525,9 @@ impl Screen for Root {
         }
         let mut rows = Vec::new();
         for (l, (name, ids)) in self.lanes.iter().enumerate() {
+            if l > 0 {
+                rows.push(Row::spacer());
+            }
             let mut r = Row::leaf(name);
             r.group = true;
             r.expanded = self.open[l];
@@ -552,7 +555,6 @@ impl Screen for Root {
                     rows.push(r);
                 }
             }
-            rows.push(Row::spacer());
         }
         rows
     }
@@ -833,6 +835,21 @@ mod tests {
         assert!(r.open[0], "l closed an open lane");
         assert!(matches!(r.on_action(Action::Activate, 0), Flow::Dirty));
         assert!(!r.open[0], "enter did not close it");
+    }
+
+    /// A blank row after the last group is a line of the window with no repo
+    /// on it, once the list is scrolled to its end.
+    #[test]
+    fn the_list_ends_on_a_row_that_can_be_picked() {
+        let mut r = sample("ends");
+        for open in [false, true] {
+            r.open.fill(open);
+            let rows = r.rows();
+            assert!(rows.last().unwrap().selectable, "open: {open}");
+            let gaps = rows.iter().filter(|row| !row.selectable).count();
+            assert_eq!(gaps, r.lanes.len() - 1, "open: {open}");
+            walk_agrees(&mut r);
+        }
     }
 
     #[test]
