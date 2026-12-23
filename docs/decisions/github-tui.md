@@ -941,7 +941,8 @@ length, and `tick` redraws only when another block is due.
   --json` gives it in one call. Most of the work is lifting `prs.rs`' sidebar
   into something both screens share instead of copying it. Build it after a
   week of using github.com's issues for something real, the same rule as
-  rulesets.
+  rulesets. [Roadmap item 13](../roadmap.md#13-issues) specifies it, and
+  departs from the week of use and from `gh issue list`; it says why.
 - **Security** ([#3](https://github.com/roest1/github-tui/issues/3)). One tab of groups, read-only first: Dependabot alerts
   (`repos/{r}/dependabot/alerts`), code scanning (`code-scanning/alerts`),
   secret scanning (`secret-scanning/alerts`) and the repo's advisories

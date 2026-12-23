@@ -238,10 +238,291 @@ does before it is drawn.
 **Scene.** A shot with the pane on a pull request that has a failed check and a requested
 change.
 
+## 13. Issues
+
+A repository tab: filters, the list, the issue under the cursor beside it, and a menu. It
+is roest1/github-tui#2, built in four pull requests and one run against GitHub, in the
+order below. Each is done when it is merged and says so here.
+
+**After item 5.** The list and the issue are GraphQL. Until `shots/schema` checks GraphQL,
+a field misspelled in a query, in the parser or in the stand-in reads as empty and passes
+every other check.
+
+**Where this departs from what was decided before**, in
+[`decisions/github-tui.md`](decisions/github-tui.md) under "Still open":
+
+- *It is built before a week of using github.com's issues.* That rule kept an unused
+  feature from setting a screen's shape. The shape here comes from Pull Requests, which is
+  in use, and the goal since is every part of GitHub (the top of this file).
+- *The list is one GraphQL request, not `gh issue list --json`.* gh's command has no total,
+  so a list cut at 50 could not say of how many, and its `comments` field fetches every
+  comment to count them. The query also brings whether issues are on and what the viewer
+  may do, which would be a second request.
+
+### The three requests
+
+Each was sent to GitHub on 2026-12-23 and every field is in the schema `shots/schema` pins
+(`GRAPHQL_PIN`). All three go through `Req::Cmd` as `gh api graphql`, with `-f` for the
+names and `-F` for a number, as `pull::req` does.
+
+**The list.** `$states` is `-f 'states[]=OPEN'`, `CLOSED`, or left out for both:
+
+```graphql
+query($owner:String!,$name:String!,$states:[IssueState!]){
+  repository(owner:$owner,name:$name){
+    hasIssuesEnabled isArchived viewerPermission
+    issues(first:50,states:$states,orderBy:{field:CREATED_AT,direction:DESC}){
+      totalCount
+      nodes{number title body state stateReason createdAt updatedAt isPinned locked
+        author{login} assignees(first:10){nodes{login}} labels(first:20){nodes{name color}}
+        milestone{title} issueType{name} comments{totalCount}
+        subIssuesSummary{total completed} issueDependenciesSummary{blockedBy blocking}
+        closedByPullRequestsReferences(first:5){nodes{number}}}}}}
+```
+
+Measured on cli/cli, 50 of 1105 open issues, best of three: 1.2 s and 209 KB. The bodies
+are 0.2 s of that, and having them is why the pane needs no request of its own. The five
+`viewerCan…` fields added 0.6 s to a list without them, so they are asked for one issue at a
+time.
+
+**One issue**, when its menu opens and after each command the menu runs:
+
+```graphql
+query($owner:String!,$name:String!,$number:Int!){
+  repository(owner:$owner,name:$name){issue(number:$number){
+    number title body state stateReason locked activeLockReason isPinned updatedAt
+    viewerDidAuthor viewerCanClose viewerCanReopen viewerCanLabel viewerCanAssign
+    viewerCanUpdate viewerCanDelete viewerCanSetMilestone viewerCanType
+    duplicateOf{number title} parent{number title state}
+    subIssues(first:50){totalCount nodes{number title state}}
+    blockedBy(first:20){totalCount nodes{number title state}}
+    blocking(first:20){totalCount nodes{number title state}}
+    closedByPullRequestsReferences(first:10,includeClosedPrs:true){nodes{number title state isDraft}}
+    linkedBranches(first:10){nodes{ref{name}}}
+    comments{totalCount} participants{totalCount}}}}
+```
+
+**What a picker offers**, the first time a picker or the new issue form opens:
+
+```graphql
+query($owner:String!,$name:String!){
+  repository(owner:$owner,name:$name){
+    labels(first:100,orderBy:{field:NAME,direction:ASC}){totalCount nodes{name color description}}
+    assignableUsers(first:100){totalCount nodes{login name}}
+    milestones(first:50,states:[OPEN]){totalCount nodes{title}}
+    issueTypes(first:25){totalCount nodes{name description}}}}
+```
+
+A repository under a user's account has issue types too: roest1/github-tui answered Task,
+Bug and Feature.
+
+**How many.** None when the app starts, and none as the cursor moves. The list: one when
+the tab is first shown, one for each state first chosen, one for `r`, and one after a
+command lands (rule 5). One issue: one each time its menu opens, one after each command it
+runs. The picker's: one, and one for `r` on a picker.
+
+### 13a. The filters and the ticks, shared
+
+**What.** `prs.rs`'s sidebar and ticks move to a module both tabs use: `Control` and its
+rows, the walk from a sidebar row to a control and an option, the ticked set kept by
+number with what `/` has left of it, the count row that is always there, and `EACH`.
+Issues would otherwise be a copy of a thousand lines that then drift apart.
+
+Not here: the user dropdown that opens with me ticked, which the sketch
+(`github-tui-design.md`) asks of both tabs. It changes how Pull Requests behaves, and this
+step changes nothing.
+
+**Requests.** None. **Writes.** None.
+**Done when** `shots/check` passes with no file under `shots/golden` changed, and
+`shots/crawl.calls` is the same.
+
+### 13b. The tab, read
+
+**What.** `Issues` between Branches and Pull Requests, where the sketch has it, drawn as
+`Split::SidebarListPane`: the filters, the list, and the issue under the cursor in the
+pane. `<` folds the columns away one at a time, as tui-core has it. Pull Requests is found
+by name after this, not as tab 2 (`TAB_PRS`).
+
+*It asks when it is first shown.* tui-core's `Host` ticks only the tab on show, so the
+first tick asks. `Prs::open` asks as it is built, which is item 11's to change and not to
+copy. A scene that crosses the tab on its way to Pull Requests gains the list request in
+its stored calls, and nothing else in them moves.
+
+*The filters.* `state` (open, closed, all), `sort` (newest, oldest, recently updated, most
+commented), `created by`, `assigned to`, `labels`, `milestone`, and `new issue`, which
+13c makes work. `state` asks GitHub. So does `sort` when the list was cut, with the order
+in the request (`CREATED_AT`, `UPDATED_AT` or `COMMENTS`, either direction): the oldest of
+the newest 50 is not the oldest. A list that is whole is put in order here. The rest
+narrow what came back, and their options are read off it, as on Pull Requests.
+
+*The count row says a cut list is cut*: `50 of 1105`, from `totalCount`. The filters and
+`/` look only in those 50, and the row says that while one is set. Asking GitHub for the
+rest belongs with paging, for every list at once.
+
+*A row* is the tick, the number, the title, then author, age, labels, how many comments,
+`2/5` for sub-issues and `blocked` where something is in the way, and a badge. The badge is
+a glyph and a word: `open`, `done`, `not planned`, `duplicate`. Open is U+F41B in green and
+done is U+F41D in purple, both from the board's shortlist. The other two are the closed
+glyph, dim, until the board has a pick for each. A pinned issue is first, whatever the
+sort, and says so. A label takes GitHub's colour through `on_dark`.
+
+*`/` takes* `author:`, `assignee:`, `label:`, `milestone:`, `type:`, `is:` (open, closed,
+pinned, locked, blocked) and `reason:` (completed, not-planned, duplicate), with `@me`
+where a login goes.
+
+*The pane* is the issue under the cursor, from the list's own answer: the title, who
+opened it and when, the state and its reason, labels, assignees, milestone, type,
+sub-issues as a bar, how many are blocking it, the pull requests that close it, how many
+comments, and the body. The body is somebody else's text: it goes through `markdown` and
+the scrub a log gets. The conversation is not drawn. A thread view is to come from
+tui-core, where other apps share it, and until then the pane has the count and `o`.
+
+*Four things the list can be that are not a list*, each its own words (rule 8) and each a
+row the walk counts (rule 1): asking; failed or refused, with the reason; issues turned off
+(`hasIssuesEnabled`), which GitHub answers as an empty list (torvalds/linux, 2026-12-23)
+and which has to read as off;
+and none. With no open issues and no filter set the row says so and the pane draws a beach
+with an umbrella, U+1F3D6, as a picture (`Pane::image`) where
+`tui_core::image::supported()`, and as the emoji where not: "No open issues. Take a
+vacation." Filters that hide everything are a fifth, and say how many they hid.
+
+The picture is a PNG in the binary. Take Noto Emoji's (googlefonts/noto-emoji,
+`png/128/emoji_u1f3d6.png`), whose images that repository puts under Apache-2.0. The pull
+request confirms that from its `LICENSE` at the commit taken and names both.
+
+**Keys.** `space` ticks and `a` ticks what is on show, though nothing acts on a tick until
+13d. `o` opens the issue on github.com. `enter` opens the issue's menu, which in this step
+has the pane and `Open in browser`. `l` moves between the columns and runs nothing.
+
+**Requests.** The list, as counted above. **Writes.** None.
+**The stand-in.** `sam-dev/lighthouse` gets issues that between them draw every shape: open,
+pinned, blocked, with sub-issues, with a type, with a milestone, closed by a pull request,
+not planned, a duplicate, locked, and a title too long for its row. Every other repository
+has none, which is the beach.
+**Scenes.** A new `issues.scene`: the tab on an open issue, the closed list with its three
+reasons, `/` narrowing, the menu, and the beach on a repository with none. One shot of the
+tab in each of `narrow.scene`, `split.scene` and `half.scene`. The tab and the menu in
+`SHOWN`.
+**Tests.** `rows` and `at` agree in all five shapes. Issues turned off is seeded
+(`Fetcher::seed`), since none of the crawl's four answers is that one.
+
+### 13c. One issue's menu, and a new issue
+
+**What.** The menu reads the issue (the second query) each time it opens, and is made
+again when the issue changed under it, as `PrMenu::sync` does. A row that writes is there
+only once the read has landed and only where GitHub says the viewer may (`viewerCan…`), so
+somebody else's repository offers what a reader has: `Comment`, and closing an issue the
+viewer opened. An archived repository offers none and says why once. While the read is out
+or refused the menu says which (rule 8) and has `Open in browser`.
+
+The pane under the menu adds what the list did not ask for: the parent, each sub-issue,
+what blocks it and what it blocks, each by number, title and state; the pull requests and
+branches linked to it; what it duplicates.
+
+Every command names its repository with `--repo`, asks before it runs, and runs off the
+main thread through `gh::exec`. Where the last column names a permission and not a
+`viewerCan…` field, GitHub has no field for it: 13e finds what it refuses, and the row
+follows.
+
+| Row | Command | Offered when |
+| --- | --- | --- |
+| Comment | `gh issue comment N --body …` | not locked, or the viewer can triage |
+| Close as completed | `gh issue close N --reason completed` | open, `viewerCanClose` |
+| Close as not planned | `gh issue close N --reason "not planned"` | open, `viewerCanClose` |
+| Close as a duplicate of… | `gh issue close N --duplicate-of M` | open, `viewerCanClose` |
+| Reopen | `gh issue reopen N` | closed, `viewerCanReopen` |
+| Edit title / body | `gh issue edit N --title … --body …` | `viewerCanUpdate` |
+| Labels… | `gh issue edit N --add-label … --remove-label …` | `viewerCanLabel` |
+| Assignees… | `gh issue edit N --add-assignee … --remove-assignee …` | `viewerCanAssign` |
+| Milestone… | `gh issue edit N --milestone …` or `--remove-milestone` | `viewerCanSetMilestone`, and the repository has one |
+| Type… | `gh issue edit N --type …` or `--remove-type` | `viewerCanType`, and the repository has types |
+| Pin, Unpin | `gh issue pin N`, `gh issue unpin N` | the viewer may push |
+| Lock, Unlock | `gh issue lock N`, `gh issue unlock N` | the same |
+| Start a branch | `gh issue develop N --name …` | the viewer may push |
+| Go to PR #M | switches to Pull Requests on it (`PrJump`) | a pull request closes it |
+| Delete | `gh issue delete N --yes` | `viewerCanDelete`; `danger()` |
+| Open in browser | | always |
+
+*A comment and a body are typed in the text box and kept in `drafts`* until GitHub has
+them, as a pull request's are. *An edit sends only what changed.* *The form reads the
+issue again each time it opens.* Each of these was a bug on Pull Requests first, and
+"Things not to undo" says how.
+
+*Labels, assignees, milestone and type are picked from a list, never typed.* The picker
+opens with what the issue has ticked, and what it sends is the difference: a name that was
+ticked and no longer is goes to `--remove-…`. Whoever is assigned and whatever label is on
+the issue is a row even when the picker's request failed or was cut at its page, and a
+short list that may not be the whole one says so, as the reviewer picker does. The picker
+is written so Pull Requests' `Add a label` and `Add a reviewer`, which are typed, can take
+it. Moving them is not this step.
+
+*`new issue`* in the sidebar opens a form: title, body, labels, assignees. It sends
+`gh issue create --title … --body …` with both flags always, so that gh has nothing left
+to ask where there is no terminal, and `--label` and `--assignee` when any were picked.
+Issue templates and forms are not read: the form says when the repository has some, and
+that `o` opens github.com's chooser.
+
+*No gh version is required.* A row whose flag an older gh does not have is drawn as
+unavailable and says which version has it. `--duplicate-of`, `--type` and `--remove-type`
+are the newer ones here. The step finds the version each arrived in from cli/cli's
+releases; v2.88.0 and v2.94.0 are the two whose notes name them.
+
+**Requests.** One issue and the picker's, as counted above.
+**Writes.** New lines in `CONFIRMED`, one for each kind of command in the table and
+`gh issue create --title --body`.
+**The stand-in** answers the second and third queries for `sam-dev/lighthouse`.
+**Scenes.** In `issues.scene`: the menu on an open issue, the menu on a closed one, the
+label picker, the edit form, the new issue form, and a close waiting on `y` with its
+command in the corner. Each new screen in `SHOWN`.
+**Tests.** The ones each Pull Requests screen has: every item that writes asks first, no
+command depends on the working directory, the menu offers only what applies, a menu that
+ran something makes the list ask again and one that was only looked at does not, and the
+cursor stays on the issue when a close takes it out of the list (rule 6).
+
+### 13d. Several issues at once
+
+**What.** With any ticked, `enter` on the count row opens a menu that acts on what is
+ticked and on show, as on Pull Requests. Each item is `gh` once for each issue, through
+`EACH`:
+
+- `Close as completed` and `Close as not planned`: `gh issue close N --reason …`
+- `Reopen`: `gh issue reopen N`
+- `Add labels…` and `Assign…`: the picker with nothing ticked, then
+  `gh issue edit N --add-label …` or `--add-assignee …`
+
+The menu is offered where the viewer can triage (`viewerPermission` of `TRIAGE` or more).
+Below that the count row says why not.
+
+**Requests.** None new. **Writes.** Five lines in `CONFIRMED`, each `each: gh issue …`.
+**Scene.** In `issues.scene`, the bulk menu with three ticked.
+**Tests.** A bulk action touches only what is ticked and on show, and what `/` hides is
+not acted on.
+
+### 13e. The writes, run once against GitHub
+
+**Why.** The stand-in refuses nothing, and none of these commands has run from this app.
+
+**What.** In a repository made to be thrown away, as item 4's was: each command in 13c's
+table and 13d's list, once, with what gh printed and how it exited with no terminal. And
+the refusals the app should word well: closing a closed issue, pinning a fourth, a label
+that is not there, a duplicate of a number that is not an issue. What GitHub answered goes
+into the stand-in where it differs, into this section, and into `CLAUDE.md` with the date.
+
+Run by a person, or by an agent with the owner's yes for that run. Never by CI.
+
+**Done when** each command has an answer from GitHub written here and the repository is
+gone.
+
+### Left out, on purpose
+
+Transferring an issue; changing a parent, sub-issues or what blocks what, which are shown
+and not edited; projects; reactions; templates and forms; and the conversation. Issues in
+item 8's tab follow item 8.
+
 ## Not specified yet
 
 Each needs its requests, writes and scenes written here, as above, before it is built. A
-build that reaches one of these stops and says so.
+build that reaches one of these stops and says so. Item 13 is specified, above.
 
 10. **Merge settings.** In a repository's Settings tab: the allowed methods, auto-merge,
     delete branch on merge, and "always suggest updating pull request branches", which
@@ -252,8 +533,6 @@ build that reaches one of these stops and says so.
     hung network the merge screen's spinner turns for good.
 12. **The message of a squash or a merge commit.** Show the message GitHub will write, and
     let the subject and the body be edited: `--subject` and `--body`.
-13. **Issues.** A repository tab shaped like Pull Requests: filters, list, pane, menu
-    (close, reopen, comment, label, assign). Then issues in item 8's tab.
 14. **Notifications.** At the user level: unread, by reason, with done, mute and open. See
     gh-news.
 15. **Security and quality.** Dependabot, code scanning and secret scanning alerts, and code
