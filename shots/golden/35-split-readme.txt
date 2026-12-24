@@ -36,5 +36,5 @@
 
 
 
-
   hjkl navigate · ctrl-d/u page · line 1 of 29 · / filter
+  - back · ctrl-c quit

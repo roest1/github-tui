@@ -36,5 +36,5 @@
                                                     │✅ 1 passed   ❌ 1 failed
                                                     │
                                                     │
-                                                    │
   enter jobs & steps · o browser · r refresh · b just fix/beam-drift · e rerun · x cancel · L whole log · hjkl navigate · / filter
+  < collapse · - back · ctrl-c quit

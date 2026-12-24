@@ -418,9 +418,11 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   *Only what is pressed is a key.* A notice, an error and `any other key cancels` are
   `keys::note`, so that beside a waited-on `y` the `y` alone stands out.
 
-  *Few words.* tui-core puts its own keys after the screen's and leaves out those that do
-  not fit on the last line, `- back` among them. `Told` says `hjkl navigate` for `Host`'s
-  sentence about `k` and the tabs, for the same reason.
+  *tui-core's own keys wrap* (`app::FooterKeys::Wrap`, in `main`). It cuts them unasked where
+  they do not fit on the last line, which took `- back` off the wider screens.
+
+  *Few words*, because a second line is a row the list loses. `Told` says `hjkl navigate` for
+  `Host`'s sentence about `k` and the tabs, for the same reason.
 
 - **A pull request is one read, and the merge screen and the menu both draw it.**
   `pull::Reader` asks GraphQL once for what github.com's merge box shows, with the

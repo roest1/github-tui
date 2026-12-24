@@ -36,5 +36,5 @@
                           │
                           │
                           │
-                          │
   enter its menu · o browser · r refresh · space tick · a tick all · h filters · hjkl navigate
+  / filter · < collapse · - back · ctrl-c quit

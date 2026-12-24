@@ -34,7 +34,7 @@
 
 
 
-
   enter its menu · f fetch · r refresh
   ● here  ○ local copy  ⭐ default  🔒 protected  behind │
   ahead vs default · hjkl navigate · / filter · - back
+  ctrl-c quit

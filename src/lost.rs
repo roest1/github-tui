@@ -131,8 +131,7 @@ impl Screen for Told {
         let mut keys = self.inner.footer_items()?;
         // `Host` ends with a sentence about `k` and the tabs. Beside items the
         // framework says that as it does in every other region, and the room is
-        // needed: its own keys, `- back` among them, are left out of a line
-        // they do not fit on.
+        // needed: what does not fit on the line takes a row from the list.
         if keys.last().is_some_and(|item| item.key == "k") {
             keys.pop();
             keys.push(key("hjkl", "navigate"));
