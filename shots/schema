@@ -6,35 +6,49 @@ invented account. Nothing says those answers have the shape GitHub's do: a field
 wrong there, or a string where GitHub sends a number, and every check passes on a screen
 that fails against the real thing.
 
-GitHub publishes its REST API as an OpenAPI description (github/rest-api-description,
-MIT). For every REST request in `shots/golden/*.calls` and `shots/crawl.calls`, which is
-every request the scenes make and every one a key can cause, this checks three things:
+The requests are the ones in `shots/golden/*.calls` and `shots/crawl.calls`: every one the
+scenes make and every one a key can cause. GitHub publishes its REST API as an OpenAPI
+description (github/rest-api-description, MIT), and for a REST request this checks that:
 
 - the path is one GitHub documents;
 - every query parameter the app sends is one that endpoint takes;
 - every field the stand-in answers with is in GitHub's answer, with its type.
 
-It does not ask for the fields GitHub marks required: the stand-in sends what the app
-reads and no more. `gh pr list`, `gh secret list` and the one GraphQL query are not REST
-and are not checked here.
+It publishes its GraphQL schema with its docs (github/docs), and for an `api graphql`
+request this checks that:
 
-    shots/schema                    check, fetching the description if it is not cached
-    shots/schema --spec FILE        check against a description already on disk
+- every field the query selects is on its type, and every argument on its field, with a
+  value of the argument's type and none that GitHub requires left out;
+- the variables sent are the ones the query declares, with their types;
+- every field the stand-in answers with is one the query selected, with its type.
 
-The description is pinned by commit, so the check does not change under a pull request.
-Move PIN to take a newer one. Both pinned files are kept in
-`${XDG_CACHE_HOME:-~/.cache}/github-tui/`, named by their pin.
+A request with `--json` is gh's own, and no schema describes what it answers. The request
+names the fields, so the stand-in has to answer with those and no others.
+
+Named fragments, directives and mutations are refused rather than passed over unread: no
+query here uses one. `... on Type{}` is read.
+
+Neither schema's half asks for a field the stand-in leaves out: it sends what the app
+reads and no more.
+
+    shots/schema                    check, fetching what is not cached
+    shots/schema --spec FILE        check REST against a description already on disk
+    shots/schema --graphql FILE     check GraphQL against a schema already on disk
+
+Both are pinned by commit, so the check does not change under a pull request. Move a pin
+to take a newer one. The files are kept in `${XDG_CACHE_HOME:-~/.cache}/github-tui/`,
+named by their pin.
 """
 import json, os, pathlib, re, subprocess, sys, tempfile, urllib.parse, urllib.request
+from typing import NamedTuple
 
 PIN = "4cc45d4f2cba0e63c0ac7c129334339ca8fa31d2"  # 2026-12-08
 URL = f"https://raw.githubusercontent.com/github/rest-api-description/{PIN}/descriptions/api.github.com/api.github.com.json"
-# GitHub's GraphQL schema, as its docs publish it (github/docs). Nothing here reads it yet:
-# docs/roadmap.md item 5 does, and is built in a sandbox that cannot fetch, so every run
-# that can fetch keeps it where that build will find it.
+# GitHub's GraphQL schema, as its docs publish it (github/docs).
 GRAPHQL_PIN = "e1895d327f61625f8496b8039512870047d62cc4"  # 2026-12-07
 GRAPHQL_URL = f"https://raw.githubusercontent.com/github/docs/{GRAPHQL_PIN}/src/graphql/data/fpt/schema.docs.graphql"
 HERE = pathlib.Path(__file__).resolve().parent
+DATE_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)")
 
 
 def kept(name, url):
@@ -50,22 +64,22 @@ def kept(name, url):
     return at
 
 
-def spec(argv):
-    if "--spec" in argv:
-        return json.loads(pathlib.Path(argv[argv.index("--spec") + 1]).read_text())
-    kept(f"graphql-{GRAPHQL_PIN}.graphql", GRAPHQL_URL)
-    return json.loads(kept(f"rest-api-{PIN}.json", URL).read_text())
+def described(argv, flag, name, url):
+    """What GitHub says of one of its APIs: the file `flag` names, or the pinned one."""
+    at = pathlib.Path(argv[argv.index(flag) + 1]) if flag in argv else kept(name, url)
+    return at.read_text()
+
+
+def calls():
+    """Every `gh` command the scenes and the crawl send, once each, as it was stored."""
+    files = [*(HERE / "golden").glob("*.calls"), HERE / "crawl.calls"]
+    return sorted({line for calls in files for line in calls.read_text().splitlines()})
 
 
 def asked():
-    """Every REST request the scenes make: `api -i [flags] PATH`, once each."""
-    out = set()
-    for calls in sorted((HERE / "golden").glob("*.calls")) + [HERE / "crawl.calls"]:
-        for line in calls.read_text().splitlines():
-            words = line.split()
-            if words[:2] == ["api", "-i"] and not words[-1].startswith("https://"):
-                out.add(words[-1])
-    return sorted(out)
+    """Every REST request among them: `api -i [flags] PATH`, once each."""
+    words = [line.split() for line in calls()]
+    return sorted({w[-1] for w in words if w[:2] == ["api", "-i"] and not w[-1].startswith("https://")})
 
 
 class Checker:
@@ -126,7 +140,7 @@ class Checker:
         if "enum" in schema and value not in schema["enum"]:
             out.append(f"{at} is {json.dumps(value)}, and GitHub's is one of {json.dumps(schema['enum'])[:120]}")
         if schema.get("format") == "date-time" and isinstance(value, str):
-            if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)", value):
+            if not DATE_TIME.fullmatch(value):
                 out.append(f"{at} is {value!r}, and GitHub's is a date-time")
         if isinstance(value, dict):
             known = self.fields(schema)
@@ -170,23 +184,476 @@ class Checker:
         return more
 
 
+class Unread(Exception):
+    """GraphQL this file has no reading for, so it cannot say whether it is right."""
+
+
+class Variable(NamedTuple):
+    name: str
+
+
+class Word(NamedTuple):
+    """An enum's value, which GraphQL writes without quotes. A string is a `str`."""
+
+    name: str
+
+
+class Field(NamedTuple):
+    key: str  # what the answer calls it: its alias, or its name
+    name: str
+    args: dict
+    inner: list | None  # what is selected of it, or None for a field with nothing inside
+
+
+class On(NamedTuple):
+    """`... on Type{}`: fields selected only where the object is that type."""
+
+    type: str | None
+    inner: list
+
+
+class Query(NamedTuple):
+    variables: dict  # name: (type, whether it may be left out)
+    inner: list
+    unused: list
+
+
+class Reader:
+    """GraphQL, word by word: GitHub's schema and the app's queries are the same language.
+
+    A type is kept as it is written, `[IssueState!]!`: the `!` says never null, and the
+    brackets say a list.
+    """
+
+    WORD = re.compile(
+        r'[\s,]+|(\.\.\.|[!$():=@\[\]{}|&]|[_a-z]\w*|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|"(?:[^"\\]|\\.)*")',
+        re.ASCII | re.IGNORECASE)
+
+    def __init__(self, text):
+        self.words, self.at, at = [], 0, 0
+        while at < len(text):
+            found = self.WORD.match(text, at)
+            if not found:
+                raise Unread(f"`{text[at:at + 20]}` is not GraphQL this check reads")
+            if found[1]:
+                self.words.append(found[1])
+            at = found.end()
+        self.words.append("")  # the end, which is no word
+
+    def next(self):
+        return self.words[self.at]
+
+    def lost(self, wanted):
+        before = " ".join(self.words[max(0, self.at - 4):self.at])
+        return Unread(f"{wanted} was expected after `{before}`, and there is `{self.next()}`")
+
+    def has(self, word):
+        """Whether `word` is next, and past it if so."""
+        found = self.next() == word
+        self.at += found
+        return found
+
+    def take(self, word):
+        if not self.has(word):
+            raise self.lost(f"`{word}`")
+
+    def name(self):
+        if not re.match(r"[_A-Za-z]", self.next()):
+            raise self.lost("a name")
+        self.at += 1
+        return self.words[self.at - 1]
+
+    def type(self):
+        if self.has("["):
+            out = f"[{self.type()}]"
+            self.take("]")
+        else:
+            out = self.name()
+        return out + "!" if self.has("!") else out
+
+    def value(self):
+        if self.has("$"):
+            return Variable(self.name())
+        if self.has("["):
+            out = []
+            while not self.has("]"):
+                out.append(self.value())
+            return out
+        if self.has("{"):
+            return self.named("}")
+        if re.match(r'["\d-]', self.next()):
+            self.at += 1
+            return json.loads(self.words[self.at - 1])
+        name = self.name()
+        return {"true": True, "false": False, "null": None}.get(name, Word(name))
+
+    def named(self, close):
+        """`name: value` up to `close`: a field's arguments, or an object's fields."""
+        out = {}
+        while not self.has(close):
+            name = self.name()
+            self.take(":")
+            out[name] = self.value()
+        return out
+
+    def declared(self, close, mark=None):
+        """`name: Type = default` up to `close`, as name: (type, whether it may be left out)."""
+        out = {}
+        while not self.has(close):
+            if mark:
+                self.take(mark)
+            name = self.name()
+            self.take(":")
+            kind = self.type()
+            default = self.value() if self.has("=") else None
+            out[name] = (kind, default is not None or not kind.endswith("!"))
+            if not mark:
+                self.directives()
+        return out
+
+    def directives(self):
+        """Past the schema's `@docsCategory(…)` and the like, which say nothing a query can break."""
+        while self.has("@"):
+            self.name()
+            if self.has("("):
+                self.named(")")
+
+    def selection(self):
+        out = []
+        self.take("{")
+        while not self.has("}"):
+            if self.has("..."):
+                if self.next() not in ("on", "{", "@"):
+                    raise Unread(f"`...{self.next()}` is a named fragment, which this check does not read: "
+                                 "write its fields out, inside `... on Type{}` where they need one")
+                kind = self.name() if self.has("on") else None
+                self.undirected()
+                out.append(On(kind, self.selection()))
+                continue
+            key = name = self.name()
+            if self.has(":"):
+                name = self.name()
+            args = self.named(")") if self.has("(") else {}
+            self.undirected()
+            out.append(Field(key, name, args, self.selection() if self.next() == "{" else None))
+        if not out:
+            raise Unread("`{}` selects nothing")
+        return out
+
+    def undirected(self):
+        if self.next() == "@":
+            raise Unread(f"`@{self.words[self.at + 1]}` is a directive, which this check does not read")
+
+
+def operation(text):
+    """The one query in `text`."""
+    read = Reader(text)
+    variables = {}
+    if read.has("query"):
+        if read.next() not in ("(", "{", "@"):
+            read.name()
+        if read.has("("):
+            variables = read.declared(")", mark="$")
+        read.undirected()
+    elif read.next() != "{":
+        raise Unread(f"`{read.next()}` starts no query, and this check reads nothing else")
+    inner = read.selection()
+    if read.next():
+        raise Unread(f"`{read.next()}` comes after the query, and this check reads one query and no named fragments")
+    uses = [name for mark, name in zip(read.words, read.words[1:]) if mark == "$"]
+    return Query(variables, inner, [name for name in variables if uses.count(name) < 2])
+
+
+def passed(line):
+    """The fields a stored `api graphql` line sends, as `gh` reads them, and the command's words.
+
+    The line is the words joined by spaces, so a field is read up to the next `-f` or `-F`.
+    """
+    other, *said = re.split(r" -([fF]) (?=\w+(?:\[\])?=)", line.removeprefix("api graphql"))
+    if other:
+        raise Unread(f"`{other.strip()}` is not a part of `gh api graphql` this check reads")
+    sent, args = {}, ["api", "graphql"]
+    for flag, field in zip(said[::2], said[1::2]):
+        args += [f"-{flag}", field]
+        name, value = field.split("=", 1)
+        # `-F` sends these as what they are, and `-f` sends every value as text.
+        if flag == "F" and re.fullmatch(r"true|false|null|-?\d+", value):
+            value = json.loads(value)
+        if name.endswith("[]"):
+            sent.setdefault(name[:-2], []).append(value)
+        else:
+            sent[name] = value
+    return sent, args
+
+
+class Schema:
+    """GitHub's GraphQL schema, and what a query or an answer has that is not in it."""
+
+    # How a scalar comes in JSON. The ones not here are GitHub's own, and text.
+    SCALARS = {"Int": int, "Float": (int, float), "Boolean": bool, "ID": (str, int), "CustomPropertyValue": (str, list)}
+
+    def __init__(self, text):
+        self.fields = {}  # object or interface: {field: (type, its arguments as `declared` has them)}
+        self.inputs = {}  # input object: its fields, as `declared` has them
+        self.enums = {}  # enum: its values
+        self.members = {}  # interface or union: the objects that are one
+        self.scalars = {"Int", "Float", "String", "Boolean", "ID"}
+        read = Reader(re.sub(r'""".*?(?<!\\)"""', "", text, flags=re.DOTALL))
+        while read.next():
+            kind = read.name()
+            if kind == "directive":
+                self.skip_directive(read)
+                continue
+            name = read.name()
+            ancestors = []
+            if read.has("implements"):
+                ancestors = self.either(read, "&")
+            read.directives()
+            if kind == "scalar":
+                self.scalars.add(name)
+            elif kind == "union":
+                read.take("=")
+                self.members[name] = set(self.either(read, "|"))
+            elif kind == "enum":
+                read.take("{")
+                self.enums[name] = set()
+                while not read.has("}"):
+                    self.enums[name].add(read.name())
+                    read.directives()
+            elif kind == "input":
+                read.take("{")
+                self.inputs[name] = read.declared("}")
+            elif kind in ("type", "interface"):
+                read.take("{")
+                self.fields[name] = {}
+                while not read.has("}"):
+                    field = read.name()
+                    takes = read.declared(")") if read.has("(") else {}
+                    read.take(":")
+                    self.fields[name][field] = (read.type(), takes)
+                    read.directives()
+                # An interface can implement another, and is not itself what an object is.
+                for ancestor in ancestors if kind == "type" else []:
+                    self.members.setdefault(ancestor, set()).add(name)
+            else:
+                raise Unread(f"`{kind} {name}` is not a part of a schema this check reads")
+
+    @staticmethod
+    def either(read, mark):
+        """Names with `mark` between them, and perhaps before the first."""
+        read.has(mark)
+        out = [read.name()]
+        while read.has(mark):
+            out.append(read.name())
+        return out
+
+    def skip_directive(self, read):
+        read.take("@")
+        read.name()
+        if read.has("("):
+            read.declared(")")
+        read.take("on")
+        self.either(read, "|")
+
+    def objects(self, kind):
+        """The types an object can be where the schema says `kind`."""
+        return self.members.get(kind) or {kind}
+
+    def refused(self, query, sent):
+        """What GitHub would refuse in `query`, or in the variables `sent` with it."""
+        out = self.unselectable("Query", query.inner, query.variables, "query")
+        for name in query.unused:
+            out.append(f"${name} is declared, and the query never uses it")
+        for name in sent.keys() - query.variables.keys():
+            out.append(f"{name} is sent, and the query declares no ${name}")
+        for name, (kind, optional) in query.variables.items():
+            of = kind.strip("[]!")
+            if of not in self.enums and of not in self.inputs and of not in self.scalars:
+                out.append(f"${name} is a {of}, and GitHub takes no such type")
+            elif name in sent:
+                value = sent[name]
+                if of in self.enums:
+                    # JSON has no enums: a variable's is text, and a query's is not.
+                    value = [Word(v) for v in value] if isinstance(value, list) else Word(value)
+                out += self.unfit(value, kind, {}, f"${name}")
+            elif not optional:
+                out.append(f"${name} is required, and is not sent")
+        return out
+
+    def unselectable(self, owner, inner, variables, at):
+        """What `inner` selects of the type `owner` that is not there to select."""
+        out, seen = [], {}
+        for one in inner:
+            if isinstance(one, On):
+                kind = one.type or owner
+                if kind not in self.fields and kind not in self.members:
+                    out.append(f"{at} has `... on {kind}`, and GitHub has no such type")
+                elif not self.objects(kind) & self.objects(owner):
+                    out.append(f"{at} has `... on {kind}`, and GitHub's {owner} is never one")
+                else:
+                    out += self.unselectable(kind, one.inner, variables, at)
+                continue
+            here = f"{at}.{one.key}"
+            if seen.setdefault(one.key, (one.name, one.args)) != (one.name, one.args):
+                out.append(f"{here} is selected twice and not alike: one of them needs an alias")
+            if one.name == "__typename":
+                continue
+            if one.name not in self.fields.get(owner, {}):
+                out.append(f"{here}: {one.name} is not a field of GitHub's {owner}")
+                continue
+            kind, takes = self.fields[owner][one.name]
+            out += self.ill_filled(one.args, takes, variables, here)
+            of = kind.strip("[]!")
+            leaf = of in self.enums or of in self.scalars
+            if leaf and one.inner is not None:
+                out.append(f"{here} is GitHub's {of}, which has no fields to select")
+            elif not leaf and one.inner is None:
+                out.append(f"{here} is GitHub's {of}, and the query selects none of its fields")
+            elif not leaf:
+                out += self.unselectable(of, one.inner, variables, here)
+        return out
+
+    def ill_filled(self, given, takes, variables, at):
+        """What is wrong with `given`, for a field's arguments or an input object's fields."""
+        out = []
+        for name, value in given.items():
+            if name in takes:
+                kind, optional = takes[name]
+                # Where GitHub has a default, a variable that may be null is let through.
+                lax = isinstance(value, Variable) and optional
+                out += self.unfit(value, kind.removesuffix("!") if lax else kind, variables, f"{at}({name}:)")
+            else:
+                out.append(f"{at}({name}:) is not an argument GitHub takes there")
+        for name, (_, optional) in takes.items():
+            if name not in given and not optional:
+                out.append(f"{at}({name}:) is required, and is not there")
+        return out
+
+    def unfit(self, value, want, variables, at):
+        """Why `value`, from a query or sent as a variable, is not a `want`."""
+        if isinstance(value, Variable):
+            if value.name not in variables:
+                return [f"{at} is ${value.name}, which the query does not declare"]
+            kind, optional = variables[value.name]
+            if self.goes_in(kind if optional else kind.removesuffix("!") + "!", want):
+                return []
+            return [f"{at} is ${value.name}, a {kind}, and GitHub's is {want}"]
+        if value is None:
+            return [f"{at} is null, and GitHub's is never null"] if want.endswith("!") else []
+        want = want.removesuffix("!")
+        if want.startswith("["):
+            # One value is taken for a list of one.
+            many = value if isinstance(value, list) else [value]
+            return [said for one in many for said in self.unfit(one, want[1:-1], variables, at)]
+        if want in self.inputs:
+            if isinstance(value, dict):
+                return self.ill_filled(value, self.inputs[want], variables, at)
+        elif want in self.enums:
+            if isinstance(value, Word) and value.name in self.enums[want]:
+                return []
+        elif self.is_a(value, want):
+            return []
+        said = value.name if isinstance(value, Word) else json.dumps(value, default=lambda word: word.name)
+        return [f"{at} is {said}, and GitHub's is {self.spelled(want)}"]
+
+    def goes_in(self, kind, want):
+        """Whether a variable of the type `kind` can stand where `want` is asked for."""
+        if want.endswith("!"):
+            return kind.endswith("!") and self.goes_in(kind[:-1], want[:-1])
+        kind = kind.removesuffix("!")
+        if want.startswith("[") and kind.startswith("["):
+            return self.goes_in(kind[1:-1], want[1:-1])
+        return kind == want
+
+    def is_a(self, value, scalar):
+        # Python's True is an int, and GitHub's is not.
+        return isinstance(value, self.SCALARS.get(scalar, str)) and isinstance(value, bool) == (scalar == "Boolean")
+
+    def spelled(self, kind):
+        """A type as a problem names it: an enum with its values, as the REST half does."""
+        return f"one of {json.dumps(sorted(self.enums[kind]))[:120]}" if kind in self.enums else kind
+
+    def answered(self, body, query):
+        """What the stand-in's `body` has that the query did not ask for, or GitHub's type is not.
+
+        A selected field that is missing is not a problem.
+        """
+        out = [f"answer.{key} is not a part of GitHub's answer" for key in body.keys() - {"data"}]
+        return out + self.unasked(body.get("data"), "Query!", query.inner, "answer.data")
+
+    def unasked(self, value, want, inner, at):
+        if value is None:
+            return [f"{at} is null, and GitHub's is never null"] if want.endswith("!") else []
+        want = want.removesuffix("!")
+        if want.startswith("["):
+            if isinstance(value, list):
+                return [said for i, one in enumerate(value) for said in self.unasked(one, want[1:-1], inner, f"{at}[{i}]")]
+        elif want in self.enums:
+            if isinstance(value, str) and value in self.enums[want]:
+                return []
+        elif want in self.scalars:
+            if self.is_a(value, want) and (want != "DateTime" or DATE_TIME.fullmatch(value)):
+                return []
+        elif isinstance(value, dict):
+            kinds = self.objects(want)
+            # The object says which it is where the query asks. Where it does not, it is
+            # the one it fits best, as the REST half does for `oneOf`.
+            for one in inner:
+                if isinstance(one, Field) and one.name == "__typename" and one.key in value:
+                    if value[one.key] not in kinds:
+                        return [f"{at}.{one.key} is {json.dumps(value[one.key])}, and GitHub's is one of {json.dumps(sorted(kinds))[:120]}"]
+                    kinds = {value[one.key]}
+            return min((self.unasked_of(value, kind, inner, at) for kind in sorted(kinds)), key=len)
+        return [f"{at} is {type(value).__name__} {json.dumps(value)[:40]}, and GitHub's is {self.spelled(want)}"]
+
+    def unasked_of(self, value, kind, inner, at):
+        """`unasked` for an object that is a `kind`, which is one type and no interface."""
+        picked, out = self.picked(kind, inner), []
+        for key, one in value.items():
+            if key not in picked:
+                out.append(f"{at}.{key} is not a field the query selects")
+                continue
+            name = picked[key][0].name
+            # A field GitHub does not have was said of the query already.
+            if name in self.fields[kind]:
+                below = [each for field in picked[key] for each in field.inner or []]
+                out += self.unasked(one, self.fields[kind][name][0], below, f"{at}.{key}")
+        return out
+
+    def picked(self, kind, inner):
+        """What `inner` selects of a `kind`, by the name each has in the answer.
+
+        One name can be selected twice, in and out of a `... on`, and GitHub answers with
+        what both select of it.
+        """
+        out = {}
+        for one in inner:
+            if isinstance(one, Field):
+                out.setdefault(one.key, []).append(one)
+            elif one.type is None or kind in self.objects(one.type):
+                for key, fields in self.picked(kind, one.inner).items():
+                    out.setdefault(key, []).extend(fields)
+        return out
+
+
 # The stand-in says 404 on purpose: a repository with no README.
 ABSENT = object()
 
 
-def answer(path):
+def answer(args):
+    """What the stand-in prints for `gh ARGS`. `None` when nobody wrote an answer for it."""
     env = {**os.environ, "GITHUB_DIR": "/nonexistent"}
     env.pop("SHOTS_CALLS", None)
     with tempfile.NamedTemporaryFile() as missed:
         env["GH_MISSED"] = missed.name
-        got = subprocess.run([str(HERE / "bin/gh"), "api", "-i", path], capture_output=True, env=env)
+        got = subprocess.run([str(HERE / "bin/gh"), *args], capture_output=True, env=env)
         if got.returncode:
             return None if missed.read() else ABSENT
-    return json.loads(got.stdout.split(b"\r\n\r\n", 1)[1])
+    return got.stdout
 
 
-def main(argv):
-    check = Checker(spec(argv))
+def rest(check):
+    """Each REST request that is wrong with what is wrong about it, and how many answers were read."""
     wrong, seen = [], 0
     for request in asked():
         path, _, query = request.partition("?")
@@ -207,7 +674,7 @@ def main(argv):
             if said:
                 wrong.append((request, said))
             continue
-        body = answer(request)
+        body = answer(["api", "-i", request])
         if body is None:
             said.append("the stand-in has no answer")
         elif body is ABSENT:
@@ -215,18 +682,79 @@ def main(argv):
                 said.append("the stand-in says 404, and GitHub's answer is never that")
         else:
             seen += 1
-            said += check.problems(body, schema)
+            said += check.problems(json.loads(body.split(b"\r\n\r\n", 1)[1]), schema)
         if said:
             wrong.append((request, sorted(set(said))))
+    return wrong, seen
+
+
+def graphql(schema):
+    """The same for each `api graphql` request."""
+    wrong, seen = [], 0
+    for line in calls():
+        if not line.startswith("api graphql"):
+            continue
+        # The query is a thousand characters and the same for every repository.
+        name = line.partition(" -f query=")[0]
+        try:
+            sent, args = passed(line)
+            query = operation(sent.pop("query", ""))
+        except Unread as why:
+            wrong.append((name, [str(why)]))
+            continue
+        said = schema.refused(query, sent)
+        body = answer(args)
+        if body is None or body is ABSENT:
+            said.append("the stand-in has no answer")
+        else:
+            seen += 1
+            said += schema.answered(json.loads(body), query)
+        if said:
+            wrong.append((name, sorted(set(said))))
+    return wrong, seen
+
+
+def listed():
+    """The same for each request that names its fields with `--json`."""
+    wrong, seen = [], 0
+    for line in calls():
+        words = line.split()
+        if "--json" not in words:
+            continue
+        named = set(words[words.index("--json") + 1].split(","))
+        body = answer(words)
+        if body is None or body is ABSENT:
+            wrong.append((line, ["the stand-in has no answer"]))
+            continue
+        seen += 1
+        got = json.loads(body)
+        said = set()
+        for row in got if isinstance(got, list) else [got]:
+            said |= {f"answer.{key} is not a field the request names" for key in row.keys() - named}
+            said |= {f"answer.{key} is named in the request, and the stand-in leaves it out" for key in named - row.keys()}
+        if said:
+            wrong.append((line, sorted(said)))
+    return wrong, seen
+
+
+def main(argv):
+    done = [
+        rest(Checker(json.loads(described(argv, "--spec", f"rest-api-{PIN}.json", URL)))),
+        graphql(Schema(described(argv, "--graphql", f"graphql-{GRAPHQL_PIN}.graphql", GRAPHQL_URL))),
+        listed(),
+    ]
+    wrong = [one for half, _ in done for one in half]
     for request, said in wrong:
         print(f"{request}", file=sys.stderr)
         for line in said:
             print(f"    {line}", file=sys.stderr)
     if wrong:
         print(f"\n{len(wrong)} of the app's requests do not match GitHub's description of its API "
-              f"(github/rest-api-description at {PIN[:7]}).", file=sys.stderr)
+              f"(github/rest-api-description at {PIN[:7]}, github/docs at {GRAPHQL_PIN[:7]}).", file=sys.stderr)
         return 1
-    print(f"{seen} answers match GitHub's description of its API ({PIN[:7]})")
+    by_rest, by_graphql, by_name = (seen for _, seen in done)
+    print(f"{by_rest} answers match GitHub's description of its REST API ({PIN[:7]}), "
+          f"{by_graphql} its GraphQL schema ({GRAPHQL_PIN[:7]}), and {by_name} the fields --json names")
     return 0
 
 
