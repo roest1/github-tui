@@ -39,7 +39,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   `setup` makes the clones, and `bin/gh` is a stand-in that answers from an invented account:
   pictures go in public pull requests, so none may come from a real one. It answers nothing
   that writes. It is about one repository, `sam-dev/lighthouse`; every other one exists and
-  is empty, which is how the crawl gets the empty shape of each screen. A screen that asks for something new needs its answer added there; `shots/run`
+  is empty, which is how the crawl gets the empty shape of each screen, but for the one
+  pull request with conflicts, in `sam-dev/tide-clock`. A screen that asks for something new needs its answer added there; `shots/run`
   lists what was asked for and not answered, and fails.
 - `shots/delta/` — what a real `delta` drew, played back by `shots/bin/delta` and by the
   tests. That file says when and how to record them again.
@@ -435,8 +436,45 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   *The bypass is offered on `BEHIND` too.* GitHub says that, not `BLOCKED`, for a
   pull request that is behind and has no review either.
 
+  *The bypass is offered to an admin, or where `viewerCanMergeAsAdmin` says so*
+  (`Answer::offers_bypass`), never on that field alone: it was false for the owner of this
+  repository, on pull requests only a missing review held, with the admin role on the
+  ruleset's bypass list (measured 2026-12-23). REST's `current_user_can_bypass`, on each
+  ruleset, had it right, and is a request for each.
+
   *The menu is made again when the pull request changed under it* (`PrMenu::sync`):
   `Mark ready` stayed on offer for one just marked ready.
+
+- **The merge screen sends no merge GitHub has said it will refuse.** `enter` armed
+  `gh pr merge` on a draft and on a conflict, and the `y` bought a refusal. `Standing::plain`
+  is what GitHub would do, beside the words for why, so the row and the pane cannot
+  disagree. What has to stay true:
+
+  *`UNKNOWN` arms nothing and refuses nothing.* The row says GitHub is working it out. It
+  takes no row or tick away for good either: the cursor and a ticked bypass are there again
+  when the answer is.
+
+  *A state this does not know is sent.* GitHub's answer to the merge says more than a guess.
+
+  *The cursor starts on the row that brings the merge closer* (`Merge::start`), and goes with
+  each new answer until somebody moves it. From then on it stays on that row by name, wherever
+  the row goes (`Merge::place`), and `start` is asked again only once GitHub has taken the
+  row away. On `BLOCKED` that is never `Update branch`: the branch would be blocked after it.
+
+  *A `y` is for the command that was shown.* A new answer withdraws the question unless the
+  same row would ask the very same command, commit and all. That is why this `focus` does
+  nothing for the row the cursor is on, where `Menu`'s clears: the app says a moved row's new
+  number back through it.
+
+  *A refusal is all of what gh said, wrapped.* gh's first line is why, and the next two name
+  the flags that would work. `Req::Do` keeps every line; a place with room for one takes
+  `gh::headline`.
+
+  *`Checkout to resolve` names no files*, because no GitHub API does (checked 2026-12-23 in
+  the two descriptions `shots/schema` pins). GraphQL has `mergeable: CONFLICTING` and
+  `mergeStateStatus: DIRTY`; a changed file, there and in REST, says how it changed against
+  the base and not whether it conflicts; and `POST /repos/{owner}/{repo}/merges` answers 409
+  with a message, and would merge if it could. git names them, in the clone.
 
 - **Every environment change sends the WHOLE environment.** `PUT
   /repos/{owner}/{repo}/environments/{name}` is "create or update", and the

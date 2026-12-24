@@ -6,7 +6,8 @@ request shows an invented account, and so the same screen comes out the same
 twice. Times are relative to now, because the screens say "3 hours ago".
 
 It is about one repository, sam-dev/lighthouse. Every other one exists and is
-empty, which is the shape a new repository has.
+empty, which is the shape a new repository has, but for one pull request in
+sam-dev/tide-clock (`conflicted`).
 
 Anything not answered here is a 404 and a line in $GH_MISSED, which fails the
 run: a screen that asks for something new needs its answer added. Nothing that
@@ -19,6 +20,7 @@ the app, so the same text comes out on every run.
 import base64, datetime, hashlib, json, os, re, struct, subprocess, sys, zlib
 
 ME, REPO = "sam-dev", "sam-dev/lighthouse"
+TIDE = "sam-dev/tide-clock"
 HOME = {"id": 1}
 CLONE = os.path.join(os.environ.get("GITHUB_DIR") or os.path.expanduser("~/github"), "public/lighthouse")
 
@@ -35,7 +37,7 @@ def ago(days=0, hours=0, minutes=0, seconds=0):
 
 
 def sha(ref):
-    r = subprocess.run(["git", "-C", CLONE, "rev-parse", "refs/remotes/origin/" + ref],
+    r = subprocess.run(["git", "-C", CLONE, "rev-parse", "-q", "--verify", "refs/remotes/origin/" + ref],
                        capture_output=True, text=True)
     return r.stdout.strip() or hashlib.sha1(ref.encode()).hexdigest()
 
@@ -76,16 +78,29 @@ def prs():
     ]
 
 
+def conflicted():
+    """The pull request that conflicts with its base. In a repository of its own because
+    one more in lighthouse's list is a changed picture of every screen that draws the list."""
+    p = pr(31, "Count the tide in minutes, not hours", "jo-park", "fix/tide-minutes", 30, "APPROVED", ["SUCCESS", "SUCCESS"], 27, 14, ["bug"])
+    return {**p, "url": f"https://github.com/{TIDE}/pull/31"}
+
+
+def open_prs(repo):
+    return {REPO: prs, TIDE: lambda: [conflicted()]}.get(repo, list)()
+
+
 # What stands between each pull request and merging, so that every shape the
 # merge box has is on some screen: ready, behind with a review missing, blocked
-# by a failed check and a requested change, a draft, and one set to merge by
-# itself. number: merge state, behind, ahead, reviews, auto-merge
+# by a failed check and a requested change, a draft, one set to merge by
+# itself, and one with conflicts. number: merge state, behind, ahead, reviews,
+# auto-merge
 STANDING = {
     214: ("CLEAN", 0, 2, [("APPROVED", "mika-ito")], None),
     213: ("BEHIND", 3, 5, [], None),
     211: ("BLOCKED", 0, 1, [("CHANGES_REQUESTED", ME)], None),
     208: ("DRAFT", 12, 9, [], None),
     203: ("BLOCKED", 1, 1, [], {"mergeMethod": "MERGE", "enabledBy": {"login": "github-actions"}}),
+    31: ("DIRTY", 4, 2, [("APPROVED", "mika-ito")], None),
 }
 
 BODY = """Updates `{branch}` for the harbor controller.
@@ -99,9 +114,9 @@ The keeper on duty reads this at night, on the small screen by the stairs.
 """
 
 
-def pull(num):
+def pull(repo, num):
     """The answer to `pull::QUERY`: one pull request and the repository's merge settings."""
-    p = next((x for x in prs() if x["number"] == num), None)
+    p = next((x for x in open_prs(repo) if x["number"] == num), None)
     if not p:
         return None
     state, behind, ahead, reviews, auto = STANDING[num]
@@ -116,7 +131,8 @@ def pull(num):
         "viewerCanAdminister": True,
         "pullRequest": {
             "number": num, "title": p["title"], "body": BODY.format(branch=p["headRefName"]),
-            "state": "OPEN", "isDraft": p["isDraft"], "mergeable": "MERGEABLE", "mergeStateStatus": state,
+            "state": "OPEN", "isDraft": p["isDraft"], "mergeable": "CONFLICTING" if state == "DIRTY" else "MERGEABLE",
+            "mergeStateStatus": state,
             "reviewDecision": p["reviewDecision"], "createdAt": p["createdAt"],
             "additions": p["additions"], "deletions": p["deletions"], "changedFiles": 3,
             "author": {"login": p["author"]["login"]},
@@ -124,6 +140,7 @@ def pull(num):
             "viewerCanUpdateBranch": behind > 0,
             "viewerCanEnableAutoMerge": blocked and not auto,
             "viewerCanDisableAutoMerge": bool(auto),
+            "viewerCanMergeAsAdmin": False,  # what GitHub says to an owner too: see Answer::offers_bypass
             "autoMergeRequest": auto,
             "latestOpinionatedReviews": {"nodes": [{"state": s, "author": {"login": who}} for s, who in reviews]},
             "baseRef": {
@@ -136,6 +153,20 @@ def pull(num):
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {
                 "totalCount": len(checks), "nodes": checks}}}}]},
         }}}}
+
+
+def rest_pull(repo, num):
+    """The same pull request as REST has it, which is what the edit form reads."""
+    p = next((x for x in open_prs(repo) if x["number"] == num), None)
+    if not p:
+        return None
+    ms = {214: "clean", 213: "behind", 211: "blocked", 208: "draft", 203: "clean", 31: "dirty"}.get(num, "clean")
+    return {"number": p["number"], "title": p["title"],
+            "body": f"Updates {p['headRefName']} for the harbor controller.\n\n- Tested on bench hardware\n- Keeps lamp and horn timings deterministic",
+            "state": "open", "draft": p["isDraft"],
+            "merged": False, "mergeable": ms != "dirty", "mergeable_state": ms,
+            "head": {"ref": p["headRefName"], "sha": p["headRefOid"]},
+            "base": {"ref": p["baseRefName"]}}
 
 
 RUNS = [  # id, workflow, title, branch, status, conclusion, minutes ago, seconds long
@@ -466,6 +497,8 @@ def api(path):
                 "allow_squash_merge": True, "allow_rebase_merge": True,
                 "delete_branch_on_merge": True,
                 "permissions": {"admin": True, "push": True, "pull": True}}
+    if m := re.match(r"repos/([^/]+/[^/]+)/pulls/(\d+)$", path):
+        return rest_pull(m[1], int(m[2]))
     if m := re.match(r"repos/[^/]+/[^/?]+/?(.*)", path) if not path.startswith(f"repos/{REPO}/") else None:
         return bare(m[1]) if m[1] else {"id": 2, "default_branch": "main", "allow_merge_commit": True,
                                         "allow_squash_merge": True, "allow_rebase_merge": True,
@@ -479,18 +512,6 @@ def api(path):
     if tail.startswith("pulls?"):
         return [{"number": p["number"], "draft": p["isDraft"], "head": {"ref": p["headRefName"], "repo": HOME},
                  "base": {"ref": "main", "repo": HOME}} for p in prs()]
-    if m := re.match(r"pulls/(\d+)$", tail):
-        num = int(m[1])
-        p = next((x for x in prs() if x["number"] == num), None)
-        if not p:
-            return None
-        ms = {214: "clean", 213: "behind", 211: "blocked", 208: "draft", 203: "clean"}.get(num, "clean")
-        return {"number": p["number"], "title": p["title"],
-                "body": f"Updates {p['headRefName']} for the harbor controller.\n\n- Tested on bench hardware\n- Keeps lamp and horn timings deterministic",
-                "state": "open", "draft": p["isDraft"],
-                "merged": False, "mergeable": True, "mergeable_state": ms,
-                "head": {"ref": p["headRefName"], "sha": p["headRefOid"]},
-                "base": {"ref": p["baseRefName"]}}
     if tail.startswith("actions/runs?"):
         return runs(tail)
     if m := re.match(r"actions/runs/(\d+)/jobs", tail):
@@ -522,9 +543,10 @@ def api(path):
 def main(args):
     if args[:3] == ["config", "get", "user"]:
         return ME.encode()
-    here = named(args) in (None, REPO)
+    repo = named(args) or REPO
+    here = repo == REPO
     if args[:2] == ["pr", "list"]:
-        return json.dumps(prs() if here and "open" in args else []).encode()
+        return json.dumps(open_prs(repo) if "open" in args else []).encode()
     if args[:2] == ["pr", "diff"]:
         if "--name-only" in args:
             return b"src/tide.rs\nsrc/harbor.rs\ntests/tide_tables.rs\n"
@@ -559,7 +581,7 @@ def main(args):
         names = ["DEPLOY_KEY", "LAMP_TOKEN"] if "--env" in args else ["CARGO_TOKEN", "HARBOR_API_KEY", "SLACK_WEBHOOK"]
         return json.dumps([{"name": n, "updatedAt": ago(days=11 * i + 3)} for i, n in enumerate(names)]).encode()
     if args[:2] == ["api", "graphql"] and (number := [a[7:] for a in args if a.startswith("number=")]):
-        got = pull(int(number[0])) if here else None
+        got = pull(repo, int(number[0]))
         return json.dumps(got).encode() if got else None
     if args[:2] == ["api", "graphql"] and "query=query(" in " ".join(args):
         return json.dumps(ABOUT if here else BARE).encode()

@@ -655,7 +655,7 @@ impl Actions {
                     self.sent.push(asked);
                     continue;
                 }
-                Some(Got::Failed(e)) => e,
+                Some(Got::Failed(e)) => gh::headline(&e).to_string(),
                 Some(Got::Denied(d)) => denied(&d),
                 Some(_) => match asked.what {
                     Confirm::Cancel => format!("cancel requested for #{}", asked.number),
