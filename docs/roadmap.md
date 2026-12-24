@@ -322,10 +322,10 @@ the tab is first shown, one for each state first chosen, one for `r`, and one af
 command lands (rule 5). One issue: one each time its menu opens, one after each command it
 runs. The picker's: one, and one for `r` on a picker.
 
-### 13a. The filters and the ticks, shared
+### 13a. The filters and the ticks, shared (done)
 
-**What.** `prs.rs`'s sidebar and ticks move to a module both tabs use: `Control` and its
-rows, the walk from a sidebar row to a control and an option, the ticked set kept by
+**What.** `prs.rs`'s sidebar and ticks are in `src/filters.rs`, for both tabs: `Control` and
+its rows, the walk from a sidebar row to a control and an option, the ticked set kept by
 number with what `/` has left of it, the count row that is always there, and `EACH`.
 Issues would otherwise be a copy of a thousand lines that then drift apart.
 

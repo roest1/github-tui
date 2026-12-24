@@ -3,21 +3,9 @@
 //! The first `Split::Sidebar` screen, and the one the mock in `GITHUB_TUI.md`
 //! is drawn for. The layout is the inverse of every other screen here -- the
 //! left column holds CONTROLS and the content is on the right -- which is why
-//! the sidebar needed to be a navigable region rather than a width.
-//!
-//! ## Every control is a dropdown, and that is deliberate
-//!
-//! The mock draws the state toggles, the sort order and the search in a header
-//! strip above the list, and the five user/label filters down the side. They
-//! are all the same thing: a named thing you open, pick from, and close. So
-//! they are all rows in the sidebar, one control per row, and `enter` on a row
-//! means exactly one thing.
-//!
-//! The alternative was a header row holding four controls side by side, which
-//! needs column-wise focus inside a row -- a second navigation axis, and the
-//! one thing the directional model is built to avoid. Riley's note that the
-//! sidebar dropdowns and the main-pane dropdowns are the same kind of thing is
-//! what made this the obvious shape.
+//! the sidebar needed to be a navigable region rather than a width. How the
+//! sidebar and the ticks work is in `filters`, and what they do to pull
+//! requests is here.
 //!
 //! ## Selection and bulk actions
 //!
@@ -26,11 +14,6 @@
 //! anything ticked `enter` on it opens a menu whose items act on the set. So
 //! bulk actions need no extra region and no extra keys: they are the same
 //! `Menu` every other screen uses.
-//!
-//! That row is ALWAYS there, ticked or not. It used to appear with the first
-//! tick and go with the last, which moved every pull request down or up a row
-//! under a cursor that stayed where it was -- so the second `space` landed on
-//! a different pull request from the first.
 //!
 //! ## What is filtered where
 //!
@@ -43,29 +26,19 @@
 //! than fetched: the people who have pull requests here are the people worth
 //! filtering by, and it saves two endpoints.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Deserialize;
 use tui_core::{nav::Action, Flow, Pane, Row, Screen, Split, Tick};
 
+use crate::filters::{each, Control, Pressed, Sidebar, Ticks};
 use crate::gh::{Fetcher, Got, Req};
 use crate::menu::{Act, Item, Menu, Writes};
 use crate::paint::{idx, BOLD, DIM, OFF};
 use crate::pull::Reader;
 use crate::root::PrJump;
 use crate::time;
-
-/// Run the command that follows once for each number in the first argument,
-/// with the number appended, and fail if any of them did.
-///
-/// `gh pr close`, `reopen` and `edit` take exactly ONE pull request: handed
-/// two they refuse both and change nothing. A menu item is one command, so
-/// the loop has to be inside it. The numbers arrive as an
-/// argument and so does whatever was typed into a field, which is why this
-/// must never contain `{}` -- `Menu` fills that in wherever it finds it.
-const EACH: &str = r#"s=0; for n in $0; do "$@" "$n" || s=1; done; exit $s"#;
 
 /// How many `gh pr list` is asked for.
 const LISTED: usize = 50;
@@ -278,89 +251,6 @@ impl Pr {
     }
 }
 
-/// One control in the sidebar.
-enum Control {
-    /// Exactly one of these. Picking collapses, because the question is
-    /// answered.
-    Pick {
-        name: &'static str,
-        options: Vec<String>,
-        chosen: usize,
-    },
-    /// Any number. Picking leaves it open, because you are usually choosing
-    /// more than one -- which is the interaction the design doc specifies.
-    Many {
-        name: &'static str,
-        options: Vec<String>,
-        on: Vec<bool>,
-    },
-    /// Not a filter: a thing to do.
-    Action { name: &'static str },
-}
-
-impl Control {
-    fn name(&self) -> &str {
-        match self {
-            Control::Pick { name, .. } | Control::Many { name, .. } | Control::Action { name } => {
-                name
-            }
-        }
-    }
-
-    fn len(&self) -> usize {
-        match self {
-            Control::Pick { options, .. } | Control::Many { options, .. } => options.len(),
-            Control::Action { .. } => 0,
-        }
-    }
-
-    /// What the collapsed row says it is set to.
-    fn summary(&self) -> String {
-        match self {
-            Control::Pick {
-                options, chosen, ..
-            } => options.get(*chosen).cloned().unwrap_or_default(),
-            Control::Many { options, on, .. } => {
-                let n = on.iter().filter(|x| **x).count();
-                match n {
-                    0 => "any".into(),
-                    1 => options
-                        .iter()
-                        .zip(on)
-                        .find(|(_, x)| **x)
-                        .map(|(o, _)| o.clone())
-                        .unwrap_or_default(),
-                    // The count rather than the names: five logins do not fit
-                    // and the pane is not here to hold them.
-                    n => format!("{n} of {}", options.len()),
-                }
-            }
-            // Its name says it all, and the column is as wide as its widest
-            // row: whatever this says, the list beside it pays for.
-            Control::Action { .. } => String::new(),
-        }
-    }
-
-    fn picked(&self) -> Vec<&str> {
-        match self {
-            Control::Many { options, on, .. } => options
-                .iter()
-                .zip(on)
-                .filter(|(_, x)| **x)
-                .map(|(o, _)| o.as_str())
-                .collect(),
-            _ => Vec::new(),
-        }
-    }
-}
-
-/// Which sidebar control, and which option within it.
-enum SideAt {
-    Head(usize),
-    Option(usize, usize),
-    Nothing,
-}
-
 /// Which main row.
 enum At {
     Bulk,
@@ -385,17 +275,9 @@ pub struct Prs {
     prs: Vec<Pr>,
     /// Indices into `prs`, after the sidebar's filters and the sort.
     shown: Vec<usize>,
-    /// Ticked pull request NUMBERS, so a refresh cannot silently move the
-    /// selection onto different rows.
-    ///
-    /// Only numbers still in `prs`: `sync` drops the rest. A filter can hide
-    /// a ticked one without unticking it, so what a bulk action touches is
-    /// `picked()`, never this.
-    ticked: BTreeSet<u64>,
-    /// The numbers `/` has left of `shown`, when it has something to look for.
-    left: Option<BTreeSet<u64>>,
-    controls: Vec<Control>,
-    open: Vec<bool>,
+    /// Only numbers still in `prs`: `sync` drops the rest.
+    ticks: Ticks,
+    side: Sidebar,
     epoch_seen: u64,
     error: Option<String>,
     /// `r` was pressed and nothing has landed since. Said in the footer,
@@ -409,9 +291,6 @@ pub struct Prs {
     /// two equal, and nothing is asked again for it.
     writes: Writes,
     wrote_seen: u64,
-    /// The sidebar row to put the cursor on after a dropdown closes from one
-    /// of its own options. Set for the one `Flow::Retarget` that needs it.
-    side_land: Option<usize>,
     /// Shared hook for jumping directly to a specific PR from `Branches`.
     pr_jump: PrJump,
     /// The jump the list was asked again for, because it did not have it.
@@ -422,47 +301,17 @@ pub struct Prs {
 
 impl Prs {
     pub fn open(repo: &str, me: &str, dir: &Path, fetch: Arc<Fetcher>) -> Self {
-        let controls = vec![
-            Control::Pick {
-                name: "state",
-                options: vec![
-                    "open".into(),
-                    "closed".into(),
-                    "merged".into(),
-                    "all".into(),
-                ],
-                chosen: 0,
-            },
-            Control::Pick {
-                name: "sort",
-                options: vec!["newest".into(), "oldest".into(), "recently updated".into()],
-                chosen: 0,
-            },
-            Control::Many {
-                name: "created by",
-                options: Vec::new(),
-                on: Vec::new(),
-            },
-            Control::Many {
-                name: "assigned to",
-                options: Vec::new(),
-                on: Vec::new(),
-            },
-            Control::Many {
-                name: "involves",
-                options: Vec::new(),
-                on: Vec::new(),
-            },
-            Control::Many {
-                name: "labels",
-                options: Vec::new(),
-                on: Vec::new(),
-            },
+        let side = Sidebar::new(vec![
+            Control::pick("state", &["open", "closed", "merged", "all"]),
+            Control::pick("sort", &["newest", "oldest", "recently updated"]),
+            Control::many("created by"),
+            Control::many("assigned to"),
+            Control::many("involves"),
+            Control::many("labels"),
             Control::Action {
                 name: "new pull request",
             },
-        ];
-        let open = vec![false; controls.len()];
+        ]);
         let me_ = Self {
             repo: repo.to_string(),
             dir: dir.to_path_buf(),
@@ -470,10 +319,8 @@ impl Prs {
             me: me.to_string(),
             prs: Vec::new(),
             shown: Vec::new(),
-            ticked: BTreeSet::new(),
-            left: None,
-            controls,
-            open,
+            ticks: Ticks::default(),
+            side,
             epoch_seen: 0,
             error: None,
             refreshing: false,
@@ -481,7 +328,6 @@ impl Prs {
             stale: false,
             writes: Writes::default(),
             wrote_seen: 0,
-            side_land: None,
             pr_jump: PrJump::default(),
             jump_asked: None,
             status: String::new(),
@@ -515,13 +361,7 @@ impl Prs {
         if !self.shown.iter().any(|&i| self.prs[i].number == target)
             && self.prs.iter().any(|p| p.number == target)
         {
-            for ctl in &mut self.controls {
-                if let Control::Many { on, .. } = ctl {
-                    for flag in on.iter_mut() {
-                        *flag = false;
-                    }
-                }
-            }
+            self.side.clear();
             self.apply();
         }
         if let Some(pos) = self
@@ -539,11 +379,9 @@ impl Prs {
             return false;
         }
         if self.state() != "open" {
-            if let Control::Pick { chosen, .. } = &mut self.controls[STATE] {
-                *chosen = 0;
-            }
+            self.side.choose(STATE, 0);
             self.prs.clear();
-            self.ticked.clear();
+            self.ticks.clear();
             self.ask();
             return self.sync();
         }
@@ -564,12 +402,7 @@ impl Prs {
     }
 
     fn state(&self) -> &str {
-        match &self.controls[STATE] {
-            Control::Pick {
-                options, chosen, ..
-            } => options[*chosen].as_str(),
-            _ => "open",
-        }
+        self.side.value(STATE)
     }
 
     fn req(&self) -> Req {
@@ -607,12 +440,8 @@ impl Prs {
                 Ok(prs) => {
                     self.prs = prs;
                     self.error = None;
-                    // A tick is for a pull request that is listed. One that
-                    // was merged or closed since is no longer here to be
-                    // seen, and a tick nobody can see would still have been
-                    // sent to the next bulk action.
                     let prs = &self.prs;
-                    self.ticked.retain(|n| prs.iter().any(|p| p.number == *n));
+                    self.ticks.keep(|n| prs.iter().any(|p| p.number == n));
                     self.learn_options();
                 }
                 Err(e) => self.error = Some(format!("unreadable pull request list: {e}")),
@@ -659,27 +488,16 @@ impl Prs {
             (INVOLVES, users),
             (LABELS, labels),
         ] {
-            // Selections are kept by NAME across a refresh: the option list
-            // can grow, and re-indexing a Vec<bool> would silently move a
-            // tick onto someone else.
-            let was: Vec<String> = self.controls[i]
-                .picked()
-                .into_iter()
-                .map(String::from)
-                .collect();
-            if let Control::Many { options, on, .. } = &mut self.controls[i] {
-                *on = opts.iter().map(|o| was.contains(o)).collect();
-                *options = opts;
-            }
+            self.side.learn(i, opts);
         }
     }
 
     /// Re-derive `shown` from the controls and the sort.
     fn apply(&mut self) {
-        let created = self.controls[CREATED].picked();
-        let assigned = self.controls[ASSIGNED].picked();
-        let involves = self.controls[INVOLVES].picked();
-        let labels = self.controls[LABELS].picked();
+        let created = self.side.controls[CREATED].picked();
+        let assigned = self.side.controls[ASSIGNED].picked();
+        let involves = self.side.controls[INVOLVES].picked();
+        let labels = self.side.controls[LABELS].picked();
         let mut keep: Vec<usize> = (0..self.prs.len())
             .filter(|&i| {
                 let pr = &self.prs[i];
@@ -695,11 +513,7 @@ impl Prs {
                 ok_created && ok_assigned && ok_involves && ok_labels
             })
             .collect();
-        let sort = match &self.controls[SORT] {
-            Control::Pick { chosen, .. } => *chosen,
-            _ => 0,
-        };
-        match sort {
+        match self.side.chosen(SORT) {
             1 => keep.sort_by_key(|&i| self.prs[i].number),
             2 => keep.sort_by_key(|&i| std::cmp::Reverse(self.prs[i].touched())),
             // Newest first, which is what `gh pr list` already gives -- sorted
@@ -709,47 +523,6 @@ impl Prs {
         self.shown = keep;
     }
 
-    /// The sidebar row a control's own heading is on.
-    fn head_row(&self, control: usize) -> usize {
-        (0..control)
-            .map(|c| {
-                1 + if self.open[c] {
-                    self.controls[c].len()
-                } else {
-                    0
-                }
-            })
-            .sum()
-    }
-
-    /// Close a dropdown from one of its options, and take the cursor to its
-    /// heading. Every row below a closing dropdown moves up, so a cursor left
-    /// at the same number was on some other control.
-    fn close_from_inside(&mut self, control: usize) -> Flow {
-        self.open[control] = false;
-        self.side_land = Some(self.head_row(control));
-        Flow::Retarget
-    }
-
-    fn side_at(&self, sel: usize) -> SideAt {
-        let mut row = 0;
-        for (c, ctl) in self.controls.iter().enumerate() {
-            if sel == row {
-                return SideAt::Head(c);
-            }
-            row += 1;
-            if self.open[c] {
-                for o in 0..ctl.len() {
-                    if sel == row {
-                        return SideAt::Option(c, o);
-                    }
-                    row += 1;
-                }
-            }
-        }
-        SideAt::Nothing
-    }
-
     /// True when the pull requests themselves are drawn, under the row that
     /// counts the ticks -- rather than the one row that says why not, when
     /// the list failed, is empty, or is filtered away.
@@ -757,22 +530,14 @@ impl Prs {
         self.error.is_none() && !self.shown.is_empty() && self.seeking().is_none()
     }
 
-    /// The ticked pull requests a bulk action would touch: the ones on show,
-    /// in the order they are shown.
-    ///
-    /// Not `ticked` itself. A sidebar filter hides a ticked pull request
-    /// without unticking it, and "close all" must mean all of what the row
-    /// above the list counted, not that plus some nobody can see.
-    fn picked(&self) -> Vec<u64> {
-        self.on_show().filter(|n| self.ticked.contains(n)).collect()
+    /// The numbers the sidebar's filters left, in the order they are shown.
+    fn numbers(&self) -> Vec<u64> {
+        self.shown.iter().map(|&i| self.prs[i].number).collect()
     }
 
-    /// The pull requests that can be seen: past the sidebar, and past `/`.
-    fn on_show(&self) -> impl Iterator<Item = u64> + '_ {
-        self.shown
-            .iter()
-            .map(|&i| self.prs[i].number)
-            .filter(|n| self.left.as_ref().is_none_or(|left| left.contains(n)))
+    /// The ticked pull requests a bulk action would touch.
+    fn picked(&self) -> Vec<u64> {
+        self.ticks.picked(&self.numbers())
     }
 
     fn at(&self, sel: usize) -> At {
@@ -1233,20 +998,10 @@ impl Prs {
     fn bulk_menu(&self) -> Menu {
         let picked = self.picked();
         let count = picked.len();
-        let nums = picked
-            .iter()
-            .map(|n| n.to_string())
-            .collect::<Vec<_>>()
-            .join(" ");
         let repo = self.repo.as_str();
         // One command per item, and gh takes one pull request per command, so
-        // each item is the loop in `EACH` around the gh call. The numbers are
-        // one argument and the call is the rest, with the number last.
-        let each = |cmd: &[&str]| {
-            let mut v = vec!["sh".to_string(), "-c".into(), EACH.into(), nums.clone()];
-            v.extend(cmd.iter().map(|s| s.to_string()));
-            v
-        };
+        // each item is a loop around the gh call.
+        let each = |cmd: &[&str]| each(&picked, cmd);
         let once = [
             "Runs gh once for each ticked pull request,",
             "because it takes one number at a time.",
@@ -1339,47 +1094,7 @@ impl Screen for Prs {
     }
 
     fn sidebar(&mut self) -> Vec<Row> {
-        let mut rows = Vec::new();
-        for (c, ctl) in self.controls.iter().enumerate() {
-            let mut head = Row::leaf(ctl.name());
-            if ctl.len() > 0 {
-                head.group = true;
-                head.expanded = self.open[c];
-            }
-            rows.push(match ctl {
-                Control::Action { .. } => head,
-                _ => head.detail(ctl.summary()),
-            });
-            if !self.open[c] {
-                continue;
-            }
-            match ctl {
-                Control::Pick {
-                    options, chosen, ..
-                } => {
-                    for (o, opt) in options.iter().enumerate() {
-                        let mut r = Row::leaf(opt);
-                        r.depth = 1;
-                        if o == *chosen {
-                            r = r.badged("\u{25cf}", idx::GRN);
-                        }
-                        rows.push(r);
-                    }
-                }
-                Control::Many { options, on, .. } => {
-                    for (o, opt) in options.iter().enumerate() {
-                        let mut r = Row::leaf(opt);
-                        r.depth = 1;
-                        if on[o] {
-                            r = r.badged("\u{2713}", idx::GRN);
-                        }
-                        rows.push(r);
-                    }
-                }
-                Control::Action { .. } => {}
-            }
-        }
-        rows
+        self.side.rows()
     }
 
     fn rows(&mut self) -> Vec<Row> {
@@ -1405,49 +1120,14 @@ impl Screen for Prs {
         if self.shown.is_empty() {
             return instead(Row::leaf("no pull request matches these filters"));
         }
-        let mut rows = Vec::new();
-        // The counting row, drawn whether or not anything is ticked so that
-        // ticking never moves a pull request to a different row. With nothing
-        // ticked it is a line of text the cursor passes over.
-        //
-        // A `group` in both states, and never open, because that is the one
-        // kind of row `/` always keeps: one that came and went with what was
-        // typed would shift the rows under the cursor all over again.
-        let picked = self.picked().len();
-        let hidden = self.ticked.len() - picked;
-        let mut head = Row::leaf(format!(
-            "{} {picked} of {} ticked",
-            if picked > 0 { "\u{25a3}" } else { "\u{25a1}" },
-            self.on_show().count()
-        ));
-        head.group = true;
-        head.selectable = picked > 0;
-        let mut says = if picked > 0 {
-            "enter for what to do with them".to_string()
-        } else {
-            "space ticks one \u{b7} a ticks all".to_string()
-        };
-        // A filter can hide a ticked pull request. It stays ticked and no
-        // bulk action touches it, and both of those are worth one clause.
-        if hidden > 0 {
-            says.push_str(&format!(" \u{b7} {hidden} more hidden by the filters"));
-        }
-        // Everything here narrows the ones that were asked for, so an older
-        // one is not found and nothing else would say why.
-        if self.prs.len() >= LISTED {
-            says.push_str(&format!(" \u{b7} only the newest {LISTED}"));
-        }
-        rows.push(head.detail(says));
+        let cut = (self.prs.len() >= LISTED).then(|| format!("only the newest {LISTED}"));
+        let mut rows = vec![self.ticks.row(&self.numbers(), cut.as_deref())];
         for &i in &self.shown {
             let pr = &self.prs[i];
             let (review, rc) = pr.review();
-            let box_ = if self.ticked.contains(&pr.number) {
-                "\u{25a3}"
-            } else {
-                "\u{25a1}"
-            };
             let mut r = Row::leaf(format!(
-                "{box_} {DIM}#{}{OFF} {}",
+                "{} {DIM}#{}{OFF} {}",
+                self.ticks.mark(pr.number),
                 pr.number,
                 pr.title.replace(['\t', '\n'], " ")
             ))
@@ -1469,9 +1149,6 @@ impl Screen for Prs {
         rows
     }
 
-    /// `a` ticked all fifty over a list `/` had narrowed to one, and the menu
-    /// behind it would have closed them. So what `/` hides is hidden from the
-    /// count, from `a` and from a bulk action, as what the sidebar hides is.
     fn narrowed(&mut self, left: Option<&[usize]>) -> bool {
         let left = left.map(|rows| {
             rows.iter()
@@ -1481,9 +1158,7 @@ impl Screen for Prs {
                 })
                 .collect()
         });
-        let moved = left != self.left;
-        self.left = left;
-        moved
+        self.ticks.narrow(left)
     }
 
     /// Never drawn: `Split::Sidebar` has no pane, by the mock's design.
@@ -1492,86 +1167,35 @@ impl Screen for Prs {
     }
 
     fn initial_side_sel(&self) -> Option<usize> {
-        self.side_land
+        self.side.land()
     }
 
     fn on_sidebar(&mut self, action: Action, sel: usize) -> Flow {
-        // Wherever the last closing dropdown sent the cursor, it has been.
-        self.side_land = None;
-        match (action, self.side_at(sel)) {
-            // `l` opens a closed control, and CROSSES to the list once there
-            // is nothing left to open -- the edge rule, applied to a column
-            // where every row is a dropdown. Without the second half `l` just
-            // toggled dropdowns forever and the list was unreachable from
-            // here, which is the opposite of navigating freely.
-            //
-            // Opening is ALL `l` does. It shared an arm with `enter`, so on
-            // the action row it ran `gh pr create` -- a key for moving right
-            // that started a pull request.
-            (Action::Open, SideAt::Head(c)) if !self.open[c] && self.controls[c].len() > 0 => {
-                self.open[c] = true;
-                Flow::Dirty
-            }
-            (Action::Open, _) => Flow::Continue,
-            (Action::Activate, SideAt::Head(c)) => {
-                // The action row. `gh pr create` prompts for the title and
-                // body itself, which is why this needs no field. The list is
-                // re-asked afterwards, since there may be one more in it.
-                if let Control::Action { .. } = self.controls[c] {
-                    return self.create();
-                }
-                // A dropdown with nothing in it has nothing to open.
-                if self.controls[c].len() == 0 {
-                    return Flow::Continue;
-                }
-                self.open[c] = !self.open[c];
-                Flow::Dirty
-            }
-            (Action::Close, SideAt::Head(c)) => {
-                self.open[c] = false;
-                Flow::Dirty
-            }
-            // `h` on an option closes the control it belongs to, leaving the
-            // cursor on its row. The design doc describes left-then-enter to
-            // get the same place; one key is the same end state and matches
-            // what `h` already means on a step row.
-            (Action::Close, SideAt::Option(c, _)) => self.close_from_inside(c),
-            (Action::Activate, SideAt::Option(c, o)) => {
-                let refetch = c == STATE;
-                if refetch {
-                    // Asked for by hand, over a jump that is still looking.
-                    self.pr_jump.clear_target();
-                    self.jump_asked = None;
-                }
-                let mut flow = Flow::Dirty;
-                match &mut self.controls[c] {
-                    Control::Pick { chosen, .. } => {
-                        *chosen = o;
-                        // Answered, so it closes.
-                        flow = self.close_from_inside(c);
-                    }
-                    Control::Many { on, .. } => on[o] = !on[o],
-                    Control::Action { .. } => {}
-                }
-                if refetch {
-                    // Only `state` changes which pull requests EXIST.
-                    self.prs.clear();
-                    self.ticked.clear();
-                    // The error was about the state being left. Kept, it
-                    // drew "could not list" over a list still on its way.
-                    self.error = None;
-                    self.ask();
-                    // And read what is already there. `ask` does nothing for
-                    // a state fetched a moment ago, so nothing arrives to
-                    // wake `tick`, and going back to `open` sat on "nothing
-                    // in this state" with the answer in hand.
-                    self.sync();
-                } else {
-                    self.apply();
-                }
+        match self.side.on_action(action, sel) {
+            Pressed::Flow(flow) => flow,
+            Pressed::Run => self.create(),
+            Pressed::Set(STATE, flow) => {
+                // Asked for by hand, over a jump that is still looking.
+                self.pr_jump.clear_target();
+                self.jump_asked = None;
+                // Only `state` changes which pull requests EXIST.
+                self.prs.clear();
+                self.ticks.clear();
+                // The error was about the state being left. Kept, it
+                // drew "could not list" over a list still on its way.
+                self.error = None;
+                self.ask();
+                // And read what is already there. `ask` does nothing for
+                // a state fetched a moment ago, so nothing arrives to
+                // wake `tick`, and going back to `open` sat on "nothing
+                // in this state" with the answer in hand.
+                self.sync();
                 flow
             }
-            _ => Flow::Continue,
+            Pressed::Set(_, flow) => {
+                self.apply();
+                flow
+            }
         }
     }
 
@@ -1580,30 +1204,18 @@ impl Screen for Prs {
             // Space ticks, the same key that toggles a section in `dots` --
             // and deliberately not enter, which opens.
             (Action::Key(' '), At::Pr(i)) => {
-                let n = self.prs[i].number;
-                if !self.ticked.remove(&n) {
-                    self.ticked.insert(n);
-                }
+                self.ticks.toggle(self.prs[i].number);
                 Flow::Dirty
             }
             // On the counting row the box is the whole set, so `space`
-            // empties it -- hidden ticks included, or "none ticked" would
-            // leave some armed behind a filter.
+            // empties it.
             (Action::Key(' '), At::Bulk) => {
-                self.ticked.clear();
+                self.ticks.clear();
                 self.off_the_count()
             }
-            // Everything on show, or nothing at all once everything on show
-            // already is. Compared as SETS: a filter can leave as many ticks
-            // hidden as there are rows showing, and counting them called that
-            // "all ticked" and cleared instead.
             (Action::Key('a'), _) if self.listed() => {
-                let shown: BTreeSet<u64> = self.on_show().collect();
-                if shown.is_subset(&self.ticked) {
-                    self.ticked.clear();
-                } else {
-                    self.ticked.extend(shown);
-                }
+                let shown = self.numbers();
+                self.ticks.toggle_all(&shown);
                 if sel == 0 && self.picked().is_empty() {
                     return self.off_the_count();
                 }
@@ -1658,6 +1270,7 @@ impl Screen for Prs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::filters::EACH;
     use crate::menu::check;
 
     const RAW: &str = r#"[
@@ -1697,7 +1310,7 @@ mod tests {
 
     /// Open a sidebar dropdown and press enter on one of its options.
     fn pick(p: &mut Prs, control: usize, option: &str) {
-        p.open[control] = true;
+        p.side.open[control] = true;
         let row = p
             .sidebar()
             .iter()
@@ -1726,7 +1339,7 @@ mod tests {
     fn commands(p: &mut Prs) -> Vec<(String, bool, Vec<String>, Option<PathBuf>)> {
         let mut closed = p.prs[0].clone();
         closed.state = Some("CLOSED".into());
-        p.ticked = nums(p).into_iter().collect();
+        p.ticks.ticked = nums(p).into_iter().collect();
         let menus = [
             p.pr_menu(&p.prs[0]).menu,
             p.pr_menu(&p.prs[2]).menu,
@@ -1850,12 +1463,12 @@ mod tests {
     fn the_user_dropdowns_put_me_first() {
         let p = screen();
         for i in [CREATED, ASSIGNED, INVOLVES] {
-            match &p.controls[i] {
+            match &p.side.controls[i] {
                 Control::Many { options, .. } => assert_eq!(options[0], "roest1"),
                 _ => panic!("expected a multi-select"),
             }
         }
-        match &p.controls[LABELS] {
+        match &p.side.controls[LABELS] {
             Control::Many { options, .. } => assert_eq!(options, &["bug", "enhancement"]),
             _ => panic!("expected a multi-select"),
         }
@@ -1869,7 +1482,7 @@ mod tests {
         assert_eq!(p.shown.len(), 3);
 
         // created by someone -> only #69
-        if let Control::Many { options, on, .. } = &mut p.controls[CREATED] {
+        if let Control::Many { options, on, .. } = &mut p.side.controls[CREATED] {
             let at = options
                 .iter()
                 .position(|o| o == "someone")
@@ -1883,10 +1496,10 @@ mod tests {
         );
 
         // and assigned to roest1 is also #69, by a different field
-        if let Control::Many { on, .. } = &mut p.controls[CREATED] {
+        if let Control::Many { on, .. } = &mut p.side.controls[CREATED] {
             on.iter_mut().for_each(|x| *x = false);
         }
-        if let Control::Many { options, on, .. } = &mut p.controls[ASSIGNED] {
+        if let Control::Many { options, on, .. } = &mut p.side.controls[ASSIGNED] {
             let at = options.iter().position(|o| o == "roest1").expect("me");
             on[at] = true;
         }
@@ -1902,7 +1515,7 @@ mod tests {
     #[test]
     fn involves_catches_both_ends() {
         let mut p = screen();
-        if let Control::Many { options, on, .. } = &mut p.controls[INVOLVES] {
+        if let Control::Many { options, on, .. } = &mut p.side.controls[INVOLVES] {
             let at = options.iter().position(|o| o == "roest1").expect("me");
             on[at] = true;
         }
@@ -1916,36 +1529,23 @@ mod tests {
         let mut p = screen();
         let nums = |p: &Prs| p.shown.iter().map(|&i| p.prs[i].number).collect::<Vec<_>>();
         assert_eq!(nums(&p), vec![70, 69, 68], "newest first");
-        if let Control::Pick { chosen, .. } = &mut p.controls[SORT] {
+        if let Control::Pick { chosen, .. } = &mut p.side.controls[SORT] {
             *chosen = 1;
         }
         p.apply();
         assert_eq!(nums(&p), vec![68, 69, 70], "oldest first");
-        if let Control::Pick { chosen, .. } = &mut p.controls[SORT] {
+        if let Control::Pick { chosen, .. } = &mut p.side.controls[SORT] {
             *chosen = 2;
         }
         p.apply();
         assert_eq!(nums(&p), vec![69, 70, 68], "recently updated");
     }
 
-    /// The invariant every tree screen here carries, for BOTH regions.
+    /// The invariant every tree screen here carries. `filters` has the same for
+    /// the sidebar.
     #[test]
-    fn both_walks_match_their_rows() {
+    fn the_walk_matches_its_rows() {
         let mut p = screen();
-        p.open = vec![true; p.controls.len()];
-        let side = p.sidebar();
-        for (i, row) in side.iter().enumerate() {
-            match p.side_at(i) {
-                SideAt::Head(c) => assert_eq!(row.label, p.controls[c].name()),
-                SideAt::Option(c, o) => match &p.controls[c] {
-                    Control::Pick { options, .. } | Control::Many { options, .. } => {
-                        assert_eq!(row.label, options[o])
-                    }
-                    Control::Action { .. } => panic!("an action has no options"),
-                },
-                SideAt::Nothing => panic!("sidebar row {i} ({}) resolves to nothing", row.label),
-            }
-        }
         // The list in every shape it has. A row that is not a pull request
         // and not the count of ticks must walk to nothing, so no key can act
         // on a pull request that row is standing in front of.
@@ -1992,7 +1592,7 @@ mod tests {
         // A refresh that failed: the old list is still held, and one row is
         // drawn in place of all of it.
         p.error = Some("HTTP 502".into());
-        assert!(!p.prs.is_empty() && !p.ticked.is_empty());
+        assert!(!p.prs.is_empty() && !p.ticks.ticked.is_empty());
         agree(&mut p, "failed", 2);
         for key in [
             Action::Activate,
@@ -2008,7 +1608,7 @@ mod tests {
             }
         }
         assert_eq!(
-            p.ticked.len(),
+            p.ticks.ticked.len(),
             1,
             "a key changed the ticks behind the error row"
         );
@@ -2056,7 +1656,7 @@ mod tests {
         for row in 1..=3 {
             let n = under(&p, row);
             assert!(matches!(p.on_action(Action::Key(' '), row), Flow::Dirty));
-            assert!(p.ticked.contains(&n));
+            assert!(p.ticks.ticked.contains(&n));
             assert_eq!(under(&p, row), n, "ticking #{n} moved it off row {row}");
             assert_eq!(p.rows().len(), 4);
             assert!(matches!(p.at(0), At::Bulk));
@@ -2064,7 +1664,7 @@ mod tests {
             // And the same key, on the same row, takes it back.
             p.on_action(Action::Key(' '), row);
             assert!(
-                p.ticked.is_empty(),
+                p.ticks.ticked.is_empty(),
                 "the second space ticked something else"
             );
             assert_eq!(under(&p, row), n, "unticking #{n} moved it off row {row}");
@@ -2088,14 +1688,14 @@ mod tests {
         p.focus(0);
         assert!(p.footer().contains("space unticks"), "{}", p.footer());
         assert!(matches!(p.on_action(Action::Key(' '), 0), Flow::Retarget));
-        assert!(p.ticked.is_empty());
+        assert!(p.ticks.ticked.is_empty());
         assert_eq!(p.initial_sel(), 1);
         assert!(matches!(p.at(p.initial_sel()), At::Pr(_)));
 
         // `a` from the count, when it empties the set, moves the same way.
         p.on_action(Action::Key('a'), 1);
         assert!(matches!(p.on_action(Action::Key('a'), 0), Flow::Retarget));
-        assert!(p.ticked.is_empty());
+        assert!(p.ticks.ticked.is_empty());
         assert_eq!(p.initial_sel(), 1);
     }
 
@@ -2108,7 +1708,7 @@ mod tests {
         pick(&mut p, STATE, "all");
         assert_eq!(nums(&p), vec![70, 69, 68]);
         p.on_action(Action::Key('a'), 1);
-        assert_eq!(p.ticked.len(), 3);
+        assert_eq!(p.ticks.ticked.len(), 3);
 
         // The same list comes back without #70.
         let mut fewer: Vec<serde_json::Value> = serde_json::from_str(RAW).expect("parses");
@@ -2117,7 +1717,7 @@ mod tests {
         p.sync();
         assert_eq!(nums(&p), vec![69, 68]);
         assert_eq!(
-            p.ticked.iter().copied().collect::<Vec<_>>(),
+            p.ticks.ticked.iter().copied().collect::<Vec<_>>(),
             vec![68, 69],
             "a tick was kept for a pull request that is gone"
         );
@@ -2132,7 +1732,7 @@ mod tests {
         p.on_action(Action::Key('a'), 1);
         pick(&mut p, CREATED, "someone");
         assert_eq!(nums(&p), vec![69]);
-        assert_eq!(p.ticked.len(), 3, "a filter unticked something");
+        assert_eq!(p.ticks.ticked.len(), 3, "a filter unticked something");
 
         let head = p.rows().remove(0);
         assert!(head.label.contains("1 of 1 ticked"), "{}", head.label);
@@ -2227,70 +1827,22 @@ mod tests {
         assert!(says(&mut p).contains("only the newest 50"));
     }
 
-    /// `a` asks whether everything on show is ticked, not whether as many
-    /// are ticked as are on show -- those differ as soon as a filter hides a
-    /// tick.
-    #[test]
-    fn a_compares_what_is_ticked_with_what_is_shown() {
-        let mut p = screen();
-        p.on_action(Action::Key(' '), 3); // #68
-        pick(&mut p, CREATED, "someone");
-        assert_eq!(nums(&p), vec![69]);
-        // One ticked, one shown, and they are not the same one.
-        p.on_action(Action::Key('a'), 1);
-        assert!(p.ticked.contains(&69), "a cleared instead of ticking #69");
-        // Now everything on show is ticked, so `a` clears -- all of it,
-        // rather than leave a tick armed behind the filter.
-        p.on_action(Action::Key('a'), 1);
-        assert!(p.ticked.is_empty());
-    }
-
     /// Ticks are kept by NUMBER, not by position, so a refresh that reorders
     /// or shortens the list cannot move a tick onto a different pull request.
     #[test]
     fn ticks_survive_a_reorder_because_they_are_numbers() {
         let mut p = screen();
         p.on_action(Action::Key(' '), 1); // #70
-        assert!(p.ticked.contains(&70));
-        if let Control::Pick { chosen, .. } = &mut p.controls[SORT] {
+        assert!(p.ticks.ticked.contains(&70));
+        if let Control::Pick { chosen, .. } = &mut p.side.controls[SORT] {
             *chosen = 1;
         }
         p.apply();
-        assert!(p.ticked.contains(&70), "the tick followed the row index");
-        assert_eq!(p.ticked.len(), 1);
-    }
-
-    /// And a selection kept by name survives the option list growing, which a
-    /// Vec<bool> indexed by position would not.
-    #[test]
-    fn a_selection_survives_a_new_option_appearing() {
-        let mut p = screen();
-        if let Control::Many { options, on, .. } = &mut p.controls[CREATED] {
-            let at = options
-                .iter()
-                .position(|o| o == "someone")
-                .expect("someone");
-            on[at] = true;
-        }
-        // A fourth pull request from a new author arrives, sorting before.
-        let mut more: Vec<Pr> = serde_json::from_str(RAW).expect("parses");
-        more[0].author = Some(Who {
-            login: "aaa".into(),
-        });
-        more[0].number = 99;
-        p.prs.push(more.remove(0));
-        p.learn_options();
-        assert_eq!(p.controls[CREATED].picked(), vec!["someone"]);
-    }
-
-    /// `a` ticks everything shown and untick-alls when everything already is.
-    #[test]
-    fn a_ticks_all_of_what_is_shown() {
-        let mut p = screen();
-        p.on_action(Action::Key('a'), 1);
-        assert_eq!(p.ticked.len(), 3);
-        p.on_action(Action::Key('a'), 1);
-        assert!(p.ticked.is_empty());
+        assert!(
+            p.ticks.ticked.contains(&70),
+            "the tick followed the row index"
+        );
+        assert_eq!(p.ticks.ticked.len(), 1);
     }
 
     /// A closed pull request cannot be approved or merged, so those items are
@@ -2390,7 +1942,6 @@ mod tests {
     /// into the field arriving as one argument that no shell has read.
     #[test]
     fn a_bulk_item_runs_gh_once_for_each_pull_request() {
-        assert!(!EACH.contains("{}"), "the menu would type into the script");
         let mut p = screen();
         p.on_action(Action::Key('a'), 1);
         let typed = "needs work; $(touch /nope) *";
@@ -2424,14 +1975,6 @@ mod tests {
             ran += 1;
         }
         assert_eq!(ran, 4, "close, reopen, label, reviewer");
-
-        // One that fails does not stop the rest, and is not forgotten by the
-        // time the last one succeeds.
-        let status = std::process::Command::new("sh")
-            .args(["-c", EACH, "1 2", "test", "2", "-eq"])
-            .status()
-            .expect("sh runs");
-        assert_eq!(status.code(), Some(1));
     }
 
     /// Convention, not luck: every row that changes a pull request or a
@@ -2505,7 +2048,7 @@ mod tests {
         assert!(placed, "checkout runs from inside the clone");
         assert_eq!(&argv[..3], ["gh", "pr", "checkout"]);
         // And the sidebar's enter opens the in-TUI `PrForm` (which marks `writes` on submit).
-        let action = p.controls.len() - 1;
+        let action = p.side.controls.len() - 1;
         assert!(matches!(
             p.on_sidebar(Action::Activate, action),
             Flow::Push(_)
@@ -2550,8 +2093,8 @@ mod tests {
     #[test]
     fn l_in_the_sidebar_only_opens() {
         let mut p = screen();
-        let action = p.controls.len() - 1;
-        assert!(matches!(p.controls[action], Control::Action { .. }));
+        let action = p.side.controls.len() - 1;
+        assert!(matches!(p.side.controls[action], Control::Action { .. }));
         assert!(
             matches!(p.on_sidebar(Action::Open, action), Flow::Continue),
             "l started a pull request"
@@ -2559,9 +2102,9 @@ mod tests {
         assert!(!p.stale);
 
         assert!(matches!(p.on_sidebar(Action::Open, SORT), Flow::Dirty));
-        assert!(p.open[SORT]);
+        assert!(p.side.open[SORT]);
         assert!(matches!(p.on_sidebar(Action::Open, SORT), Flow::Continue));
-        assert!(p.open[SORT], "l closed what it had opened");
+        assert!(p.side.open[SORT], "l closed what it had opened");
         assert!(matches!(
             p.on_sidebar(Action::Open, SORT + 1),
             Flow::Continue
@@ -2616,7 +2159,7 @@ mod tests {
         let mut p = screen();
         p.on_action(Action::Key('a'), 1);
         // The sort control keeps everything.
-        p.open[SORT] = true;
+        p.side.open[SORT] = true;
         let sort_row = p
             .sidebar()
             .iter()
@@ -2624,10 +2167,10 @@ mod tests {
             .expect("oldest");
         p.on_sidebar(Action::Activate, sort_row);
         assert_eq!(p.prs.len(), 3, "sorting refetched");
-        assert_eq!(p.ticked.len(), 3, "sorting dropped the ticks");
+        assert_eq!(p.ticks.ticked.len(), 3, "sorting dropped the ticks");
 
         // The state control does not.
-        p.open[STATE] = true;
+        p.side.open[STATE] = true;
         let state_row = p
             .sidebar()
             .iter()
@@ -2636,34 +2179,9 @@ mod tests {
         p.on_sidebar(Action::Activate, state_row);
         assert!(p.prs.is_empty(), "changing state kept a stale list");
         assert!(
-            p.ticked.is_empty(),
+            p.ticks.ticked.is_empty(),
             "changing state kept ticks for gone rows"
         );
-    }
-
-    /// Picking from a single-select answers the question, so it closes;
-    /// a multi-select stays open because you are usually choosing several.
-    #[test]
-    fn a_pick_closes_and_a_multi_select_stays_open() {
-        let mut p = screen();
-        p.open[SORT] = true;
-        let row = p
-            .sidebar()
-            .iter()
-            .position(|r| r.label == "oldest")
-            .expect("oldest");
-        p.on_sidebar(Action::Activate, row);
-        assert!(!p.open[SORT], "a single-select stayed open");
-
-        p.open[CREATED] = true;
-        let row = p
-            .sidebar()
-            .iter()
-            .position(|r| r.label == "someone")
-            .expect("someone");
-        p.on_sidebar(Action::Activate, row);
-        assert!(p.open[CREATED], "a multi-select closed after one pick");
-        assert_eq!(p.controls[CREATED].picked(), vec!["someone"]);
     }
 
     /// Run the row called `label` of a pushed menu: enter, then the `y` it
