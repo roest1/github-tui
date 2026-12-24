@@ -4,21 +4,23 @@
 //! there is a Neovim that can draw it as github.com does, headings in their
 //! sizes and pictures as pictures, that takes the pane over when it is ready,
 //! a second later (`nvim`). It is given the clone's own file where that says
-//! the same thing, so a picture kept beside it can be drawn.
+//! the same thing, and otherwise GitHub's text with the clone's folder to find
+//! pictures in: one edit to a README would else take every picture out of it.
 //!
 //! The README is `/readme`, which finds it whatever it is called and wherever
 //! it is kept. It is asked for by the first pane that shows it, so a screen
 //! that is built and never looked at does not ask.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
-use tui_core::{Canvas, Tick};
+use tui_core::{nav::Action, Canvas, Tick};
 
 use crate::gh::{Fetcher, Got, Maybe, Req};
-use crate::nvim::Reader;
+use crate::nvim::{Act, Offers, Reader, Spot};
 use crate::paint::{DIM, GRY, OFF, RED};
 
 /// The widest the README is set. A longer line is hard to read, and it is
@@ -34,7 +36,22 @@ pub fn readme_req(repo: &str) -> Req {
     }
 }
 
-/// The README as GitHub keeps it.
+/// Another document of `repo`, by its path from the root.
+pub fn doc_req(repo: &str, path: &str) -> Req {
+    Req::Json {
+        path: format!("repos/{repo}/contents/{}", crate::gh::percent(path, b"/")),
+    }
+}
+
+/// Whether a file by this name is one GitHub draws as markdown.
+pub fn is_markdown(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    [".md", ".markdown", ".mdown", ".mkd"]
+        .iter()
+        .any(|e| name.ends_with(e))
+}
+
+/// The README as GitHub keeps it, or another document: the two answers are alike.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Readme {
     pub name: String,
@@ -68,10 +85,7 @@ impl Readme {
     }
 
     fn is_markdown(&self) -> bool {
-        let name = self.name.to_ascii_lowercase();
-        [".md", ".markdown", ".mdown", ".mkd"]
-            .iter()
-            .any(|e| name.ends_with(e))
+        is_markdown(&self.name)
     }
 
     fn lines(&self, cells: usize) -> Vec<String> {
@@ -87,17 +101,29 @@ impl Readme {
     /// The clone's own copy, when it says the same thing. GitHub's path is an
     /// answer, so one that would leave the clone is not followed.
     pub fn on_disk(&self, clone: &Path) -> Option<PathBuf> {
+        let file = self.place(clone)?;
+        (std::fs::read(&file).ok()? == self.text.as_bytes()).then_some(file)
+    }
+
+    /// The folder of the clone it is kept in, where there is one.
+    fn folder(&self, clone: &Path) -> Option<PathBuf> {
+        let folder = self.place(clone)?.parent()?.to_path_buf();
+        folder.is_dir().then_some(folder)
+    }
+
+    /// Where the clone would have it.
+    fn place(&self, clone: &Path) -> Option<PathBuf> {
         let inside = Path::new(&self.path)
             .components()
             .all(|c| matches!(c, Component::Normal(_)));
-        let file = clone.join(&self.path);
-        (inside && std::fs::read(&file).ok()? == self.text.as_bytes()).then_some(file)
+        inside.then(|| clone.join(&self.path))
     }
 }
 
-/// One repository's README, as a pane draws it.
+/// One repository's README, or another document of it, as a pane draws it.
 pub struct ReadmePane {
     repo: String,
+    req: Req,
     /// The clone of it on this disk, which may have the README too.
     clone: Option<PathBuf>,
     fetch: Arc<Fetcher>,
@@ -113,12 +139,26 @@ pub struct ReadmePane {
     reader_ready: bool,
     /// Whether the pane as last drawn is left to that Neovim.
     on_canvas: bool,
+    /// What the line over it says can be done.
+    offered: Offers,
+    /// Where to go in it once Neovim has it drawn.
+    spot: Option<Spot>,
 }
 
 impl ReadmePane {
     pub fn new(repo: &str, clone: Option<PathBuf>, fetch: Arc<Fetcher>) -> Self {
+        Self::of(readme_req(repo), repo, clone, fetch)
+    }
+
+    /// The document at `path` instead of the README.
+    pub fn doc(repo: &str, path: &str, clone: Option<PathBuf>, fetch: Arc<Fetcher>) -> Self {
+        Self::of(doc_req(repo, path), repo, clone, fetch)
+    }
+
+    fn of(req: Req, repo: &str, clone: Option<PathBuf>, fetch: Arc<Fetcher>) -> Self {
         Self {
             repo: repo.to_string(),
+            req,
             clone,
             fetch,
             readme: Maybe::Waiting,
@@ -128,29 +168,80 @@ impl ReadmePane {
             reader_tried: false,
             reader_ready: false,
             on_canvas: false,
+            offered: Offers::default(),
+            spot: None,
         }
     }
 
-    /// Read what has landed. A 404 is "no README" only while `readable`:
+    /// Ask for it, the first time only.
+    pub fn ask(&mut self) {
+        if !std::mem::replace(&mut self.asked, true) {
+            self.fetch.request(self.req.clone());
+        }
+    }
+
+    /// Bring `spot` into view, now or when Neovim is ready. Text stays where it
+    /// is: tui-core scrolls that, and takes no line from a screen.
+    pub fn show(&mut self, spot: Spot) {
+        self.spot = Some(spot);
+        self.go();
+    }
+
+    fn go(&mut self) {
+        if let Some(reader) = self.reader.as_mut().filter(|r| r.ready()) {
+            if let Some(spot) = self.spot.take() {
+                reader.show(spot);
+            }
+        }
+    }
+
+    /// Whether the pane as last drawn is Neovim's.
+    pub fn drawn_by_nvim(&self) -> bool {
+        self.on_canvas
+    }
+
+    /// Do what `action` does to a picture or a wide block in view: `p`, `f`, `H` or `L`.
+    /// Answers what to say, which is nothing when it was done, or `None` when the key is not
+    /// this pane's: another one, or no Neovim to do it.
+    pub fn act(&mut self, action: Action) -> Option<String> {
+        let (act, none) = match action {
+            Action::Key('p') => (Act::Play, "no video or GIF in view"),
+            Action::Key('f') => (Act::Full, "no picture in view"),
+            Action::Key('H') => (Act::Left, "nothing in view goes on sideways"),
+            Action::Key('L') => (Act::Right, "nothing in view goes on sideways"),
+            _ => return None,
+        };
+        let reader = self.reader.as_mut().filter(|_| self.on_canvas)?;
+        if !reader.offers().has(act) {
+            return Some(none.into());
+        }
+        reader.act(act);
+        Some(String::new())
+    }
+
+    /// Read what has landed, and answer whether it is something else than
+    /// before. A 404 is "no README" only while `readable`:
     /// GitHub answers the same for a repository that cannot be read.
-    pub fn sync(&mut self, readable: bool) {
-        let readme = match self.fetch.get(&readme_req(&self.repo)) {
+    pub fn sync(&mut self, readable: bool) -> bool {
+        let readme = match self.fetch.get(&self.req) {
             Some(Got::Failed(why)) if why.contains("HTTP 404") && readable => Maybe::Got(None),
             got => Maybe::of(got, |v| Readme::parse(v).map(Some)),
         };
-        if readme != self.readme {
-            self.readme = readme;
-            self.drawn = None;
-            self.reader = None;
-            self.reader_tried = false;
-            self.reader_ready = false;
-            self.on_canvas = false;
+        if readme == self.readme {
+            return false;
         }
+        self.readme = readme;
+        self.drawn = None;
+        self.reader = None;
+        self.reader_tried = false;
+        self.reader_ready = false;
+        self.on_canvas = false;
+        true
     }
 
     pub fn refresh(&self) {
         if self.asked {
-            self.fetch.refresh(readme_req(&self.repo));
+            self.fetch.refresh(self.req.clone());
         }
     }
 
@@ -163,15 +254,13 @@ impl ReadmePane {
     /// The README, under its name. Asks for it the first time. `absent` is
     /// what to say when there is none.
     pub fn draw(&mut self, cols: u16, rows: u16, absent: &[String], lines: &mut Vec<String>) {
-        if !self.asked {
-            self.asked = true;
-            self.fetch.request(readme_req(&self.repo));
-        }
+        self.ask();
         let wide = (cols as usize).saturating_sub(2);
         let name = match &self.readme {
             Maybe::Got(Some(r)) => crate::logs::plain(&r.path),
             _ => "README".into(),
         };
+        let head = lines.len();
         lines.push(format!("{GRY}{name}{OFF}"));
         lines.push(crate::paint::rule(cols));
         // The two lines above stay, and a column at the edge is left blank.
@@ -179,10 +268,14 @@ impl ReadmePane {
         if let Some(reader) = &mut self.reader {
             reader.resize(size);
         } else if !std::mem::replace(&mut self.reader_tried, true) {
-            self.reader = self.file().and_then(|f| Reader::open(f, size));
+            self.reader = self
+                .file()
+                .and_then(|(f, beside)| Reader::open(f, beside, size));
         }
         self.on_canvas = self.reader.as_ref().is_some_and(Reader::ready);
         if self.on_canvas {
+            self.offered = self.reader.as_ref().map(Reader::offers).unwrap_or_default();
+            lines[head].push_str(&hint(self.offered));
             return;
         }
         match &self.readme {
@@ -209,8 +302,9 @@ impl ReadmePane {
         }
     }
 
-    /// The README as a file for Neovim to open, if it is markdown.
-    fn file(&self) -> Option<PathBuf> {
+    /// The README as a file for Neovim to open, if it is markdown, and the
+    /// folder its pictures are in when that is another.
+    fn file(&self) -> Option<(PathBuf, Option<PathBuf>)> {
         let Maybe::Got(Some(readme)) = &self.readme else {
             return None;
         };
@@ -218,14 +312,20 @@ impl ReadmePane {
         if cfg!(test) || !readme.is_markdown() {
             return None;
         }
-        let local = self.clone.as_deref().and_then(|c| readme.on_disk(c));
+        let clone = self.clone.as_deref();
+        let local = clone.and_then(|c| readme.on_disk(c)).map(|f| (f, None));
         local.or_else(|| {
-            let name = format!("{}-readme.md", self.repo.replace('/', "-"));
-            crate::runs::temp(&name, &readme.text)
+            // Numbered: two screens can have the same document open, and the one
+            // that closes removes its file.
+            static OPENED: AtomicU32 = AtomicU32::new(0);
+            let n = OPENED.fetch_add(1, Ordering::Relaxed);
+            let name = format!("{}-{n}-readme.md", self.repo.replace('/', "-"));
+            let copy = crate::runs::temp(&name, &readme.text)?;
+            Some((copy, clone.and_then(|c| readme.folder(c))))
         })
     }
 
-    /// Open the README in the full-width in-TUI `Viewer`, or say why not.
+    /// Open the README beside the links in it (`doc`), or say why not.
     /// `absent` is said when there is no README.
     pub fn view(&self, absent: &str) -> Result<Box<dyn tui_core::Screen>, String> {
         let readme = match &self.readme {
@@ -234,10 +334,11 @@ impl ReadmePane {
             Maybe::Waiting => return Err("the README is not here yet".into()),
             Maybe::Cannot(why) => return Err(why.clone()),
         };
-        Ok(Box::new(crate::viewer::Viewer::from_lines(
-            format!("{} \u{b7} {}", self.repo, readme.name),
-            readme.lines(READING),
-            Some(format!("https://github.com/{}", self.repo)),
+        Ok(Box::new(crate::doc::Doc::readme(
+            &self.repo,
+            &readme.path,
+            self.clone.clone(),
+            Arc::clone(&self.fetch),
         )))
     }
 
@@ -266,17 +367,57 @@ impl ReadmePane {
         if !self.on_canvas && !self.reader_ready {
             if reader.ready() {
                 self.reader_ready = true;
+                self.go();
                 return Some(Tick::Changed);
             }
             return Some(Tick::Wake(STARTING));
+        }
+        if self.on_canvas {
+            if reader.offers() != self.offered {
+                return Some(Tick::Changed);
+            }
+            // The answer is read by whoever draws, after this was asked.
+            if reader.asking() {
+                return Some(Tick::Wake(STARTING));
+            }
         }
         None
     }
 }
 
+/// The keys there is something in view for, after the document's name. Here and not in the
+/// footer, which is tui-core's own while the pane has the focus.
+fn hint(offers: Offers) -> String {
+    let (full, sideways) = if offers.full() {
+        ("back", "other pictures")
+    } else {
+        ("full screen", "sideways")
+    };
+    [
+        (Act::Play, "p", "play/pause"),
+        (Act::Full, "f", full),
+        (Act::Left, "H L", sideways),
+    ]
+    .into_iter()
+    .filter(|(act, ..)| offers.has(*act))
+    .map(|(_, key, does)| format!("  {key} {DIM}{does}{OFF}"))
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Text has no picture to act on, so the keys are left for whoever else has a use.
+    #[test]
+    fn the_picture_keys_are_neovims_panes_only() {
+        let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
+        let mut pane = ReadmePane::new("sam-dev/lighthouse", None, fetch);
+        for key in ['p', 'f', 'H', 'L', 'x'] {
+            assert_eq!(pane.act(Action::Key(key)), None);
+        }
+        assert_eq!(hint(Offers::default()), "");
+    }
 
     #[test]
     fn a_readme_too_large_to_send_says_so() {
@@ -307,6 +448,13 @@ mod tests {
         );
         assert_eq!(readme("README.md", "newer").on_disk(&clone), None);
         assert_eq!(readme("../outside.md", "same").on_disk(&clone), None);
+        // The pictures are found from the clone whatever the text says.
+        assert_eq!(
+            readme("README.md", "newer").folder(&clone),
+            Some(clone.clone())
+        );
+        assert_eq!(readme("docs/README.md", "x").folder(&clone), None);
+        assert_eq!(readme("../outside.md", "same").folder(&clone), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

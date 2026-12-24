@@ -2187,6 +2187,10 @@ impl Screen for About {
 
     fn on_action(&mut self, action: Action, sel: usize) -> Flow {
         self.status.clear();
+        if let Some(said) = self.readme.act(action) {
+            self.status = said;
+            return Flow::Dirty;
+        }
         let at = self.at(sel);
         let editable = matches!(at, At::Description | At::Topics);
         match (action, at) {

@@ -823,11 +823,18 @@ fn the_crawl_confirms_the_writes_it_is_there_to_watch() {
 }
 
 /// Screens whose `o` may open a web address off github.com, and why each may.
-const OPENS_ELSEWHERE: &[(&str, &str)] = &[(
-    "Account",
-    "the profile's own links, a website and accounts elsewhere, which the \
-     signed-in user typed into their profile; only http and https (`Link::new`)",
-)];
+const OPENS_ELSEWHERE: &[(&str, &str)] = &[
+    (
+        "Account",
+        "the profile's own links, a website and accounts elsewhere, which the \
+         signed-in user typed into their profile; only http and https (`Link::new`)",
+    ),
+    (
+        "Doc",
+        "the links of a document, each with its address on its row, as on \
+         github.com; only http and https (`doc::goes`)",
+    ),
+];
 
 /// Screens that draw the same thing whether GitHub has not answered or has
 /// refused, because they ask it for nothing: what they show comes from the

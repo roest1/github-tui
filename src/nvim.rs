@@ -31,8 +31,10 @@
 //! ## What a README can do here
 //!
 //! It is a stranger's text, opened read-only with modelines off. No key is
-//! ever sent, only the six scrolls as commands, so nothing typed at the pane
-//! can reach Neovim's command line or change the file.
+//! ever sent. What the pane's keys can do is a fixed list of commands: the six scrolls,
+//! "show this line" (`SHOW`) and four things done to a picture or a wide block (`Act`). They
+//! take numbers and no text, so nothing typed at the pane can reach Neovim's command line or
+//! change the file.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -93,11 +95,18 @@ const INIT: &str = include_str!("nvim.lua");
 /// Run in Neovim once it is attached. It reports back as a notification,
 /// because the user's settings may still be loading when it arrives.
 const START: &str = r#"
+local folder = ...
 local chan = vim.api.nvim_list_uis()[1].chan
 local function say(what) vim.rpcnotify(chan, 'readme', what) end
 local function start()
   if vim.fn.has 'nvim-0.12' == 0 then return say 'absent' end
   if not pcall(require, 'scaled_markdown') then return say 'absent' end
+  -- A copy's pictures are beside the original. The name is of no file, so that nothing reads
+  -- the original's text back over the copy's. Not before now: the copy has to be loaded.
+  if folder ~= '' then
+    local name = vim.fs.basename(vim.api.nvim_buf_get_name(0))
+    pcall(vim.api.nvim_buf_set_name, 0, vim.fs.joinpath(folder, name))
+  end
   for name, value in pairs {
     laststatus = 0, showtabline = 0, cmdheight = 0, ruler = false, showmode = false,
     showcmd = false, number = false, relativenumber = false, cursorline = false,
@@ -116,6 +125,157 @@ else
   vim.api.nvim_create_autocmd('VimEnter', { once = true, callback = vim.schedule_wrap(start) })
 end
 "#;
+
+/// Go to a line, and mark the columns of it that were asked about.
+///
+/// A line already in view moves nothing; a heading (no columns) goes to the top,
+/// as it does in a browser. What the plugin draws over the text, such as a
+/// table, covers the mark, and the line is still in view.
+const SHOW: &str = r#"
+local line, from, to = ...
+-- A picture on the whole pane is a window over the document.
+if vim.api.nvim_win_get_config(0).relative ~= '' then
+  require('scaled_markdown.core.image.picture_fullscreen').close()
+  vim.o.cmdheight = 0
+end
+line = math.min(line, vim.api.nvim_buf_line_count(0))
+local marks = vim.api.nvim_create_namespace 'github-tui'
+vim.api.nvim_buf_clear_namespace(0, marks, 0, -1)
+local seen = line >= vim.fn.line 'w0' and line <= vim.fn.line 'w$'
+-- The cursor is only here to scroll. Where the settings show the source of its
+-- line, the link would turn back into brackets.
+vim.wo.concealcursor = 'nvic'
+vim.api.nvim_win_set_cursor(0, { line, from })
+if from == to then
+  vim.cmd 'normal! zt'
+else
+  if not seen then vim.cmd 'normal! zz' end
+  vim.api.nvim_buf_set_extmark(0, marks, line - 1, from, {
+    end_col = to, hl_group = 'Visual', priority = 10000, strict = false,
+  })
+end
+"#;
+
+/// Do one `Act` to what is in view, and answer what can be done now, as the bits of `Offers`.
+///
+/// Playing and the whole pane go to the first picture in view, and sideways to every wide
+/// block there: at the end of a document the second of two can never be scrolled to be the
+/// first. The other pictures are reached from the whole pane, where sideways goes along them.
+///
+/// The plugin has keys for these, but only while the cursor is on the line of the picture or
+/// block, and a user can give them others. The pane shows no cursor, so this finds the thing
+/// and calls what those keys call. That is no public interface: a version of the plugin that
+/// has moved it is an error here, which is read as nothing on offer.
+const ACT: &str = r#"
+local act = ...
+local core = 'scaled_markdown.core.'
+local player = require(core .. 'image.animation_player')
+local fullscreen = require(core .. 'image.picture_fullscreen')
+local pan = require(core .. 'image.picture_pan')
+local buf = vim.api.nvim_get_current_buf()
+local is_full = vim.api.nvim_win_get_config(0).relative ~= ''
+local top, bottom = vim.fn.line 'w0' - 1, vim.fn.line 'w$' - 1
+
+-- What was in view when a picture got the whole pane, and which of them it is.
+github_tui = github_tui or { pictures = {}, at = 1 }
+local moving
+local pictures, wide, seen = {}, {}, {}
+local function add(key)
+  if not seen[key] and pan.can_pan(buf, key) then wide[#wide + 1] = key end
+  seen[key] = true
+end
+local function row_of(p) return p.source and p.source.row or p.row end
+local placed = vim.list_extend({}, require(core .. 'render.image_placement_registry').list(buf))
+table.sort(placed, function(a, b) return row_of(a) < row_of(b) end)
+for _, p in ipairs(placed) do
+  if row_of(p) >= top and row_of(p) <= bottom then
+    if not moving and player.is_animated(p.image_id) then moving = p.image_id end
+    if p.picture then
+      pictures[#pictures + 1] = p.picture
+      add(p.picture.source.path)
+    end
+  end
+end
+-- Wide code scrolls only in a plugin from 2026-12-24 on.
+local scrolls_code, blocks = pcall(require, core .. 'window.pannable_block')
+if scrolls_code then
+  for row = top, bottom do
+    local block = blocks.find(buf, row)
+    if block then add(block.key) end
+  end
+end
+
+local by = act == 3 and -1 or act == 4 and 1 or 0
+if act == 1 and moving then
+  player.toggle(moving)
+elseif act == 2 and is_full then
+  fullscreen.close()
+  vim.o.cmdheight = 0
+elseif act == 2 and pictures[1] then
+  -- The plugin leaves the last row to the command line. With none, the document's own last
+  -- row showed there, under the picture.
+  vim.o.cmdheight = 1
+  github_tui = { pictures = pictures, at = 1 }
+  fullscreen.open(pictures[1])
+elseif by ~= 0 and is_full then
+  local at = math.max(1, math.min(github_tui.at + by, #github_tui.pictures))
+  if at ~= github_tui.at then
+    github_tui.at = at
+    fullscreen.open(github_tui.pictures[at])
+  end
+elseif by ~= 0 then
+  for _, key in ipairs(wide) do pan.step(buf, key, by) end
+end
+local sideways = is_full and #github_tui.pictures > 1 or not is_full and #wide > 0
+return (moving and 1 or 0) + (#pictures > 0 and 2 or 0) + (sideways and 4 or 0) + (is_full and 8 or 0)
+"#;
+
+/// What can be done to a picture or a wide block in view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Act {
+    /// Play or pause a video or a GIF.
+    Play = 1,
+    /// Show a picture on the whole pane, or go back to the document.
+    Full = 2,
+    /// Show more of the wide formulas, diagrams and code blocks on their left; from a
+    /// picture on the whole pane, go to the one before it.
+    Left = 3,
+    Right = 4,
+}
+
+/// Which of them there is something in view for, as `ACT` answers it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Offers(u64);
+
+impl Offers {
+    const PLAY: u64 = 1;
+    const PICTURE: u64 = 2;
+    const WIDE: u64 = 4;
+    const FULL: u64 = 8;
+
+    pub fn has(self, act: Act) -> bool {
+        let any = match act {
+            Act::Play => Self::PLAY,
+            Act::Full => Self::PICTURE | Self::FULL,
+            Act::Left | Act::Right => Self::WIDE,
+        };
+        self.0 & any != 0
+    }
+
+    /// Whether a picture has the whole pane.
+    pub fn full(self) -> bool {
+        self.0 & Self::FULL != 0
+    }
+}
+
+/// A place in the file: a line, from 1, and the bytes of it from `from` up to
+/// `to`. None of them, when the two are alike, is a heading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spot {
+    pub line: usize,
+    pub from: usize,
+    pub to: usize,
+}
 
 /// The command line that opens `file` in Neovim, for a pane or a terminal.
 fn argv(which: Setup, file: &Path) -> Option<Vec<String>> {
@@ -172,6 +332,7 @@ pub fn full_screen(file: &Path) -> Option<Vec<String>> {
 /// One README being shown.
 pub struct Reader {
     file: PathBuf,
+    beside: Option<PathBuf>,
     size: (u16, u16),
     which: Setup,
     nvim: Option<Nvim>,
@@ -179,14 +340,16 @@ pub struct Reader {
 
 impl Reader {
     /// Start drawing `file` at `size`, columns by rows. `None` where nothing
-    /// here can: the caller has its text.
-    pub fn open(file: PathBuf, size: (u16, u16)) -> Option<Self> {
+    /// here can: the caller has its text. `beside` is the folder its pictures
+    /// are looked for from, when that is not its own.
+    pub fn open(file: PathBuf, beside: Option<PathBuf>, size: (u16, u16)) -> Option<Self> {
         // A test starts no program.
         if cfg!(test) || size.0 < 20 || size.1 < 3 {
             return None;
         }
         let mut reader = Self {
             file,
+            beside,
             size,
             which: setup(),
             nvim: None,
@@ -196,7 +359,7 @@ impl Reader {
 
     fn start(&mut self) -> bool {
         while let Some(argv) = argv(self.which, &self.file) {
-            self.nvim = Nvim::start(&argv, self.size);
+            self.nvim = Nvim::start(&argv, self.beside.as_deref(), self.size);
             if self.nvim.is_some() {
                 return true;
             }
@@ -249,6 +412,36 @@ impl Reader {
         })
     }
 
+    /// Bring `spot` into view. Only once it is `ready`: before that the plugin
+    /// has yet to say how tall each line is.
+    pub fn show(&mut self, spot: Spot) {
+        if let Some(nvim) = &mut self.nvim {
+            let at = [spot.line, spot.from, spot.to].map(Value::from).to_vec();
+            nvim.call("nvim_exec_lua", vec![SHOW.into(), Value::Array(at)]);
+        }
+    }
+
+    /// Do `act`, where there is something in view for it.
+    pub fn act(&mut self, act: Act) {
+        if let Some(nvim) = self.nvim.as_mut().filter(|n| n.offers.has(act)) {
+            nvim.act(act as u64);
+            if act == Act::Full {
+                // Known before the answer is in, so that a scroll right after is not one of
+                // the empty window the picture is in.
+                nvim.offers.0 ^= Offers::FULL;
+            }
+        }
+    }
+
+    pub fn offers(&self) -> Offers {
+        self.nvim.as_ref().map_or(Offers::default(), |n| n.offers)
+    }
+
+    /// Whether an answer to what is on offer is still to come.
+    pub fn asking(&self) -> bool {
+        self.nvim.as_ref().is_some_and(|n| n.asking.is_some())
+    }
+
     pub fn resize(&mut self, size: (u16, u16)) {
         if size == self.size || size.0 < 20 || size.1 < 3 {
             return;
@@ -295,10 +488,15 @@ struct Nvim {
     /// after it is let go.
     scrolls: Vec<(Action, u32)>,
     scrolling: Option<u64>,
+    /// What can be done to what is in view, the call that is asking, and whether something
+    /// was drawn since it was made. One at a time, for a playing video draws all the time.
+    offers: Offers,
+    asking: Option<u64>,
+    stale: bool,
 }
 
 impl Nvim {
-    fn start(argv: &[String], (cols, rows): (u16, u16)) -> Option<Self> {
+    fn start(argv: &[String], beside: Option<&Path>, (cols, rows): (u16, u16)) -> Option<Self> {
         let mut argv = argv.to_vec();
         let at = argv.iter().position(|a| a == "nvim")?;
         argv.insert(at + 1, "--embed".into());
@@ -332,6 +530,9 @@ impl Nvim {
             screen: Screen::new(cols, rows, tui_core::term_info().cell),
             scrolls: Vec::new(),
             scrolling: None,
+            offers: Offers::default(),
+            asking: None,
+            stale: false,
         };
         let on = |name: &str| (Value::from(name), Value::from(true));
         nvim.call(
@@ -347,9 +548,10 @@ impl Nvim {
                 ]),
             ],
         );
+        let folder = beside.map_or(String::new(), |b| b.to_string_lossy().into_owned());
         nvim.call(
             "nvim_exec_lua",
-            vec![START.into(), Value::Array(Vec::new())],
+            vec![START.into(), Value::Array(vec![folder.into()])],
         );
         Some(nvim)
     }
@@ -403,6 +605,16 @@ impl Nvim {
         self.inbox = rest.to_vec();
         self.answer();
         self.send_scroll();
+        if self.stale && self.asking.is_none() && matches!(self.state, State::Ready(_)) {
+            self.stale = false;
+            self.asking = Some(self.act(0));
+        }
+    }
+
+    /// Run `ACT`: an `Act`, or 0 to only be told what is on offer.
+    fn act(&mut self, act: u64) -> u64 {
+        let args = Value::Array(vec![act.into()]);
+        self.call("nvim_exec_lua", vec![ACT.into(), args])
     }
 
     fn take(&mut self, message: &Value) {
@@ -411,10 +623,17 @@ impl Nvim {
             Some(1) if m.get(1).and_then(Value::as_u64) == self.scrolling => {
                 self.scrolling = None;
             }
+            Some(1) if m.get(1).and_then(Value::as_u64) == self.asking => {
+                self.asking = None;
+                self.offers = Offers(m.get(3).and_then(Value::as_u64).unwrap_or(0));
+            }
             Some(2) if m.len() == 3 => {
                 let args = m[2].as_array().map_or(&[][..], Vec::as_slice);
                 match m[1].as_str() {
-                    Some("redraw") => args.iter().for_each(|batch| self.screen.redraw(batch)),
+                    Some("redraw") => {
+                        self.stale |= args.iter().any(draws);
+                        args.iter().for_each(|batch| self.screen.redraw(batch));
+                    }
                     Some("readme") if self.state == State::Starting => {
                         self.state = match args.first().and_then(Value::as_str) {
                             Some("ready") => State::Ready(Instant::now()),
@@ -488,6 +707,10 @@ impl Canvas for Nvim {
     }
 
     fn scroll(&mut self, action: Action) {
+        // The document is under the picture, and stays where it was left.
+        if self.offers.full() {
+            return;
+        }
         // Past the last line there is only blank.
         if action == Action::Down && self.screen.at_end {
             return;
@@ -506,6 +729,16 @@ impl Canvas for Nvim {
     fn fd(&self) -> Option<RawFd> {
         self.stdout.as_ref().map(AsRawFd::as_raw_fd)
     }
+}
+
+/// Whether a batch of events changes what is on the screen. Not every one does, and asking
+/// for `Offers` after one that came of asking would never end.
+fn draws(batch: &Value) -> bool {
+    let name = batch.as_array().and_then(|b| b.first());
+    matches!(
+        name.and_then(Value::as_str),
+        Some("grid_line" | "grid_scroll" | "win_viewport" | "ui_send")
+    )
 }
 
 /// What a plugin asks a terminal about itself.
@@ -560,6 +793,8 @@ struct Screen {
     tail: Vec<u8>,
     place: Option<(usize, usize)>,
     at_end: bool,
+    /// The window the document is in: the first one told of.
+    window: Option<Value>,
 }
 
 impl Screen {
@@ -580,6 +815,7 @@ impl Screen {
             tail: Vec::new(),
             place: None,
             at_end: false,
+            window: None,
         };
         s.resize(cols as usize, rows as usize);
         s
@@ -630,7 +866,8 @@ impl Screen {
                     self.base = (n(0), n(1));
                     self.all_changed();
                 }
-                "win_viewport" => {
+                // A picture on the whole pane is a window too, and it says it is at its end.
+                "win_viewport" if self.is_documents(args.get(1)) => {
                     let (top, bottom, of) = (u(2), u(3), u(6));
                     self.place = (of > 0).then_some((top + 1, of));
                     self.at_end = bottom >= of;
@@ -647,6 +884,13 @@ impl Screen {
                 _ => {}
             }
         }
+    }
+
+    fn is_documents(&mut self, window: Option<&Value>) -> bool {
+        if self.window.is_none() {
+            self.window = window.cloned();
+        }
+        self.window.as_ref() == window
     }
 
     fn line(&mut self, row: usize, from: usize, cells: &[Value]) {
@@ -1113,6 +1357,58 @@ mod tests {
         assert_eq!((s.place, s.at_end), (Some((1, 28)), false));
         s.redraw(&view(20, 28));
         assert_eq!((s.place, s.at_end), (Some((21, 28)), true));
+    }
+
+    /// The window a picture is shown in has lines and an end of its own.
+    #[test]
+    fn only_the_documents_window_says_where_it_is() {
+        let mut s = screen();
+        let view = |win: i64, of: i64| {
+            let v = [2, win, 0, 5, 0, 0, of, 0].map(Value::from);
+            event("win_viewport", v.to_vec())
+        };
+        s.redraw(&view(1000, 28));
+        s.redraw(&view(1001, 5));
+        assert_eq!((s.place, s.at_end), (Some((1, 28)), false));
+    }
+
+    #[test]
+    fn what_is_on_offer_is_read_from_its_bits() {
+        let has =
+            |bits| [Act::Play, Act::Full, Act::Left, Act::Right].map(|act| Offers(bits).has(act));
+        assert_eq!(has(0), [false; 4]);
+        assert_eq!(has(Offers::PLAY), [true, false, false, false]);
+        assert_eq!(has(Offers::PICTURE), [false, true, false, false]);
+        assert_eq!(has(Offers::WIDE), [false, false, true, true]);
+        // From a picture on the whole pane there is always a way back.
+        assert_eq!(has(Offers::FULL), [false, true, false, false]);
+    }
+
+    /// A README is a stranger's, and a key that reached Neovim could open its command line.
+    /// So this holds everything the file sends to a list: no call that types, and no Lua or
+    /// command that does it for one.
+    #[test]
+    fn no_key_is_ever_forwarded() {
+        let source = include_str!("nvim.rs");
+        let code = source.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let calls: std::collections::BTreeSet<&str> = code
+            .split("call(")
+            .skip(1)
+            .filter_map(|rest| rest.trim_start().strip_prefix('"')?.split('"').next())
+            .collect();
+        let allowed = [
+            "nvim_command",
+            "nvim_exec_lua",
+            "nvim_ui_attach",
+            "nvim_ui_term_event",
+            "nvim_ui_try_resize",
+        ];
+        assert_eq!(calls.into_iter().collect::<Vec<_>>(), allowed);
+        for typed in ["nvim_input", "feedkeys", "nvim_paste", "nvim_put"] {
+            assert!(!code.contains(typed), "{typed}");
+        }
+        // The one command is a scroll, and takes nothing that was typed.
+        assert_eq!(code.matches("\"nvim_command\"").count(), 1);
     }
 
     /// A README is a stranger's. However it is opened, it cannot be written,

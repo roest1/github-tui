@@ -30,6 +30,7 @@ pub mod about;
 pub mod branches;
 pub mod charts;
 pub mod delta;
+pub mod doc;
 pub(crate) mod drafts;
 pub mod envs;
 pub(crate) mod filters;
@@ -272,6 +273,7 @@ mod tests {
         ("PrForm", "28-pr-form"),
         ("PrMenu", "19-pull-request-menu"),
         ("Viewer", "29-diff-viewer"),
+        ("Doc", "56-readme-links"),
     ];
 
     /// Read off the source, so a screen cannot be added and left out: every

@@ -864,6 +864,10 @@ impl Screen for Account {
 
     fn on_action(&mut self, action: Action, sel: usize) -> Flow {
         self.status.clear();
+        if let Some(said) = self.readme.as_mut().and_then(|r| r.act(action)) {
+            self.status = said;
+            return Flow::Dirty;
+        }
         match action {
             Action::Key('v') => {
                 let Some(r) = &self.readme else {

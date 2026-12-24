@@ -25,6 +25,9 @@
  • Reads tide tables from the harbor API and keeps a day
    of them on disk
 
+ Wiring says what goes where, and the fuses what to do
+ when it goes dark. New here? Begin with the quick start.
+
  Pin │ Drives         │ Idle
  ────┼────────────────┼─────
  4   │ the lamp motor │ low
@@ -33,8 +36,5 @@
 
 
 
-
-
-
-  hjkl navigate · ctrl-d/u page · line 1 of 29 · / filter
+  hjkl navigate · ctrl-d/u page · line 1 of 32 · / filter
   - back · ctrl-c quit

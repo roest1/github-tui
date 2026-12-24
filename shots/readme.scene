@@ -1,0 +1,20 @@
+# From the README to another document of the repository, and back. `v` puts the
+# links beside it, `enter` follows one, `-` returns.
+size 140 40
+run github
+wait Pair Extraordinaire
+keys ggkl
+wait public
+keys j<cr>/lighthouse<cr><cr>
+wait Keeps the light on
+keys v
+wait on this page
+shot 56-readme-links
+
+keys <cr>
+wait The board takes 12 V
+shot 57-linked-document
+
+keys -
+wait on this page
+shot 58-back-to-the-readme

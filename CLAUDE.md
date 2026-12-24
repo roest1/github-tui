@@ -22,10 +22,11 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   branch, read-only), `menu` (a row's actions — the design's three-dots), `merge` (merging
   one pull request), `pull` (one pull request as GitHub has it: the read both that
   screen and the pull request's menu draw), `pr_form` (writing or editing one), `drafts` (what was typed and not sent yet),
-  `lost` (a command that failed after its screen was closed), `viewer` (a diff, a log or a README,
+  `lost` (a command that failed after its screen was closed), `viewer` (a diff or a log,
   full width), `delta` (a diff in two columns), `charts` (About's donut and sparklines),
   `user` (the user level — the root, and its Account and Keys tabs), `readme` (a
-  README in a pane, About's and the profile's), `orgs`
+  README in a pane, About's and the profile's, or another document), `doc` (what `v`
+  opens: a document beside the links in it, and where each one goes), `orgs`
   (the org list and one org's three tabs), `index` (every clone under
   `~/github`, read from disk), `root` (the repo tree — the user level's Repos
   tab), `runs` (the Actions screen), `steps` (one run as a tree), `gh` (the
@@ -158,8 +159,23 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   `src/nvim.lua`, which fetches the plugin at one commit into its own folder. Never their
   settings changed, never a plugin added to them.
 
-  *No key reaches it.* Six scrolls, as commands. A README is a stranger's: `-R`, modelines
-  off, and nothing typed at the pane can get to a command line.
+  *No key reaches it.* What the pane's keys do is a fixed list of commands that take numbers:
+  six scrolls, "show this line" (`nvim::SHOW`), and `nvim::Act`, which is `p` play or pause,
+  `f` a picture on the whole pane and back, `H` and `L` sideways. A README is a stranger's:
+  `-R`, modelines off, and nothing typed at the pane can get to a command line. Forwarding
+  the plugin's own keys would open one. `no_key_is_ever_forwarded` holds the list.
+
+  *`Act` goes to what is in view*, since the pane shows no cursor for the plugin's keys to go
+  by. `H` and `L` move every wide block in view, not the first: at the end of a document the
+  second could never be scrolled to be the first. From a picture on the whole pane they go to
+  the other pictures. `nvim::ACT` calls the plugin's inner modules, which it may move: then
+  nothing is on offer and the document is still drawn. So try the keys in a terminal before
+  the commit in `src/nvim.lua` moves.
+
+  *The keys are named on the pane's first line, and only those with something in view.* Not in
+  the footer, which is tui-core's own while the pane has the focus. Neovim is asked again
+  after it draws, and never after a batch that drew nothing: the answer to one of those is
+  another, without end.
 
   *The terminal is not handed over.* A plugin writes to a terminal it thinks is all its
   own. `Screen::sent` takes the pictures out, answers its questions from tui-core's
@@ -172,9 +188,26 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   *Pictures are remembered here.* The plugin sends one once. After a clear the pane has to
   draw it again itself, so `Screen` keeps each until text goes over it.
 
-  The clone's own file is opened when it says exactly what GitHub's does, because a
-  picture beside it can be drawn only from there. A picture on the web is not drawn. In
-  kitty the plugin draws headings and not pictures (its `:checkhealth` says so).
+  The clone's own file is opened when it says exactly what GitHub's does. Otherwise it is a
+  copy of GitHub's text, given a name in the clone's folder (`beside`): pictures are found
+  from there, and with the copy's own folder one edited line took them all away. A picture on the web is not drawn.
+
+- **A document's links are a list, and each document is a screen.** `v` opens the README
+  beside its links (`doc`), and `enter` on one that names a markdown file of the repository
+  opens that file the same way, so `-` goes back through them. Not a cursor in the document:
+  that would mean keys sent to Neovim, and the text drawn without it has none. Not the
+  mouse: tui-core leaves it to the terminal (its `term.rs` says what taking it cost). What
+  has to stay true:
+
+  *A link is a stranger's.* `doc::goes` is the one place that says where it leads. A path
+  out of the repository is no link, and neither is any scheme but http and https.
+
+  *The other documents are read from GitHub, like the README*, `contents/<path>` on the
+  default branch, and the clone's own file is opened only when it says the same. So a clone
+  that is behind shows what github.com does.
+
+  *A heading can be gone to only where Neovim draws.* tui-core scrolls a pane of text and
+  takes no line from a screen, so there the footer says so.
 
 - **`delta` draws a diff in two columns, and the viewer keeps the keys.** Like `gdiff` in
   dotfiles, but not handed the terminal: `j`, `/`, `n` and `r` are the viewer's. What has
