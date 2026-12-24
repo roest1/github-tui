@@ -522,10 +522,49 @@ Transferring an issue; changing a parent, sub-issues or what blocks what, which 
 and not edited; projects; reactions; templates and forms; and the conversation. Issues in
 item 8's tab follow item 8.
 
+## 20. A branch with a merge queue
+
+**Why.** A merge queue has GitHub merge approved pull requests one after another, each tested
+on top of the ones before it. On a branch that has one, `gh pr merge` takes a pull request
+whatever `mergeStateStatus` says, and adds it to the queue or has it added when it is ready
+(`canMerge` and `merge` in cli/cli's `pkg/cmd/pr/merge/merge.go`, read at 8fcd6a6 on
+2026-12-23). The merge screen does not ask whether there is a queue, so there:
+
+- `Merge PR #N` is not armed on `BLOCKED` or `BEHIND`, though gh would take it;
+- gh refuses `--delete-branch`, with `--auto` and `--admin` too, and `Delete head branch`
+  starts ticked in a repository that deletes branches on merge;
+- the merge method is offered, and the queue sets its own;
+- the bypass does not say that `--admin` merges at once, ahead of the queue.
+
+**What.** Where the branch has a queue:
+
+- `Add to merge queue` is a row in place of `Merge PR #N` and `Merge when ready`, armed on
+  `BLOCKED` and `BEHIND` as well.
+- The method and `Delete head branch` are not rows, and no command carries either flag.
+- A pull request already in the queue says its place and state, and arms nothing: gh answers
+  that it is already queued.
+- The bypass, still `--admin`, says that it goes ahead of the queue.
+
+Taking a pull request out of the queue is left out: `gh pr merge` has no flag for it.
+
+**Requests.** None added: `isMergeQueueEnabled`, `isInMergeQueue` and
+`mergeQueueEntry{position state}` in `pull.rs`'s query, all in the schema `shots/schema` pins.
+**Writes.** One new line in `CONFIRMED`: `gh pr merge N --match-head-commit SHA`, with no
+method.
+**Scene.** `merge.scene`, with two pull requests in a repository of the invented account that
+has a queue: one blocked, one in the queue.
+
+**Measure first**, because all of the above is read from gh's source and none of it was run:
+what `mergeStateStatus` and `viewerCanEnableAutoMerge` say on such a branch, and what GitHub
+answers for a draft and for a conflict. Only an organization's repository can have a queue,
+and a private one only on Enterprise Cloud
+([GitHub's docs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue),
+2026-12-23), so it takes a public repository made to be thrown away, in an organization.
+
 ## Not specified yet
 
 Each needs its requests, writes and scenes written here, as above, before it is built. A
-build that reaches one of these stops and says so. Item 13 is specified, above.
+build that reaches one of these stops and says so. Items 13 and 20 are specified, above.
 
 10. **Merge settings.** In a repository's Settings tab: the allowed methods, auto-merge,
     delete branch on merge, and "always suggest updating pull request branches", which
