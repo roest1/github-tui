@@ -39,7 +39,7 @@ jobs:
           shots/check "$RUNNER_TEMP/tui-core"
 
       # The stand-in's answers, and the app's requests, held to GitHub's own
-      # description of its REST API, pinned by commit in the script.
+      # description of its REST and GraphQL APIs, pinned by commit in the script.
       - name: The invented account has the real API's shape
         run: shots/schema
 

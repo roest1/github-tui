@@ -130,7 +130,7 @@ checkout.
 **Done when** each of those writes has an answer from GitHub written down, and the
 repository is gone.
 
-## 5. GraphQL held to GitHub's schema
+## 5. GraphQL held to GitHub's schema (done)
 
 **Why before item 8.** Two screens ask GraphQL already (`about.rs`, `pull.rs`), items 8
 and 9 are GraphQL too, and `shots/schema` checks REST only. Every field `pull.rs` reads has a
@@ -200,7 +200,8 @@ query {
 }
 ```
 
-Written without the fragment if item 5's checker refuses fragments. Each row needs
+Written without the named fragment, which `shots/schema` refuses: each search spells out
+`nodes{... on PullRequest{…}}`. Each row needs
 `number title isDraft reviewDecision updatedAt url author{login} repository{nameWithOwner}`
 and `commits(last:1){nodes{commit{statusCheckRollup{state}}}}`. `@me` is resolved by the
 token, so it works when `user::login` is `None`.
@@ -323,10 +324,10 @@ the tab is first shown, one for each state first chosen, one for `r`, and one af
 command lands (rule 5). One issue: one each time its menu opens, one after each command it
 runs. The picker's: one, and one for `r` on a picker.
 
-### 13a. The filters and the ticks, shared
+### 13a. The filters and the ticks, shared (done)
 
-**What.** `prs.rs`'s sidebar and ticks move to a module both tabs use: `Control` and its
-rows, the walk from a sidebar row to a control and an option, the ticked set kept by
+**What.** `prs.rs`'s sidebar and ticks are in `src/filters.rs`, for both tabs: `Control` and
+its rows, the walk from a sidebar row to a control and an option, the ticked set kept by
 number with what `/` has left of it, the count row that is always there, and `EACH`.
 Issues would otherwise be a copy of a thousand lines that then drift apart.
 

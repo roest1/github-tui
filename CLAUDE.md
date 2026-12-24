@@ -14,7 +14,10 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   linguist's bar; contributors, with the avatar in the pane), `markdown` (a README
   as pane lines), `nvim` (a README as Neovim draws it, with `nvim.lua`, the settings of
   the one that is ours), `branches` (the full-width branch table), `prs` (pull
-  requests: filters in a sidebar, the list beside it), `secrets`, `envs`
+  requests: filters in a sidebar, the list beside it), `filters` (what a filtered list has
+  whatever it lists: the sidebar's dropdowns, the ticks, the row that counts them, and the
+  loop a bulk action runs; the screen says which controls there are and which one asks
+  GitHub again), `secrets`, `envs`
   (environments, and the reviewer picker), `rules` (the rulesets that apply to a
   branch, read-only), `menu` (a row's actions — the design's three-dots), `merge` (merging
   one pull request), `pull` (one pull request as GitHub has it: the read both that
@@ -42,13 +45,16 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 - `shots/delta/` — what a real `delta` drew, played back by `shots/bin/delta` and by the
   tests. That file says when and how to record them again.
 - `shots/schema` — holds the stand-in, and the app's requests, to GitHub's published
-  description of its REST API (github/rest-api-description, pinned by commit in the script):
-  every path is one GitHub documents, every query parameter is one the endpoint takes, and
-  every field the stand-in answers with is in GitHub's answer with its type. So a field
+  description of its REST API (github/rest-api-description) and its GraphQL schema
+  (github/docs), each pinned by commit in the script. REST: every path is one GitHub
+  documents, every query parameter is one the endpoint takes, and every field the stand-in
+  answers with is in GitHub's answer with its type. GraphQL: every field and argument in a
+  query is GitHub's, and the stand-in answers with nothing the query did not select. A query
+  is written without named fragments and directives, which it refuses. So a field
   invented or misspelled in `bin/gh` fails CI rather than passing every other check on a
   screen the real API would break. It reads the requests from `shots/golden/*.calls` and
-  `shots/crawl.calls`. `gh pr list`, `gh secret list` and the GraphQL query are not REST and
-  are not covered.
+  `shots/crawl.calls`. What `gh pr list --json` and `gh secret list --json` answer is in
+  neither, so there the stand-in has to have exactly the fields the request names.
 - `shots/crawl.calls` — every request `src/crawl.rs` can make the app send, down every path a
   key opens. After a change that is meant: `CRAWL_UPDATE=1 cargo test crawl`, read the diff,
   commit it.
@@ -313,7 +319,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
   **A bulk action is `gh` once per pull request.** `gh pr close`, `reopen` and
   `edit` take exactly one number, so one command naming three is a usage error
-  and nothing closes. The item is a `sh -c` loop (`EACH` in `prs.rs`) with the
+  and nothing closes. The item is a `sh -c` loop (`EACH` in `filters.rs`) with the
   numbers as its first argument and the `gh` call as the rest — arguments, never
   script text. It is the one place a command goes through a shell.
 

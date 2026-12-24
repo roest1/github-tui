@@ -32,6 +32,7 @@ pub mod charts;
 pub mod delta;
 pub(crate) mod drafts;
 pub mod envs;
+pub(crate) mod filters;
 pub mod gh;
 pub mod index;
 pub mod logs;
