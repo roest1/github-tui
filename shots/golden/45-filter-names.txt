@@ -36,5 +36,5 @@
                           │
                           │
                           │
- filter: █  5 of 5 · ↑↓ move · enter keep · esc clear
- tab  author:  assignee:  involves:  label:  is:  review:  status:  head:  base:
+  filter: █  5 of 5 · ↑↓ move · enter keep · esc clear
+  tab  author:  assignee:  involves:  label:  is:  review:  status:  head:  base:

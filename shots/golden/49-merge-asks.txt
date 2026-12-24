@@ -36,5 +36,5 @@ merge · sam-dev/lighthouse #213
                                                     │
                                                     │
                                                     │
- y confirm update branch · any other key cancels · / filter          │  $ gh pr update-branch 213 --repo sam-dev/lighthouse
- < collapse · - back · ctrl-c quit                                   │
+  y confirm update branch · any other key cancels · / filter         │  $ gh pr update-branch 213 --repo sam-dev/lighthouse
+  < collapse · - back · ctrl-c quit                                  │

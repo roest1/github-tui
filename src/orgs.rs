@@ -32,10 +32,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::Deserialize;
-use tui_core::{nav::Action, Flow, Host, Pane, Row, Screen, Tick};
+use tui_core::{nav::Action, Flow, FooterItem, Host, Pane, Row, Screen, Tick};
 
 use crate::gh::{Fetcher, Got, Req, PAGE};
 use crate::index::Repo;
+use crate::keys::{key, said};
 use crate::paint::{idx, BOLD, DIM, GRY, OFF, ORG, PUR, RED};
 
 /// The row that ends a list which may have been cut. A row of its own,
@@ -349,10 +350,11 @@ impl Screen for OrgList {
     }
 
     fn footer(&self) -> String {
-        match self.at(self.sel) {
-            Some(_) => "enter open \u{b7} r refresh".into(),
-            None => "r refresh".into(),
-        }
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
+        let open = self.at(self.sel).map(|_| key("enter", "open"));
+        Some(open.into_iter().chain([key("r", "refresh")]).collect())
     }
 }
 
@@ -785,15 +787,20 @@ impl Screen for OrgPane {
     }
 
     fn footer(&self) -> String {
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
         // Only a row that IS a repo or a member has anything for `o` to open.
-        match (self.kind, self.at(self.sel)) {
+        let mut items = match (self.kind, self.at(self.sel)) {
             (Kind::Repos, Some(_)) if self.clone_at(self.sel).is_some() => {
-                "enter open \u{b7} o browser \u{b7} r refresh".into()
+                vec![key("enter", "open"), key("o", "browser")]
             }
-            (Kind::Repos, Some(_)) => "o browser \u{b7} r refresh".into(),
-            (Kind::Members, Some(_)) => "o profile \u{b7} r refresh".into(),
-            _ => "r refresh".into(),
-        }
+            (Kind::Repos, Some(_)) => vec![key("o", "browser")],
+            (Kind::Members, Some(_)) => vec![key("o", "profile")],
+            _ => Vec::new(),
+        };
+        items.push(key("r", "refresh"));
+        Some(items)
     }
 }
 

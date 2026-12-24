@@ -36,5 +36,5 @@
                                                │
                                                │
                                                │
- enter open/close
- k at the top row reaches the tabs · / filter · < collapse · ctrl-c quit
+                                               │
+  enter open/close · hjkl navigate · / filter · < collapse · ctrl-c quit

@@ -11,10 +11,11 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use tui_core::{nav::Action, Canvas, Flow, Pane, Row, Screen, Split, Tabs, Tick};
+use tui_core::{nav::Action, Canvas, Flow, FooterItem, Pane, Row, Screen, Split, Tabs, Tick};
 
 use crate::gh::{headline, Fetcher, Got, Req, Secret, IN_FLIGHT};
-use crate::paint::{GRY, OFF, RED};
+use crate::keys::{key, note, said};
+use crate::paint::{OFF, RED};
 
 struct Left {
     fetch: Arc<Fetcher>,
@@ -124,19 +125,31 @@ impl Told {
 
 impl Screen for Told {
     fn footer(&self) -> String {
-        let keys = self.inner.footer();
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
+        let mut keys = self.inner.footer_items()?;
+        // `Host` ends with a sentence about `k` and the tabs. Beside items the
+        // framework says that as it does in every other region, and the room is
+        // needed: what does not fit on the line takes a row from the list.
+        if keys.last().is_some_and(|item| item.key == "k") {
+            keys.pop();
+            keys.push(key("hjkl", "navigate"));
+        }
         let Some((what, why)) = self.said.first() else {
-            return keys;
+            return Some(keys);
         };
         let more = match self.said.len() - 1 {
             0 => String::new(),
             n => format!(", and {n} more"),
         };
-        let why = crate::logs::plain(headline(why));
-        format!(
-            "{RED}\u{2717} failed{more}{OFF}{GRY} (r clears this){OFF} {what}\n\
-             {GRY}  {why}{OFF}\n{keys}"
-        )
+        let mut items = vec![
+            note(format!("{RED}\u{2717} failed{more}{OFF} {what}")),
+            note(crate::logs::plain(headline(why))),
+            key("r", "clears this"),
+        ];
+        items.extend(keys);
+        Some(items)
     }
 
     fn tick(&mut self) -> Tick {

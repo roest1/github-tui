@@ -518,7 +518,7 @@ dependencies = [
 [[package]]
 name = "tui-core"
 version = "0.1.0"
-source = "git+https://github.com/roest1/tui-core?branch=main#7c77d53fd6298f46407894276ba72949d89543ff"
+source = "git+https://github.com/roest1/tui-core?branch=main#e8f95f1febfe735ad6b815e11c0552840d809eee"
 dependencies = [
  "base64",
  "crossterm",

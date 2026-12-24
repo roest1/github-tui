@@ -21,9 +21,10 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
+use tui_core::{nav::Action, Flow, FooterItem, Pane, Row, Screen, Tick};
 
 use crate::gh::{Fetcher, Got, Maybe, Req, IN_FLIGHT};
+use crate::keys::{key, said};
 use crate::model::{Job, Run, Verdict};
 use crate::paint::{DIM, OFF, ORG, RED};
 use crate::runs::{all_completed, arrived, denied, log_answer, refreshed, REFRESHING};
@@ -589,12 +590,16 @@ impl Screen for Steps {
     }
 
     fn footer(&self) -> String {
-        let what = match self.at(self.sel) {
-            At::Job(_) => "enter open/close \u{b7} L whole job log",
-            At::Step(_, _) => "L this step's log",
-            At::Nothing => "j/k move",
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
+        let mut items = match self.at(self.sel) {
+            At::Job(_) => vec![key("enter", "open/close"), key("L", "whole job log")],
+            At::Step(_, _) => vec![key("L", "this step's log")],
+            At::Nothing => vec![key("j/k", "move")],
         };
-        format!("{what} \u{b7} o browser \u{b7} r refresh")
+        items.extend([key("o", "browser"), key("r", "refresh")]);
+        Some(items)
     }
 }
 

@@ -36,5 +36,5 @@
                           │
                           │
                           │
- filter: author:sam-dev█  2 of 5 · ↑↓ move · enter keep · esc clear
- tab  sam-dev  @me  mika-ito  jo-park  dependabot
+  filter: author:sam-dev█  2 of 5 · ↑↓ move · enter keep · esc clear
+  tab  sam-dev  @me  mika-ito  jo-park  dependabot

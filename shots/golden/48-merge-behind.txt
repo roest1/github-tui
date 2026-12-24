@@ -36,5 +36,5 @@ merge · sam-dev/lighthouse #213
                                                     │
                                                     │
                                                     │
- enter ask to run · o browser · r refresh · / filter · y copy        │  $ gh pr update-branch 213 --repo sam-dev/lighthouse
- < collapse · - back · ctrl-c quit                                   │
+  enter ask to run · o browser · r refresh · / filter · y copy       │  $ gh pr update-branch 213 --repo sam-dev/lighthouse
+  < collapse · - back · ctrl-c quit                                  │

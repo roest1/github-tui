@@ -42,10 +42,11 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
+use tui_core::{nav::Action, Flow, FooterItem, Pane, Row, Screen, Tick};
 
 use crate::gh::{self, Fetcher, Got, Maybe, Req, IN_FLIGHT};
 use crate::index::Repo;
+use crate::keys::{key, note, said};
 use crate::model::{Job, Run};
 use crate::paint::{DIM, OFF, ORG};
 use crate::scopes::Denied;
@@ -1040,8 +1041,11 @@ impl Screen for Actions {
     }
 
     fn footer(&self) -> String {
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
         if self.pending.is_some() {
-            return "y confirm \u{b7} any other key leave it".into();
+            return Some(vec![key("y", "confirm"), note("any other key leaves it")]);
         }
         // The footer names the RESULT, the way every toggle here does, so the
         // key does not have to be pressed to find out which way it goes.
@@ -1050,14 +1054,21 @@ impl Screen for Actions {
         // out when it goes nowhere: a key the footer offers and the screen
         // refuses is worse than one not offered.
         let scope = match (&self.scope, self.next_scope()) {
-            (_, None) => String::new(),
-            (_, Some(Scope::All)) => " \u{b7} b all branches".into(),
+            (_, None) => None,
+            (_, Some(Scope::All)) => Some("all branches".into()),
             // Widening from a commit, as against narrowing from everything.
-            (Scope::Commit(_), Some(Scope::Branch(b))) => format!(" \u{b7} b all of {b}"),
-            (_, Some(Scope::Branch(b))) => format!(" \u{b7} b just {b}"),
-            (_, Some(Scope::Commit(sha))) => format!(" \u{b7} b just {}", short(&sha)),
+            (Scope::Commit(_), Some(Scope::Branch(b))) => Some(format!("all of {b}")),
+            (_, Some(Scope::Branch(b))) => Some(format!("just {b}")),
+            (_, Some(Scope::Commit(sha))) => Some(format!("just {}", short(&sha))),
         };
-        format!("enter jobs & steps \u{b7} o browser \u{b7} r refresh{scope}\ne rerun \u{b7} x cancel \u{b7} L whole log")
+        let mut items = vec![
+            key("enter", "jobs & steps"),
+            key("o", "browser"),
+            key("r", "refresh"),
+        ];
+        items.extend(scope.map(|to| key("b", to)));
+        items.extend([key("e", "rerun"), key("x", "cancel"), key("L", "whole log")]);
+        Some(items)
     }
 }
 

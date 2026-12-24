@@ -39,9 +39,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use tui_core::{nav::Action, CommandLine, Flow, Pane, Row, Screen, Tick};
+use tui_core::{nav::Action, CommandLine, Flow, FooterItem, Pane, Row, Screen, Tick};
 
 use crate::gh::{headline, Fetcher, Got, Req, Secret as SecretInput, IN_FLIGHT};
+use crate::keys::{key, note, said};
 use crate::menu::{typed, typed_words, Act, Item, Menu, Writes};
 use crate::paint::{idx, BOLD, DIM, GRY, OFF, ORG, PUR, RED};
 use crate::time;
@@ -884,21 +885,33 @@ impl Screen for Secrets {
     }
 
     fn footer(&self) -> String {
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
         if let Some(set) = &self.confirm {
-            if self.fetch.flying(&set.req()) {
-                return format!("{} is still being set from before\u{2026}", set.name);
-            }
-            return "y to go ahead \u{b7} any other key leaves it".into();
+            return Some(if self.fetch.flying(&set.req()) {
+                vec![note(format!(
+                    "{} is still being set from before\u{2026}",
+                    set.name
+                ))]
+            } else {
+                vec![key("y", "to go ahead"), note("any other key leaves it")]
+            });
         }
         if !self.status.is_empty() {
-            return self.status.clone();
+            return Some(vec![note(self.status.clone())]);
         }
-        match self.at(self.sel) {
-            At::Head(_) => "enter open/close \u{b7} o browser \u{b7} r refresh".into(),
-            At::Secret(..) => "enter set or delete \u{b7} o browser \u{b7} r refresh".into(),
-            At::New(_) => "enter asks its name and hidden value, then y".into(),
-            At::Environments | At::Nothing => "o browser \u{b7} r refresh".into(),
-        }
+        let enter = match self.at(self.sel) {
+            At::Head(_) => Some("open/close"),
+            At::Secret(..) => Some("set or delete"),
+            At::New(_) => {
+                return Some(vec![key("enter", "asks its name and hidden value, then y")])
+            }
+            At::Environments | At::Nothing => None,
+        };
+        let enter = enter.map(|does| key("enter", does));
+        let rest = [key("o", "browser"), key("r", "refresh")];
+        Some(enter.into_iter().chain(rest).collect())
     }
 }
 

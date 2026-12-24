@@ -28,10 +28,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::Deserialize;
-use tui_core::{nav::Action, width::width, Canvas, Flow, Host, Image, Pane, Row, Screen, Tick};
+use tui_core::{
+    nav::Action, width::width, Canvas, Flow, FooterItem, Host, Image, Pane, Row, Screen, Tick,
+};
 
 use crate::about::{avatar_req, list_cells, Face, FACE_PX, FACE_ROWS};
 use crate::gh::{Fetcher, Got, Maybe, Req, PAGE};
+use crate::keys::{key, note, said};
 use crate::orgs::{cut_row, OrgList};
 use crate::paint::{idx, BLU, BOLD, DIM, GRY, OFF, ORG, PUR, RED, YEL};
 use crate::readme::ReadmePane;
@@ -890,18 +893,20 @@ impl Screen for Account {
     }
 
     fn footer(&self) -> String {
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
         if !self.status.is_empty() {
-            return self.status.clone();
+            return Some(vec![note(self.status.clone())]);
         }
-        match self.at(self.sel) {
-            AccountRow::Link(_) => {
-                "o opens the link \u{b7} v read the README \u{b7} r refresh".into()
-            }
-            AccountRow::Achievement(_) => {
-                "o opens it on github.com \u{b7} v read the README \u{b7} r refresh".into()
-            }
-            _ => "v read the README \u{b7} o open on github.com \u{b7} r refresh".into(),
-        }
+        let read = key("v", "README");
+        let mut items = match self.at(self.sel) {
+            AccountRow::Link(_) => vec![key("o", "opens the link"), read],
+            AccountRow::Achievement(_) => vec![key("o", "opens it on github.com"), read],
+            _ => vec![read, key("o", "open on github.com")],
+        };
+        items.push(key("r", "refresh"));
+        Some(items)
     }
 }
 
@@ -1353,13 +1358,18 @@ impl Screen for Keys {
     }
 
     fn footer(&self) -> String {
-        match self.at(self.sel) {
-            At::Lane(_) => "enter open/close \u{b7} r refresh".into(),
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
+        let enter = match self.at(self.sel) {
+            At::Lane(_) => Some("open/close"),
             At::Item(l) if matches!(self.lanes[l].state, LaneState::Denied(_)) => {
-                "enter authorises the scope \u{b7} r refresh".into()
+                Some("authorises the scope")
             }
-            _ => "r refresh".into(),
-        }
+            _ => None,
+        };
+        let enter = enter.map(|does| key("enter", does));
+        Some(enter.into_iter().chain([key("r", "refresh")]).collect())
     }
 }
 

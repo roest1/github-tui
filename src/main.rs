@@ -96,7 +96,12 @@ fn main() -> std::io::Result<()> {
             if let Some(repo_screen) = initial_repo {
                 stack.push(repo_screen);
             }
-            app::run_stack(stack)?
+            // Branches and Actions say enough to fill the footer's last line,
+            // and cut there they did not name `- back`.
+            let settings = app::Settings {
+                footer_keys: app::FooterKeys::Wrap,
+            };
+            app::run_with(stack, settings)?
         }
     }
     Ok(())

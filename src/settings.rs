@@ -14,9 +14,10 @@
 use std::sync::Arc;
 
 use serde::Deserialize;
-use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
+use tui_core::{nav::Action, Flow, FooterItem, Pane, Row, Screen, Tick};
 
 use crate::gh::{Fetcher, Got, Req};
+use crate::keys::{key, said};
 use crate::paint::{idx, BOLD, DIM, GRN, GRY, OFF, ORG, PUR, RED, YEL};
 use crate::scopes::Granted;
 
@@ -240,11 +241,20 @@ impl Screen for UserSettings {
     }
 
     fn footer(&self) -> String {
-        match self.at(self.sel) {
-            Some(UserRow::Keys) => "enter open \u{b7} o browser \u{b7} r refresh".into(),
-            Some(UserRow::Scopes | UserRow::NoApi) => "o browser \u{b7} r refresh".into(),
-            None => "r refresh".into(),
-        }
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
+        Some(match self.at(self.sel) {
+            Some(UserRow::Keys) => vec![
+                key("enter", "open"),
+                key("o", "browser"),
+                key("r", "refresh"),
+            ],
+            Some(UserRow::Scopes | UserRow::NoApi) => {
+                vec![key("o", "browser"), key("r", "refresh")]
+            }
+            None => vec![key("r", "refresh")],
+        })
     }
 }
 
@@ -369,10 +379,13 @@ impl Screen for RepoSettings {
     }
 
     fn footer(&self) -> String {
-        match self.at(self.sel) {
-            Some(_) => "enter open \u{b7} o browser".into(),
-            None => String::new(),
-        }
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
+        Some(match self.at(self.sel) {
+            Some(_) => vec![key("enter", "open"), key("o", "browser")],
+            None => Vec::new(),
+        })
     }
 }
 
@@ -606,7 +619,10 @@ impl Screen for OrgSettings {
     }
 
     fn footer(&self) -> String {
-        "o browser \u{b7} r refresh".into()
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
+        Some(vec![key("o", "browser"), key("r", "refresh")])
     }
 }
 

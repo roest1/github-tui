@@ -35,6 +35,6 @@
 
 
 
- l opens what is beside this
- enter edit · v read the README · o browser · r refresh
- k at the top row reaches the tabs · / filter · - back
+  l opens what is beside this
+  enter edit · v README · o browser · r refresh
+  hjkl navigate · / filter · - back · ctrl-c quit

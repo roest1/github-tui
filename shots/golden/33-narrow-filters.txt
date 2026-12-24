@@ -21,4 +21,4 @@
 
 
 
- j/k move · enter pick · l to the list · k for the tabs · / filter · - back
+  hjkl navigate · enter pick · / filter · - back · ctrl-c quit

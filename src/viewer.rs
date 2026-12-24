@@ -18,10 +18,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tui_core::{nav::Action, width::width, Flow, Pane, Row, Screen, Split, Tick};
+use tui_core::{nav::Action, width::width, Flow, FooterItem, Pane, Row, Screen, Split, Tick};
 
 use crate::delta::{self, Why};
 use crate::gh::{Fetcher, Got, Maybe, Req};
+use crate::keys::{key, note, said};
 use crate::paint::{idx, BOLD, DIM, GRN, OFF, ORG, PUR, RED};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -687,32 +688,35 @@ impl Screen for Viewer {
     }
 
     fn footer(&self) -> String {
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
         if !self.status.is_empty() {
-            return self.status.clone();
+            return Some(vec![note(self.status.clone())]);
         }
-        let mut parts = Vec::new();
+        let mut items = Vec::new();
         if let (Some(_), Some(last)) = (self.lines(), self.rows.line.last()) {
             let here = self.rows.line.get(self.sel).map_or(0, |l| l + 1);
-            parts.push(format!("line {here} of {}", last + 1));
+            items.push(note(format!("line {here} of {}", last + 1)));
         }
         if self.is_diff() {
-            parts.push("n/N next/prev file".into());
+            items.push(key("n/N", "next/prev file"));
             if room() >= WIDE && self.no_columns.is_none() {
                 let other = if ONE_COLUMN.get() {
                     "two columns"
                 } else {
                     "one column"
                 };
-                parts.push(format!("s {other}"));
+                items.push(key("s", other));
             }
         }
         if self.url.is_some() {
-            parts.push("o browser".into());
+            items.push(key("o", "browser"));
         }
         if matches!(self.source, Source::Fetch { .. }) {
-            parts.push("r refresh".into());
+            items.push(key("r", "refresh"));
         }
-        parts.join(" \u{b7} ")
+        Some(items)
     }
 }
 

@@ -36,5 +36,5 @@
                                                 │
                                                 │
                                                 │
- o opens it on github.com · v read the README · r refresh
- k at the top row reaches the tabs · / filter · < collapse · ctrl-c quit
+                                                │
+  o opens it on github.com · v README · r refresh · hjkl navigate · / filter · < collapse · ctrl-c quit

@@ -34,7 +34,7 @@ environment · production
                                                     │
                                                     │
                                                     │
- enter asks, then y · / filter · y copy         │  $ gh api -X PUT repos/sam-dev/lighthouse/environments/production --silent -F
- < collapse · - back · ctrl-c quit              │    wait_timer=… -F prevent_self_review=false -F 'reviewers[][type]=User' -F
+  enter asks, then y · / filter · y copy        │  $ gh api -X PUT repos/sam-dev/lighthouse/environments/production --silent -F
+  < collapse · - back · ctrl-c quit             │    wait_timer=… -F prevent_self_review=false -F 'reviewers[][type]=User' -F
                                                 │    'reviewers[][id]=1' -F 'deployment_branch_policy[protected_branches]=true' -F
                                                 │    'deployment_branch_policy[custom_branch_policies]=false'

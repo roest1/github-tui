@@ -36,5 +36,5 @@ merge · sam-dev/tide-clock #31
                                                     │
                                                     │
                                                     │
- y confirm checkout · any other key cancels     │  $ cd ~/github/public/tide-clock && gh pr checkout 31 --repo sam-dev/tide-clock
- / filter · < collapse · - back · ctrl-c quit   │
+  y confirm checkout · any other key cancels    │  $ cd ~/github/public/tide-clock && gh pr checkout 31 --repo sam-dev/tide-clock
+  / filter · < collapse · - back · ctrl-c quit  │

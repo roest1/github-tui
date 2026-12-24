@@ -36,5 +36,5 @@
                                         │
                                         │
                                         │
- enter edit · v read the README · o browser · r refresh
- k at the top row reaches the tabs · / filter · < collapse · - back · ctrl-c quit
+  enter edit · v README · o browser · r refresh · hjkl navigate · / filter · < collapse · - back
+  ctrl-c quit

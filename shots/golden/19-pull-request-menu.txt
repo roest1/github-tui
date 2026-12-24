@@ -36,5 +36,5 @@ pull request · #213  Read tide tables from the harbor API
                                                     │
                                                     │
                                                     │
- enter asks, then y · r refresh · / filter      │  $ cd ~/github/public/lighthouse && gh pr checkout 213 --repo sam-dev/lighthouse
- y copy · < collapse · - back · ctrl-c quit     │
+  enter asks, then y · r refresh · / filter     │  $ cd ~/github/public/lighthouse && gh pr checkout 213 --repo sam-dev/lighthouse
+  y copy · < collapse · - back · ctrl-c quit    │

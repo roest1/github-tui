@@ -36,5 +36,5 @@
                                      │
                                      │
                                      │
- r refresh
- k at the top row reaches the tabs · / filter · < collapse · - back · ctrl-c quit
+                                     │
+  r refresh · hjkl navigate · / filter · < collapse · - back · ctrl-c quit

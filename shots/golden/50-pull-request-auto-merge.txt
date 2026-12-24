@@ -36,5 +36,5 @@ pull request · #203  Bump serde from 1.0.219 to 1.0.228
                                                     │
                                                     │
                                                     │
- enter asks, then y · r refresh · / filter      │  $ cd ~/github/public/lighthouse && gh pr checkout 203 --repo sam-dev/lighthouse
- y copy · < collapse · - back · ctrl-c quit     │
+  enter asks, then y · r refresh · / filter     │  $ cd ~/github/public/lighthouse && gh pr checkout 203 --repo sam-dev/lighthouse
+  y copy · < collapse · - back · ctrl-c quit    │
