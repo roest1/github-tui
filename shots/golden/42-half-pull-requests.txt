@@ -35,6 +35,6 @@
                           │
                           │
                           │
- enter what you can do to it · o browser · r refresh
- space tick · a tick all · h for the filters
- k at the top row reaches the tabs · / filter · < collapse · - back · ctrl-c quit
+                          │
+                          │
+  enter its menu · o browser · r refresh · space tick · a tick all · h filters · hjkl navigate

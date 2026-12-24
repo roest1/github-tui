@@ -30,10 +30,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Deserialize;
-use tui_core::{nav::Action, Flow, Pane, Row, Screen, Split, Tick};
+use tui_core::{nav::Action, Flow, FooterItem, Pane, Row, Screen, Split, Tick};
 
 use crate::filters::{each, Control, Pressed, Sidebar, Ticks};
 use crate::gh::{Fetcher, Got, Req};
+use crate::keys::{key, note, said};
 use crate::menu::{Act, Item, Menu, Writes};
 use crate::paint::{idx, BOLD, DIM, OFF};
 use crate::pull::Reader;
@@ -991,7 +992,12 @@ impl Screen for PrMenu {
     }
 
     fn footer(&self) -> String {
-        format!("{} \u{b7} r refresh", self.menu.footer())
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
+        let mut items = self.menu.footer_items()?;
+        items.push(key("r", "refresh"));
+        Some(items)
     }
 }
 
@@ -1248,24 +1254,31 @@ impl Screen for Prs {
     }
 
     fn footer(&self) -> String {
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
         if !self.status.is_empty() {
-            return self.status.clone();
+            return Some(vec![note(self.status.clone())]);
         }
-        let legend = format!("{DIM}space tick \u{b7} a tick all \u{b7} h for the filters{OFF}");
-        let r = if self.refreshing {
-            "refreshing\u{2026}"
-        } else {
-            "r refresh"
+        let mut items = match self.at(self.sel) {
+            At::Bulk => vec![
+                key("enter", "act on the ticked"),
+                key("space", "unticks them"),
+            ],
+            At::Pr(_) => vec![key("enter", "its menu"), key("o", "browser")],
+            At::Nothing => Vec::new(),
         };
-        match self.at(self.sel) {
-            At::Bulk => format!(
-                "enter what to do with the ticked ones \u{b7} space unticks them \u{b7} {r}\n{legend}"
-            ),
-            At::Pr(_) => {
-                format!("enter what you can do to it \u{b7} o browser \u{b7} {r}\n{legend}")
-            }
-            At::Nothing => format!("{r}\n{legend}"),
-        }
+        items.push(if self.refreshing {
+            note("refreshing\u{2026}")
+        } else {
+            key("r", "refresh")
+        });
+        items.extend([
+            key("space", "tick"),
+            key("a", "tick all"),
+            key("h", "filters"),
+        ]);
+        Some(items)
     }
 }
 

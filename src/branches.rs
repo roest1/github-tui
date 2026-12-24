@@ -46,12 +46,13 @@ use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
-use tui_core::{nav::Action, Flow, Pane, Row, Screen, Split, Tick};
+use tui_core::{nav::Action, Flow, FooterItem, Pane, Row, Screen, Split, Tick};
 
 use crate::gh::{headline, Fetcher, Got, Req, PAGE};
+use crate::keys::{key, note, said};
 use crate::menu::{Act, Item, Menu, Writes};
 use crate::model::Verdict;
-use crate::paint::{idx, DIM, GRY, OFF, ORG, RED};
+use crate::paint::{idx, GRY, OFF, ORG, RED};
 use crate::root::PrJump;
 use crate::time;
 
@@ -1316,34 +1317,32 @@ impl Screen for Branches {
     }
 
     fn footer(&self) -> String {
-        let legend = format!(
-            "{DIM}\u{25cf} here  \u{25cb} local copy  \u{2b50} default  \u{1f512} protected  behind \u{2502} ahead vs default{OFF}"
-        );
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
         let pr_hint = self
             .branch_at(self.sel)
             .and_then(|b| self.prs.get(&b.name).map(|(n, _)| *n));
-        let mut keys = match (self.at(self.sel), pr_hint) {
-            (At::Head(_), _) => "enter open/close \u{b7} f fetch \u{b7} r refresh".to_string(),
-            (At::Default(_) | At::Branch(..), Some(n)) => {
-                format!(
-                    "enter what you can do to it \u{b7} p PR #{n} \u{b7} f fetch \u{b7} r refresh"
-                )
+        let mut items: Vec<FooterItem> = self.notices().into_iter().map(note).collect();
+        match self.at(self.sel) {
+            At::Head(_) => items.push(key("enter", "open/close")),
+            At::Default(_) | At::Branch(..) => {
+                items.push(key("enter", "its menu"));
+                items.extend(pr_hint.map(|n| key("p", format!("PR #{n}"))));
             }
-            (At::Default(_) | At::Branch(..), None) => {
-                "enter what you can do to it \u{b7} f fetch \u{b7} r refresh".to_string()
-            }
-            (At::Nothing, _) => "f fetch \u{b7} r refresh".to_string(),
-        };
-        // On the keys' own line, so the footer does not grow and shrink by a
-        // row around every refresh. The footer because there is no pane: the
-        // word used to be set and shown nowhere.
-        if !self.status.is_empty() {
-            keys.push_str(&format!(" \u{b7} {ORG}{}{OFF}", self.status));
+            At::Nothing => {}
         }
-        let mut lines = self.notices();
-        lines.push(keys);
-        lines.push(legend);
-        lines.join("\n")
+        items.extend([key("f", "fetch"), key("r", "refresh")]);
+        // Beside the keys, so the footer does not grow and shrink by a row
+        // around every refresh. The footer because there is no pane: the word
+        // used to be set and shown nowhere.
+        if !self.status.is_empty() {
+            items.push(note(format!("{ORG}{}{OFF}", self.status)));
+        }
+        items.push(note(
+            "\u{25cf} here  \u{25cb} local copy  \u{2b50} default  \u{1f512} protected  behind \u{2502} ahead vs default",
+        ));
+        Some(items)
     }
 }
 

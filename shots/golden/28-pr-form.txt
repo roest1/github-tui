@@ -37,4 +37,4 @@ edit PR #213 · sam-dev/lighthouse
                                                │
                                                │
                                                │
- enter opens textbox · / filter · < collapse · - back · ctrl-c quit
+  enter opens textbox · / filter · < collapse · - back · ctrl-c quit

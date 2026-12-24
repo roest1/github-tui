@@ -34,9 +34,10 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::Value;
-use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
+use tui_core::{nav::Action, Flow, FooterItem, Pane, Row, Screen, Tick};
 
 use crate::gh::{self, Fetcher, Got, Req};
+use crate::keys::{key, said};
 use crate::paint::{idx, BOLD, DIM, GRY, OFF, ORG, RED, YEL};
 
 /// One rule, as `rules/branches/{branch}` returns it.
@@ -664,13 +665,17 @@ impl Screen for Rules {
     }
 
     fn footer(&self) -> String {
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
+        let mut items = vec![key("o", "browser"), key("r", "refresh")];
         // Nothing to open when nothing applies or nothing could be read, and a
         // footer offering a key that does nothing is the same small lie as a
         // filter hiding rows.
-        if self.sets.is_empty() || self.error.is_some() {
-            return "o browser \u{b7} r refresh".into();
+        if !self.sets.is_empty() && self.error.is_none() {
+            items.insert(0, key("enter", "open/close"));
         }
-        "enter open/close \u{b7} o browser \u{b7} r refresh".into()
+        Some(items)
     }
 }
 

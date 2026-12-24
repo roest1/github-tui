@@ -35,6 +35,6 @@ merge · sam-dev/lighthouse #211
                                                     │
                                                     │
                                                     │
- enter ask to run · o browser · r refresh       │
- / filter · y copy · < collapse · - back        │  $ gh pr merge 211 --merge --delete-branch --auto --repo sam-dev/lighthouse
- ctrl-c quit                                    │
+  enter ask to run · o browser · r refresh      │
+  / filter · y copy · < collapse · - back       │  $ gh pr merge 211 --merge --delete-branch --auto --repo sam-dev/lighthouse
+  ctrl-c quit                                   │

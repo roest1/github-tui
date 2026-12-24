@@ -19,10 +19,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tui_core::{nav::Action, CommandLine, Flow, Pane, Row, Screen, Tick};
+use tui_core::{nav::Action, CommandLine, Flow, FooterItem, Pane, Row, Screen, Tick};
 
 use crate::about::wrap;
 use crate::gh::{Fetcher, Got, Maybe, Req, IN_FLIGHT};
+use crate::keys::{key, note, said};
 use crate::menu::{typed_words, Writes};
 use crate::paint::{idx, GRN, GRY, OFF, ORG, RED};
 use crate::pull::{across, Answer, Plain, Policy, Pull, Reader};
@@ -916,11 +917,17 @@ impl Screen for Merge {
     }
 
     fn footer(&self) -> String {
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
         if let Some(armed) = &self.armed {
             let what = match armed.at {
                 _ if armed.bypass => {
-                    return "cannot be undone \u{b7} y merge past the rules \u{b7} any other key cancels"
-                        .into()
+                    return Some(vec![
+                        note("cannot be undone"),
+                        key("y", "merge past the rules"),
+                        note("any other key cancels"),
+                    ])
                 }
                 At::Checkout => "checkout",
                 At::UpdateBranch => "update branch",
@@ -928,33 +935,34 @@ impl Screen for Merge {
                 At::AutoOff => "stop auto-merge",
                 _ => "merge",
             };
-            return format!("y confirm {what} \u{b7} any other key cancels");
+            return Some(vec![
+                key("y", format!("confirm {what}")),
+                note("any other key cancels"),
+            ]);
         }
         if let Phase::Running(flight) = &self.phase {
-            return format!(
+            return Some(vec![note(format!(
                 "{} {} #{}\u{2026}",
                 flight.spinner(),
                 flight.verb,
                 self.number
-            );
+            ))]);
         }
-        match self.at(self.sel) {
-            At::MethodHead => "enter open/close \u{b7} o browser \u{b7} r refresh".into(),
-            At::MethodOpt(_) => "enter pick method \u{b7} h collapse".into(),
-            At::DeleteBranch | At::Bypass => {
-                "enter/space toggle \u{b7} o browser \u{b7} r refresh".into()
+        let first = match self.at(self.sel) {
+            At::MethodHead => Some(key("enter", "open/close")),
+            At::MethodOpt(_) => {
+                return Some(vec![key("enter", "pick method"), key("h", "collapse")])
             }
-            At::MergeNow if self.plain() == Plain::Refused => {
-                "it cannot merge yet \u{b7} o browser \u{b7} r refresh".into()
-            }
-            At::MergeNow if self.plain() == Plain::NotSaid => {
-                "github has not said yet \u{b7} o browser \u{b7} r refresh".into()
-            }
+            At::DeleteBranch | At::Bypass => Some(key("enter/space", "toggle")),
+            At::MergeNow if self.plain() == Plain::Refused => Some(note("it cannot merge yet")),
+            At::MergeNow if self.plain() == Plain::NotSaid => Some(note("github has not said yet")),
             At::Checkout | At::UpdateBranch | At::AutoOn | At::AutoOff | At::MergeNow => {
-                "enter ask to run \u{b7} o browser \u{b7} r refresh".into()
+                Some(key("enter", "ask to run"))
             }
-            At::Status | At::Nothing => "o browser \u{b7} r refresh".into(),
-        }
+            At::Status | At::Nothing => None,
+        };
+        let rest = [key("o", "browser"), key("r", "refresh")];
+        Some(first.into_iter().chain(rest).collect())
     }
 }
 

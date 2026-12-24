@@ -67,10 +67,13 @@ use std::time::Instant;
 
 use image::{imageops::FilterType, ImageEncoder, RgbaImage};
 use serde::Deserialize;
-use tui_core::{nav::Action, width::width, Canvas, Flow, Image, Pane, Row, Screen, Tick};
+use tui_core::{
+    nav::Action, width::width, Canvas, Flow, FooterItem, Image, Pane, Row, Screen, Tick,
+};
 
 use crate::charts;
 use crate::gh::{Fetcher, Got, Maybe, Req, PAGE};
+use crate::keys::{key, note, said};
 use crate::menu::{Act, Item, Menu, Writes};
 use crate::model::{Job, Run, Verdict};
 use crate::paint::{idx, BLU, BOLD, DIM, GRN, GRY, OFF, RED, YEL};
@@ -2225,21 +2228,25 @@ impl Screen for About {
     }
 
     fn footer(&self) -> String {
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
         if !self.status.is_empty() {
-            return self.status.clone();
+            return Some(vec![note(self.status.clone())]);
         }
         let edits = self.got_info().is_some_and(Info::can_edit);
-        match self.at(self.sel) {
+        let read = key("v", "README");
+        let mut items = match self.at(self.sel) {
             At::Description | At::Topics if edits => {
-                "enter edit \u{b7} v read the README \u{b7} o browser \u{b7} r refresh".into()
+                vec![key("enter", "edit"), read, key("o", "browser")]
             }
-            At::Facts | At::Counts if self.has_community() => {
-                "v read the README \u{b7} o community \u{b7} r refresh".into()
-            }
-            At::Actions => "v read the README \u{b7} o actions \u{b7} r refresh".into(),
-            At::Person(_) => "v read the README \u{b7} o profile \u{b7} r refresh".into(),
-            _ => "v read the README \u{b7} o browser \u{b7} r refresh".into(),
-        }
+            At::Facts | At::Counts if self.has_community() => vec![read, key("o", "community")],
+            At::Actions => vec![read, key("o", "actions")],
+            At::Person(_) => vec![read, key("o", "profile")],
+            _ => vec![read, key("o", "browser")],
+        };
+        items.push(key("r", "refresh"));
+        Some(items)
     }
 }
 

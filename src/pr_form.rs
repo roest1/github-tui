@@ -12,11 +12,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use tui_core::{nav::Action, CommandLine, Flow, Pane, Row, Screen, Tick};
+use tui_core::{nav::Action, CommandLine, Flow, FooterItem, Pane, Row, Screen, Tick};
 
 use crate::about::wrap;
 use crate::drafts::Fields;
 use crate::gh::{headline, Fetcher, Got, Req, IN_FLIGHT};
+use crate::keys::{key, note, said};
 use crate::menu::{spinner, typed_words, Writes};
 use crate::paint::{idx, BOLD, DIM, GRN, GRY, OFF, ORG, RED, YEL};
 
@@ -979,28 +980,31 @@ impl Screen for PrForm {
     }
 
     fn footer(&self) -> String {
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
         if let Some(run) = &self.running {
             let spin = spinner(run.started);
-            return format!("{spin} submitting\u{2026}");
+            return Some(vec![note(format!("{spin} submitting\u{2026}"))]);
         }
         if self.armed.is_some() {
-            return "y to go ahead \u{b7} any other key cancels".into();
+            return Some(vec![key("y", "to go ahead"), note("any other key cancels")]);
         }
         if !self.status.is_empty() {
-            return self.status.clone();
+            return Some(vec![note(self.status.clone())]);
         }
         if let Some(outcome) = &self.outcome {
-            return match outcome {
-                Outcome::Ok(_) => "\u{2713} saved \u{b7} - back".into(),
-                Outcome::Err(why) => format!("\u{2717} {}", headline(why)),
-            };
+            return Some(match outcome {
+                Outcome::Ok(_) => vec![note("\u{2713} saved"), key("-", "back")],
+                Outcome::Err(why) => vec![note(format!("\u{2717} {}", headline(why)))],
+            });
         }
-        match self.at(self.sel) {
-            At::Title | At::Body => "enter opens textbox".into(),
-            At::Draft => "enter or space toggles draft".into(),
-            At::Submit => "enter asks, then y submits in-TUI".into(),
-            _ => "enter edits".into(),
-        }
+        Some(vec![match self.at(self.sel) {
+            At::Title | At::Body => key("enter", "opens textbox"),
+            At::Draft => key("enter or space", "toggles draft"),
+            At::Submit => key("enter", "asks, then y submits in-TUI"),
+            _ => key("enter", "edits"),
+        }])
     }
 }
 

@@ -42,10 +42,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tui_core::{nav::Action, CommandLine, Flow, Pane, Row, Screen, Tick};
+use tui_core::{nav::Action, CommandLine, Flow, FooterItem, Pane, Row, Screen, Tick};
 
 use crate::drafts::{Drafts, Fields};
 use crate::gh::{headline, Fetcher, Got, Req, Secret, IN_FLIGHT};
+use crate::keys::{key, note, said};
 use crate::paint::{BOLD, DIM, GRN, GRY, OFF, ORG, RED};
 
 /// One frame of "still going", from how long it has been. It is only ever in a
@@ -1000,32 +1001,40 @@ impl Screen for Menu {
     }
 
     fn footer(&self) -> String {
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
         if let Some(run) = &self.running {
             let spin = spinner(run.started);
-            return format!("{spin} running {}\u{2026}", run.label);
+            return Some(vec![note(format!("{spin} running {}\u{2026}", run.label))]);
         }
         if self.pending.is_some() {
-            return "y to go ahead \u{b7} any other key leaves it".into();
+            return Some(vec![
+                key("y", "to go ahead"),
+                note("any other key leaves it"),
+            ]);
         }
         if !self.status.is_empty() {
-            return self.status.clone();
+            return Some(vec![note(self.status.clone())]);
         }
         if let Some(outcome) = &self.outcome {
-            match outcome {
+            return Some(match outcome {
                 Outcome::Ok { label, .. } => {
-                    return format!("\u{2713} {label} done \u{b7} - back");
+                    vec![note(format!("\u{2713} {label} done")), key("-", "back")]
                 }
                 Outcome::Err { label, why, .. } => {
-                    return format!("\u{2717} {label}: {}", headline(why));
+                    vec![note(format!("\u{2717} {label}: {}", headline(why)))]
                 }
+            });
+        }
+        Some(match self.items.get(self.sel) {
+            Some(i) if i.destructive => {
+                vec![key("enter", "asks, then y"), note("cannot be undone")]
             }
-        }
-        match self.items.get(self.sel) {
-            Some(i) if i.destructive => "enter asks, then y \u{b7} cannot be undone".into(),
-            Some(i) if i.asks => "enter asks, then y".into(),
-            Some(_) => "enter runs it".into(),
-            None => "nothing here".into(),
-        }
+            Some(i) if i.asks => vec![key("enter", "asks, then y")],
+            Some(_) => vec![key("enter", "runs it")],
+            None => vec![note("nothing here")],
+        })
     }
 }
 

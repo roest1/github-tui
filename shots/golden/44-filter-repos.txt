@@ -36,5 +36,5 @@
                                                │
                                                │
                                                │
- filter: light█  1 of 6 · ↑↓ move · enter keep · esc clear
- space for another · a,b either · -word without
+  filter: light█  1 of 6 · ↑↓ move · enter keep · esc clear
+  space for another · a,b either · -word without

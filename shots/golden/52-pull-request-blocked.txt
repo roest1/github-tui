@@ -36,5 +36,5 @@ pull request · #211  Fog horn: one blast every thirty seconds, not every three
                                                     │
                                                     │
                                                     │
- enter asks, then y · r refresh · / filter      │  $ cd ~/github/public/lighthouse && gh pr checkout 211 --repo sam-dev/lighthouse
- y copy · < collapse · - back · ctrl-c quit     │
+  enter asks, then y · r refresh · / filter     │  $ cd ~/github/public/lighthouse && gh pr checkout 211 --repo sam-dev/lighthouse
+  y copy · < collapse · - back · ctrl-c quit    │

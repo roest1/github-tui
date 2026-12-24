@@ -35,6 +35,6 @@
 
 
 
- enter what you can do to it · f fetch · r refresh
- ● here  ○ local copy  ⭐ default  🔒 protected  behind │ …
- k at the top row reaches the tabs · / filter · - back
+  enter its menu · f fetch · r refresh
+  ● here  ○ local copy  ⭐ default  🔒 protected  behind │
+  ahead vs default · hjkl navigate · / filter · - back

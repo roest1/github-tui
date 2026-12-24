@@ -35,6 +35,6 @@ selection · 2 pull requests
                                                     │
                                                     │
                                                     │
- enter asks, then y · cannot be undone          │  $ sh -c 's=0; for n in $0; do "$@" "$n" || s=1; done; exit $s' '213 211' gh pr close
- / filter · y copy · < collapse · - back        │    --repo sam-dev/lighthouse
- ctrl-c quit                                    │
+  enter asks, then y · cannot be undone         │  $ sh -c 's=0; for n in $0; do "$@" "$n" || s=1; done; exit $s' '213 211' gh pr close
+  / filter · y copy · < collapse · - back       │    --repo sam-dev/lighthouse
+  ctrl-c quit                                   │

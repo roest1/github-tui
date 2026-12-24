@@ -35,6 +35,6 @@ merge · sam-dev/tide-clock #31
                                                     │
                                                     │
                                                     │
- enter ask to run · o browser · r refresh       │
- / filter · y copy · < collapse · - back        │  $ cd ~/github/public/tide-clock && gh pr checkout 31 --repo sam-dev/tide-clock
- ctrl-c quit                                    │
+  enter ask to run · o browser · r refresh      │
+  / filter · y copy · < collapse · - back       │  $ cd ~/github/public/tide-clock && gh pr checkout 31 --repo sam-dev/tide-clock
+  ctrl-c quit                                   │

@@ -16,9 +16,10 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use tui_core::{nav::Action, Canvas, Flow, Pane, Row, Screen, Split, Tabs, Tick};
+use tui_core::{nav::Action, Canvas, Flow, FooterItem, Pane, Row, Screen, Split, Tabs, Tick};
 
 use crate::index::{self, Remote, Repo};
+use crate::keys::{key, note, said};
 
 /// Shared one-shot request from `Branches` to jump to the `Pull Requests` tab
 /// focused on a specific PR number.
@@ -110,7 +111,10 @@ impl Screen for RepoHost {
         self.host.answered(text)
     }
     fn footer(&self) -> String {
-        self.host.footer()
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
+        self.host.footer_items()
     }
     fn pane(&mut self, sel: usize, cols: u16, rows: u16) -> Pane {
         self.host.pane(sel, cols, rows)
@@ -658,12 +662,17 @@ impl Screen for Root {
     }
 
     fn footer(&self) -> String {
-        match self.at(self.focus_sel) {
-            At::Lane(_) => "enter open/close".into(),
-            At::Repo(i) if self.repos[i].is_github() => "enter open \u{b7} o browser".into(),
-            At::Repo(_) => "o browser \u{b7} nothing on github to ask about".into(),
-            At::Nothing => "j/k move · h/l close/open".into(),
-        }
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
+        Some(match self.at(self.focus_sel) {
+            At::Lane(_) => vec![key("enter", "open/close")],
+            At::Repo(i) if self.repos[i].is_github() => {
+                vec![key("enter", "open"), key("o", "browser")]
+            }
+            At::Repo(_) => vec![key("o", "browser"), note("nothing on github to ask about")],
+            At::Nothing => vec![key("j/k", "move"), key("h/l", "close/open")],
+        })
     }
 }
 

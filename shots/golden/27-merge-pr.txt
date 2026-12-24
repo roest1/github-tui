@@ -35,6 +35,6 @@ merge · sam-dev/lighthouse #214
                                                │
                                                │
                                                │
- enter open/close · o browser · r refresh       │  $ gh pr merge 214 --merge --delete-branch --match-head-commit
- / filter · y copy · < collapse · - back        │    a6b8d032141e68112e80cbc66bb1a2b1cacce281 --repo sam-dev/lighthouse
- ctrl-c quit                                    │
+  enter open/close · o browser · r refresh      │  $ gh pr merge 214 --merge --delete-branch --match-head-commit
+  / filter · y copy · < collapse · - back       │    a6b8d032141e68112e80cbc66bb1a2b1cacce281 --repo sam-dev/lighthouse
+  ctrl-c quit                                   │

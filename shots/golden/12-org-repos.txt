@@ -36,5 +36,5 @@
                              │
                              │
                              │
- enter open · o browser · r refresh
- k at the top row reaches the tabs · / filter · < collapse · - back · ctrl-c quit
+                             │
+  enter open · o browser · r refresh · hjkl navigate · / filter · < collapse · - back · ctrl-c quit

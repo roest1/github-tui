@@ -44,9 +44,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use tui_core::{nav::Action, Flow, Pane, Row, Screen, Tick};
+use tui_core::{nav::Action, Flow, FooterItem, Pane, Row, Screen, Tick};
 
 use crate::gh::{Fetcher, Got, Maybe, Req, IN_FLIGHT};
+use crate::keys::{key, note, said};
 use crate::menu::{Act, Item, Menu, Writes};
 use crate::paint::{idx, BOLD, DIM, GRN, GRY, OFF, ORG, PUR, RED, YEL};
 use crate::runs::urlencode;
@@ -952,14 +953,21 @@ impl Screen for Envs {
     }
 
     fn footer(&self) -> String {
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
         if !self.status.is_empty() {
-            return self.status.clone();
+            return Some(vec![note(self.status.clone())]);
         }
-        match self.at(self.sel) {
-            At::Env(_) => "enter its menu \u{b7} o browser \u{b7} r refresh".into(),
-            At::New => "enter names it \u{b7} needs admin on the repo".into(),
-            At::Nothing => "o browser \u{b7} r refresh".into(),
-        }
+        Some(match self.at(self.sel) {
+            At::Env(_) => vec![
+                key("enter", "its menu"),
+                key("o", "browser"),
+                key("r", "refresh"),
+            ],
+            At::New => vec![key("enter", "names it"), note("needs admin on the repo")],
+            At::Nothing => vec![key("o", "browser"), key("r", "refresh")],
+        })
     }
 }
 
@@ -1353,16 +1361,22 @@ impl Screen for EnvMenu {
     }
 
     fn footer(&self) -> String {
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
         if !self.status.is_empty() {
-            return self.status.clone();
+            return Some(vec![note(self.status.clone())]);
         }
         if self.lost.is_some() {
-            return "r asks github again \u{b7} nothing here can run".into();
+            return Some(vec![
+                key("r", "asks github again"),
+                note("nothing here can run"),
+            ]);
         }
         if !self.current() {
-            return "reading it back from github\u{2026}".into();
+            return Some(vec![note("reading it back from github\u{2026}")]);
         }
-        self.menu.footer()
+        self.menu.footer_items()
     }
 }
 
@@ -1801,17 +1815,24 @@ impl Screen for Reviewers {
     }
 
     fn footer(&self) -> String {
+        said(self)
+    }
+    fn footer_items(&self) -> Option<Vec<FooterItem>> {
         if !self.status.is_empty() {
-            return self.status.clone();
+            return Some(vec![note(self.status.clone())]);
         }
-        match self.at(self.sel) {
-            Pick::Person(_) => "space or enter ticks \u{b7} k to the apply row".into(),
-            Pick::Apply if self.lost.is_some() => {
-                "r asks github again \u{b7} the set cannot be sent".into()
-            }
-            Pick::Apply => "enter sends the ticked set \u{b7} j into the list".into(),
-            Pick::Nothing => "r asks again \u{b7} k to the apply row".into(),
-        }
+        Some(match self.at(self.sel) {
+            Pick::Person(_) => vec![key("space or enter", "ticks"), key("k", "to the apply row")],
+            Pick::Apply if self.lost.is_some() => vec![
+                key("r", "asks github again"),
+                note("the set cannot be sent"),
+            ],
+            Pick::Apply => vec![
+                key("enter", "sends the ticked set"),
+                key("j", "into the list"),
+            ],
+            Pick::Nothing => vec![key("r", "asks again"), key("k", "to the apply row")],
+        })
     }
 }
 

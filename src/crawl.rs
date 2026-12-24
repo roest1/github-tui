@@ -25,6 +25,7 @@
 //! - `o` opens github.com and nowhere else, but on the screens in
 //!   `OPENS_ELSEWHERE`, and there only a web address.
 //! - `/` can open every group on it, or it is in `FOLDS_ITS_OWN`.
+//! - Its footer names its keys one by one.
 //! - A screen that asks GitHub for anything looks different once the answer
 //!   is "no" than while it is still waiting.
 //!
@@ -501,7 +502,11 @@ impl Crawl {
                 screen.on_action(Action::NextTab, 0);
             }
         }
-        screen.footer();
+        // A wrapper that forgets to hand them on answers `None`, and its whole
+        // footer goes back to one grey.
+        if screen.footer_items().is_none() {
+            self.broken.push(format!("{at}: its footer names no keys"));
+        }
         wrote
     }
 

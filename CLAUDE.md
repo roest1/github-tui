@@ -32,7 +32,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   threaded `gh api` caller and the cross-session cache), `scopes` (what the
   token may do, asked of the token), `model` (the API's types and the one place
   that says what a status MEANS), `render` (the pane bodies), `logs` (step
-  slicing, log colouring, and scrubbing what a log may send a terminal), `time`
+  slicing, log colouring, and scrubbing what a log may send a terminal), `keys` (which
+  words in a footer are keys), `time`
   (ISO 8601 without a date crate), `paint` (the palette), `crawl` (test only: every key on every
   row of every screen, see the eight rules below), plus the lib/bin pair.
 - `shots/` — what tui-core's `shots/run` takes pictures of. `*.scene` are the screens,
@@ -407,6 +408,19 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   split or expand (`'reviewers[][id]=7'`), and a command that runs in a clone
   starts with the `cd` to it. Text somebody wrote, a comment or a description, is
   cut in the box and whole in the pane under the `y` (`menu::long_text`).
+
+- **A footer is a list of keys, and its string is made from the list.** Every screen answers
+  `footer_items`, so tui-core draws each key bright and what it does quiet, and `footer` is
+  `keys::said`: written twice, the two would differ. A screen that wraps another hands the
+  items on, or the whole footer goes back to one grey; the crawl fails one that does not.
+  What has to stay true:
+
+  *Only what is pressed is a key.* A notice, an error and `any other key cancels` are
+  `keys::note`, so that beside a waited-on `y` the `y` alone stands out.
+
+  *Few words.* tui-core puts its own keys after the screen's and leaves out those that do
+  not fit on the last line, `- back` among them. `Told` says `hjkl navigate` for `Host`'s
+  sentence about `k` and the tabs, for the same reason.
 
 - **A pull request is one read, and the merge screen and the menu both draw it.**
   `pull::Reader` asks GraphQL once for what github.com's merge box shows, with the
