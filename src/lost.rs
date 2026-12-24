@@ -181,6 +181,11 @@ impl Screen for Told {
         self.read(action, flow)
     }
 
+    // Not read: a key the pane does not take comes back through `on_action`.
+    fn on_pane(&mut self, action: Action, sel: usize) -> Flow {
+        self.inner.on_pane(action, sel)
+    }
+
     // The rest is the screen's own.
     fn title(&self) -> String {
         self.inner.title()

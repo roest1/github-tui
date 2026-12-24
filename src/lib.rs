@@ -273,7 +273,7 @@ mod tests {
         ("PrForm", "28-pr-form"),
         ("PrMenu", "19-pull-request-menu"),
         ("Viewer", "29-diff-viewer"),
-        ("Doc", "56-readme-links"),
+        ("Doc", "56-readme-outline"),
     ];
 
     /// Read off the source, so a screen cannot be added and left out: every

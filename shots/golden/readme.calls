@@ -1,4 +1,4 @@
-# 56-readme-links
+# 56-readme-outline
 api -i -H Authorization: none https://github.com/sam-dev?tab=achievements
 api -i https://avatars.githubusercontent.com/u/1?v=4&s=96
 api -i https://avatars.githubusercontent.com/u/2?v=4&s=96
@@ -24,6 +24,3 @@ api -i users/sam-dev/social_accounts
 api graphql -f owner=sam-dev -f name=lighthouse -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){description isFork isArchived visibility viewerPermission stargazerCount forkCount watchers{totalCount} licenseInfo{spdxId} pushedAt defaultBranchRef{name} latestRelease{tagName} repositoryTopics(first:20){nodes{topic{name}}} languages(first:20,orderBy:{field:SIZE,direction:DESC}){totalSize edges{size node{name color}}}}}
 config get user -h github.com
 pr list --repo sam-dev/lighthouse --state open --limit 50 --json number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,isDraft,createdAt,updatedAt,additions,deletions,labels,statusCheckRollup,url,state,assignees
-# 57-linked-document
-api -i repos/sam-dev/lighthouse/contents/docs/wiring.md
-# 58-back-to-the-readme

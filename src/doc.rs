@@ -1,18 +1,21 @@
 //! What does this document link to, and what is behind the link?
 //!
-//! A README is the way into a repository's other documents, and in a pane its
-//! links were only blue words. Here they are the list, with the document beside
-//! them: `enter` on one opens the document it names in another screen like this
-//! one, and `-` comes back, as from any screen.
+//! A README is the way into a repository's other documents. Where Neovim draws
+//! one it has a cursor, and `enter` on a link under it goes where the link does
+//! (`readme::ReadmePane::on_pane`): a document of the repository opens in a
+//! screen like this one, and `-` comes back, as from any screen.
 //!
-//! A list and not a cursor inside the document, because Neovim draws the
-//! document and no key may reach it (`nvim`), and because text drawn without
-//! Neovim has no cursor either. Moving in the list shows the link where it is
-//! in the document, when Neovim is drawing it.
+//! Which link the cursor is on is read from the text here (`Map::at`), by the
+//! byte Neovim says it is at. Neovim is never asked what a link says.
+//!
+//! The screen is the document beside its headings, since a screen with a pane
+//! has a list. Not its links, which it had first: a link is followed where it
+//! is read, and a list of them was a second place to look for it.
 //!
 //! The document is a stranger's. A path that leaves the repository is no link,
 //! and of the addresses only http and https are.
 
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -24,11 +27,11 @@ use crate::keys::{key, note, said};
 use crate::markdown::attr;
 use crate::nvim::Spot;
 use crate::paint::idx;
-use crate::readme::{Readme, ReadmePane};
+use crate::readme::ReadmePane;
 
 /// Where a link goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Goes {
+pub(crate) enum Goes {
     /// Another markdown file of the repository, by its path from the root.
     Doc {
         path: String,
@@ -41,46 +44,44 @@ enum Goes {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Link {
-    text: String,
-    goes: Goes,
-    spot: Spot,
+pub(crate) struct Heading {
+    pub title: String,
+    /// 1 for `#`, to 6.
+    pub level: u8,
+    /// The line it is on, from 1.
+    pub line: usize,
+    /// What a link to it ends in, as GitHub makes it.
+    pub anchor: String,
 }
 
 /// What a document says about getting around in it.
-#[derive(Debug, Default)]
-struct Map {
-    links: Vec<Link>,
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Map {
+    /// The headings, in the order they are written.
+    pub headings: Vec<Heading>,
+    /// Every place a link is written, in the order they start: its bytes in the
+    /// text, and where it goes.
+    written: Vec<(Range<usize>, Goes)>,
+    /// The byte each line starts at.
+    starts: Vec<usize>,
     /// Every anchor, and the line it is on, from 1.
     anchors: Vec<(String, usize)>,
 }
 
 impl Map {
-    /// Read `text`, which is `path` in `repo`. A target linked twice is listed
-    /// once, where it is first.
-    fn of(repo: &str, path: &str, text: &str) -> Self {
+    /// Read `text`, which is `path` in `repo`.
+    pub fn of(repo: &str, path: &str, text: &str) -> Self {
         let mut map = Self::default();
-        // The links being read, each with its text so far. An `<a>` is one too.
-        let mut open: Vec<(String, String, usize)> = Vec::new();
-        let mut heading: Option<(String, usize)> = None;
-        let close = |map: &mut Self, (dest, said, from): (String, String, usize), to| {
-            let Some(goes) = goes(repo, path, &dest) else {
-                return;
-            };
-            if map.links.iter().any(|l| l.goes == goes) {
-                return;
+        map.starts = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+            .collect();
+        // The links being read, each with where it starts. An `<a>` is one too.
+        let mut open: Vec<(String, usize)> = Vec::new();
+        let mut heading: Option<(String, u8, usize)> = None;
+        let close = |map: &mut Self, (dest, from): (String, usize), to| {
+            if let Some(goes) = goes(repo, path, &dest) {
+                map.written.push((from..to, goes));
             }
-            let said = crate::logs::plain(&said);
-            let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
-            map.links.push(Link {
-                text: if said.is_empty() {
-                    crate::logs::plain(&dest)
-                } else {
-                    said
-                },
-                goes,
-                spot: spot(text, from, to),
-            });
         };
         let opts = Options::ENABLE_TABLES
             | Options::ENABLE_STRIKETHROUGH
@@ -99,34 +100,30 @@ impl Map {
                         LinkType::Email => format!("mailto:{dest_url}"),
                         _ => dest_url.into_string(),
                     };
-                    open.push((dest, String::new(), range.start));
+                    open.push((dest, range.start));
                 }
                 Event::End(TagEnd::Link) => {
                     if let Some(link) = open.pop() {
                         close(&mut map, link, range.end);
                     }
                 }
-                Event::Start(Tag::Heading { .. }) => heading = Some((String::new(), range.start)),
+                Event::Start(Tag::Heading { level, .. }) => {
+                    heading = Some((String::new(), level as u8, range.start));
+                }
                 Event::End(TagEnd::Heading(_)) => {
-                    if let Some((title, at)) = heading.take() {
-                        map.heading(&title, spot(text, at, at).line);
+                    if let Some((title, level, at)) = heading.take() {
+                        map.heading(&title, level, map.spot(at, at).line);
                     }
                 }
                 Event::Text(t) | Event::Code(t) => {
-                    open.iter_mut().for_each(|(_, said, _)| said.push_str(&t));
-                    if let Some((title, _)) = &mut heading {
+                    if let Some((title, ..)) = &mut heading {
                         title.push_str(&t);
                     }
-                }
-                Event::SoftBreak | Event::HardBreak => {
-                    open.iter_mut().for_each(|(_, said, _)| said.push(' '));
                 }
                 Event::Html(html) | Event::InlineHtml(html) => {
                     let mut rest = &html[..];
                     while let Some(at) = rest.find('<') {
-                        let (words, tagged) = rest.split_at(at);
-                        open.iter_mut()
-                            .for_each(|(_, said, _)| said.push_str(words));
+                        let tagged = &rest[at..];
                         let from = range.start + (html.len() - tagged.len());
                         let Some(end) = tagged.find('>') else { break };
                         let tag = &tagged[1..end];
@@ -134,16 +131,13 @@ impl Map {
                         for name in ["id", "name"] {
                             let anchor = attr(tag, name);
                             if !anchor.is_empty() {
-                                let line = spot(text, from, from).line;
+                                let line = map.spot(from, from).line;
                                 map.anchors.push((anchor.to_lowercase(), line));
                             }
                         }
                         let href = attr(tag, "href");
                         if tag.starts_with("a ") && !href.is_empty() {
-                            open.push((href.into(), String::new(), from));
-                        } else if tag.starts_with("img ") {
-                            let alt = attr(tag, "alt");
-                            open.iter_mut().for_each(|(_, said, _)| said.push_str(alt));
+                            open.push((href.into(), from));
                         } else if tag == "/a" {
                             if let Some(link) = open.pop() {
                                 close(&mut map, link, from + end + 1);
@@ -154,12 +148,58 @@ impl Map {
                 _ => {}
             }
         }
+        map.written.sort_by_key(|(bytes, _)| bytes.start);
         map
+    }
+
+    /// The bytes `from..to` of the text as lines and the bytes of them.
+    fn spot(&self, from: usize, to: usize) -> Spot {
+        let place = |byte: usize| {
+            let line = self.starts.partition_point(|start| *start <= byte).max(1);
+            (line, byte - self.starts[line - 1])
+        };
+        let ((line, from), (to_line, to)) = (place(from), place(to));
+        Spot {
+            line,
+            from,
+            to_line,
+            to,
+        }
+    }
+
+    /// The byte of the text that the byte `col` of `line` is. Lines from 1.
+    fn byte(&self, (line, col): (usize, usize)) -> usize {
+        let line = line.clamp(1, self.starts.len());
+        self.starts[line - 1] + col
+    }
+
+    /// Where the link written at `at` goes, a line from 1 and a byte of it,
+    /// and where that writing of it is. The innermost, where one is inside
+    /// another.
+    pub fn at(&self, at: (usize, usize)) -> Option<(&Goes, Spot)> {
+        let byte = self.byte(at);
+        let on = self.written.iter().rfind(|(b, _)| b.contains(&byte));
+        on.map(|(b, goes)| (goes, self.spot(b.start, b.end)))
+    }
+
+    /// The next link written after `at`, or the last one before it. `None`
+    /// past the last and before the first: the cursor does not go round.
+    pub fn beside(&self, at: (usize, usize), after: bool) -> Option<Spot> {
+        let byte = self.byte(at);
+        let found = match after {
+            true => self.written.iter().find(|(b, _)| b.start > byte),
+            false => self.written.iter().rfind(|(b, _)| b.end <= byte),
+        };
+        found.map(|(b, _)| self.spot(b.start, b.end))
+    }
+
+    pub fn has_links(&self) -> bool {
+        !self.written.is_empty()
     }
 
     /// The anchor GitHub gives a heading: its words in lower case with hyphens
     /// for spaces, no punctuation, and a number from the second alike on.
-    fn heading(&mut self, title: &str, line: usize) {
+    fn heading(&mut self, title: &str, level: u8, line: usize) {
         let slug: String = title
             .trim()
             .to_lowercase()
@@ -174,25 +214,20 @@ impl Map {
             n += 1;
             anchor = format!("{slug}-{n}");
         }
-        self.anchors.push((anchor, line));
+        self.anchors.push((anchor.clone(), line));
+        let title = crate::logs::plain(title);
+        self.headings.push(Heading {
+            title: title.split_whitespace().collect::<Vec<_>>().join(" "),
+            level,
+            line,
+            anchor,
+        });
     }
 
-    fn line_of(&self, anchor: &str) -> Option<usize> {
+    pub fn line_of(&self, anchor: &str) -> Option<usize> {
         let anchor = anchor.to_lowercase();
         let found = self.anchors.iter().find(|(a, _)| *a == anchor);
         found.map(|(_, line)| *line)
-    }
-}
-
-/// The bytes `from..to` of `text`, as the line `from` is on and the columns
-/// there. What goes on past the line's end is left out.
-fn spot(text: &str, from: usize, to: usize) -> Spot {
-    let start = text[..from].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[from..].find('\n').map_or(text.len(), |i| from + i);
-    Spot {
-        line: text[..from].matches('\n').count() + 1,
-        from: from - start,
-        to: to.min(end) - start,
     }
 }
 
@@ -289,10 +324,8 @@ fn on_github(repo: &str, path: &str) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum At {
-    Head(&'static str),
-    Gap,
-    Link(usize),
-    /// The one row there is when there are no links to list.
+    Heading(usize),
+    /// The one row there is when there are no headings to list.
     Nothing,
 }
 
@@ -300,10 +333,8 @@ pub struct Doc {
     repo: String,
     /// The path asked for, which names the screen before the answer is here.
     path: String,
-    clone: Option<PathBuf>,
     fetch: Arc<Fetcher>,
     page: ReadmePane,
-    map: Map,
     /// The heading the link that opened this named, until it is gone to.
     anchor: Option<String>,
     sel: usize,
@@ -314,20 +345,25 @@ pub struct Doc {
 impl Doc {
     /// The README, which the screen this opens over has already.
     pub fn readme(repo: &str, path: &str, clone: Option<PathBuf>, fetch: Arc<Fetcher>) -> Self {
-        let page = ReadmePane::new(repo, clone.clone(), Arc::clone(&fetch));
-        Self::with(repo, path, clone, fetch, page, None)
+        let page = ReadmePane::new(repo, clone, Arc::clone(&fetch));
+        Self::with(repo, path, fetch, page, None)
     }
 
-    fn open(&self, path: &str, anchor: Option<String>) -> Self {
-        let (clone, fetch) = (self.clone.clone(), Arc::clone(&self.fetch));
-        let page = ReadmePane::doc(&self.repo, path, clone.clone(), Arc::clone(&fetch));
-        Self::with(&self.repo, path, clone, fetch, page, anchor)
+    /// The document at `path`, opened at the heading `anchor` names.
+    pub fn linked(
+        repo: &str,
+        path: &str,
+        anchor: Option<String>,
+        clone: Option<PathBuf>,
+        fetch: Arc<Fetcher>,
+    ) -> Self {
+        let page = ReadmePane::doc(repo, path, clone, Arc::clone(&fetch));
+        Self::with(repo, path, fetch, page, anchor)
     }
 
     fn with(
         repo: &str,
         path: &str,
-        clone: Option<PathBuf>,
         fetch: Arc<Fetcher>,
         mut page: ReadmePane,
         anchor: Option<String>,
@@ -336,124 +372,66 @@ impl Doc {
         let mut me = Self {
             repo: repo.into(),
             path: path.into(),
-            clone,
             epoch_seen: fetch.epoch(),
             fetch,
             page,
-            map: Map::default(),
             anchor,
             sel: 0,
             status: String::new(),
         };
         me.sync();
-        me.sel = me.first();
         me
     }
 
     fn sync(&mut self) {
+        let on = self.heading(self.sel).map(|h| h.anchor.clone());
         // Never "there is none": something said there is one.
         if !self.page.sync(false) {
             return;
         }
-        let on = self.at(self.sel);
-        self.map = match &self.page.readme {
-            Maybe::Got(Some(Readme { path, text, .. })) => Map::of(&self.repo, path, text),
-            _ => Map::default(),
-        };
-        if self.at(self.sel) != on || matches!(on, At::Nothing) {
-            self.sel = self.first();
-        }
+        // The same heading in the text that came, wherever it is now.
+        let headings = &self.page.map.headings;
+        let same = on.and_then(|on| headings.iter().position(|h| h.anchor == on));
+        self.sel = same.unwrap_or(0);
         if !matches!(self.page.readme, Maybe::Got(_)) {
             return;
         }
         if let Some(anchor) = self.anchor.take() {
+            let named = |h: &Heading| h.anchor.eq_ignore_ascii_case(&anchor);
+            if let Some(row) = self.page.map.headings.iter().position(named) {
+                self.sel = row;
+            }
             self.go_to(&anchor);
         }
     }
 
     /// Show the heading `anchor` names, or say why not.
     fn go_to(&mut self, anchor: &str) {
-        let named = crate::logs::plain(anchor);
-        match self.map.line_of(anchor) {
-            None => self.status = format!("no heading here is #{named}"),
-            Some(line) => {
-                let spot = Spot {
-                    line,
-                    from: 0,
-                    to: 0,
-                };
-                self.page.show(spot);
-            }
+        if let Err(why) = self.page.go_to(anchor) {
+            self.status = why;
         }
-    }
-
-    /// The documents first: they are what this screen is for, and a README
-    /// often opens with a dozen badges.
-    fn layout(&self) -> Vec<At> {
-        let mut out = Vec::new();
-        let kind = |goes: &Goes| match goes {
-            Goes::Doc { .. } => 0,
-            Goes::Here(_) => 1,
-            Goes::Web(_) => 2,
-        };
-        for (n, head) in ["documents", "on this page", "in the browser"]
-            .into_iter()
-            .enumerate()
-        {
-            let of_it = |(i, l): (usize, &Link)| (kind(&l.goes) == n).then_some(At::Link(i));
-            let links: Vec<At> = self
-                .map
-                .links
-                .iter()
-                .enumerate()
-                .filter_map(of_it)
-                .collect();
-            if links.is_empty() {
-                continue;
-            }
-            if !out.is_empty() {
-                out.push(At::Gap);
-            }
-            out.push(At::Head(head));
-            out.extend(links);
-        }
-        if out.is_empty() {
-            out.push(At::Nothing);
-        }
-        out
     }
 
     fn at(&self, row: usize) -> At {
-        self.layout().get(row).copied().unwrap_or(At::Nothing)
-    }
-
-    fn first(&self) -> usize {
-        let layout = self.layout();
-        let first = layout
-            .iter()
-            .position(|a| matches!(a, At::Link(_) | At::Nothing));
-        first.unwrap_or(0)
-    }
-
-    fn link(&self, row: usize) -> Option<&Link> {
-        match self.at(row) {
-            At::Link(i) => self.map.links.get(i),
-            _ => None,
+        match row < self.page.map.headings.len() {
+            true => At::Heading(row),
+            false => At::Nothing,
         }
     }
 
-    /// What `o` opens for a row: the link itself, or this document.
+    fn heading(&self, row: usize) -> Option<&Heading> {
+        match self.at(row) {
+            At::Heading(i) => self.page.map.headings.get(i),
+            At::Nothing => None,
+        }
+    }
+
+    /// What `o` opens for a row: this document, at the row's heading.
     fn url(&self, row: usize) -> String {
         let here = on_github(&self.repo, &self.path);
-        let (page, anchor) = match self.link(row).map(|l| &l.goes) {
-            Some(Goes::Web(url)) => return url.clone(),
-            Some(Goes::Doc { path, anchor }) => (on_github(&self.repo, path), anchor.as_ref()),
-            Some(Goes::Here(anchor)) => (here, Some(anchor)),
-            None => (here, None),
-        };
-        match anchor {
-            Some(a) => format!("{page}#{}", percent(a, b"")),
-            None => page,
+        match self.heading(row) {
+            Some(h) => format!("{here}#{}", percent(&h.anchor, b"")),
+            None => here,
         }
     }
 }
@@ -469,14 +447,14 @@ impl Screen for Doc {
 
     fn focus(&mut self, sel: usize) {
         // Told again about the row it is on, it would take a page somebody
-        // scrolled, or one opened at a heading, back to the link.
+        // scrolled back to the heading.
         if sel == self.sel {
             return;
         }
         self.sel = sel;
         self.status.clear();
-        if let Some(spot) = self.link(sel).map(|l| l.spot) {
-            self.page.show(spot);
+        if let Some(line) = self.heading(sel).map(|h| h.line) {
+            self.page.show(Spot::heading(line));
         }
     }
 
@@ -497,39 +475,24 @@ impl Screen for Doc {
     }
 
     fn rows(&mut self) -> Vec<Row> {
-        let row = |at| match at {
-            At::Gap => Row::spacer(),
-            At::Head(head) => {
-                let mut r = Row::leaf(format!("{}{head}{}", crate::paint::GRY, crate::paint::OFF));
-                r.selectable = false;
-                r
-            }
-            At::Nothing => match &self.page.readme {
+        let headings = &self.page.map.headings;
+        if headings.is_empty() {
+            return vec![match &self.page.readme {
                 Maybe::Waiting => Row::leaf("asking github\u{2026}"),
                 Maybe::Cannot(why) => Row::leaf("could not read the document")
                     .detail(why.clone())
                     .badged("!", idx::RED),
-                Maybe::Got(_) => Row::leaf("no links in this document"),
-            },
-            At::Link(i) => {
-                let link = &self.map.links[i];
-                let to = match &link.goes {
-                    Goes::Doc { path, anchor } => match anchor {
-                        Some(a) => format!("{path}#{a}"),
-                        None => path.clone(),
-                    },
-                    Goes::Here(anchor) => format!("#{anchor}"),
-                    Goes::Web(url) => url
-                        .split_once("://")
-                        .map_or(url.as_str(), |(_, rest)| rest)
-                        .to_string(),
-                };
-                let mut r = Row::leaf(link.text.clone()).detail(crate::logs::plain(&to));
-                r.depth = 1;
-                r
-            }
+                Maybe::Got(_) => Row::leaf("no headings in this document"),
+            }];
+        }
+        // A document that starts at `##` is not indented for it.
+        let top = headings.iter().map(|h| h.level).min().unwrap_or(1);
+        let row = |h: &Heading| {
+            let mut r = Row::leaf(h.title.clone());
+            r.depth = u16::from(h.level - top);
+            r
         };
-        self.layout().into_iter().map(row).collect()
+        headings.iter().map(row).collect()
     }
 
     fn canvas(&mut self) -> Option<&mut dyn Canvas> {
@@ -543,6 +506,10 @@ impl Screen for Doc {
         Pane { image: None, lines }
     }
 
+    fn on_pane(&mut self, action: Action, _sel: usize) -> Flow {
+        self.page.on_pane(action).unwrap_or(Flow::Continue)
+    }
+
     fn on_action(&mut self, action: Action, sel: usize) -> Flow {
         self.status.clear();
         if let Some(said) = self.page.act(action) {
@@ -550,18 +517,13 @@ impl Screen for Doc {
             return Flow::Dirty;
         }
         match action {
-            Action::Activate => match self.link(sel).map(|l| l.goes.clone()) {
-                Some(Goes::Doc { path, anchor }) => Flow::Push(Box::new(self.open(&path, anchor))),
-                Some(Goes::Here(anchor)) => {
-                    self.go_to(&anchor);
-                    if self.status.is_empty() && !self.page.drawn_by_nvim() {
+            Action::Activate => match self.heading(sel).map(|h| h.line) {
+                Some(line) => {
+                    self.page.show(Spot::heading(line));
+                    if !self.page.drawn_by_nvim() {
                         // Text is scrolled by tui-core, which takes no line.
                         self.status = "scroll to it: only a document Neovim draws can jump".into();
                     }
-                    Flow::Dirty
-                }
-                Some(Goes::Web(url)) => {
-                    self.status = crate::browse(&url);
                     Flow::Dirty
                 }
                 None => Flow::Continue,
@@ -586,13 +548,11 @@ impl Screen for Doc {
         if !self.status.is_empty() {
             return Some(vec![note(self.status.clone())]);
         }
-        let mut items = match self.link(self.sel).map(|l| &l.goes) {
-            Some(Goes::Doc { .. }) => vec![key("enter", "opens it"), key("o", "browser")],
-            Some(Goes::Here(_)) => vec![key("enter", "goes to it"), key("o", "browser")],
-            Some(Goes::Web(_)) => vec![key("enter", "browser")],
-            None => vec![key("o", "browser")],
+        let mut items = match self.heading(self.sel) {
+            Some(_) => vec![key("enter", "goes to it")],
+            None => Vec::new(),
         };
-        items.push(key("r", "refresh"));
+        items.extend([key("o", "browser"), key("r", "refresh")]);
         Some(items)
     }
 }
@@ -677,12 +637,68 @@ mod tests {
                     <p><a href=\"html.md\"><b>In HTML</b></a></p>\n\n\
                     Again [x](ci.md), <https://example.com>, <sam@example.com>.\n\n[r]: ref.md\n";
         let map = Map::of(REPO, "README.md", text);
-        let said: Vec<&str> = map.links.iter().map(|l| l.text.as_str()).collect();
-        assert_eq!(said, ["build", "a b c", "In HTML", "https://example.com"]);
-        let spot = map.links[1].spot;
-        let line = text.lines().nth(spot.line - 1).unwrap();
-        assert_eq!(&line[spot.from..spot.to], "[a **b** `c`][r]");
-        assert_eq!(map.links[2].spot.line, 5);
+        let written = |(bytes, goes): &(Range<usize>, Goes)| (&text[bytes.clone()], goes.clone());
+        let found: Vec<(&str, Goes)> = map.written.iter().map(written).collect();
+        let to = |path: &str| doc(path, None).unwrap();
+        assert_eq!(
+            found,
+            [
+                ("[![build](b.svg)](ci.md)", to("ci.md")),
+                ("[a **b** `c`][r]", to("ref.md")),
+                ("<a href=\"html.md\"><b>In HTML</b></a>", to("html.md")),
+                ("[x](ci.md)", to("ci.md")),
+                ("<https://example.com>", web("https://example.com").unwrap()),
+            ]
+        );
+    }
+
+    /// The cursor is a line and a byte of it, and a link is wherever it is
+    /// written: twice, over two lines, and inside another.
+    #[test]
+    fn the_link_under_the_cursor_is_found_by_its_bytes() {
+        let text = "# T\n\nSee [the\nwiring](docs/w.md) and [x](https://example.com).\n\n\
+                    Again: [wiring](docs/w.md).\r\n\u{e9} [![b](b.svg)](ci.md)\n";
+        let map = Map::of(REPO, "README.md", text);
+        let on = |at| map.at(at).map(|(goes, _)| goes.clone());
+        let wiring = doc("docs/w.md", None);
+        assert_eq!(on((3, 3)), None, "the space before it");
+        assert_eq!(on((3, 4)), wiring);
+        assert_eq!(on((4, 0)), wiring, "its second line");
+        assert_eq!(on((4, 17)), wiring, "its last byte");
+        assert_eq!(on((4, 18)), None, "one past its end");
+        assert_eq!(on((4, 23)), web("https://example.com"));
+        // Found again where it is written again.
+        let (again, spot) = map.at((6, 10)).unwrap();
+        assert_eq!((Some(again.clone()), spot.line, spot.from), (wiring, 6, 7));
+        // Bytes, as Neovim counts them: the accent is two.
+        assert_eq!(on((7, 2)), None);
+        assert_eq!(on((7, 3)), doc("ci.md", None));
+        // A line that is not there is the last one, not a panic.
+        assert_eq!(on((99, 0)), None);
+
+        let whole = map.at((4, 0)).unwrap().1;
+        assert_eq!(
+            (whole.line, whole.from, whole.to_line, whole.to),
+            (3, 4, 4, 18)
+        );
+    }
+
+    /// `]` and `[`: from anywhere to the next link, and from a link to the
+    /// one beside it. Never round the end.
+    #[test]
+    fn the_next_link_is_by_where_it_is_written() {
+        let text = "[a](a.md) then [b](b.md)\nand [a](a.md)\n";
+        let map = Map::of(REPO, "README.md", text);
+        let go = |at, after| map.beside(at, after).map(|s| (s.line, s.from));
+        assert_eq!(go((1, 0), true), Some((1, 15)), "from on the first");
+        assert_eq!(go((1, 10), true), Some((1, 15)), "from between");
+        assert_eq!(go((1, 15), true), Some((2, 4)));
+        assert_eq!(go((2, 4), true), None);
+        assert_eq!(go((2, 4), false), Some((1, 15)));
+        assert_eq!(go((1, 20), false), Some((1, 0)), "from inside the second");
+        assert_eq!(go((1, 0), false), None);
+        assert!(map.has_links());
+        assert!(!Map::of(REPO, "README.md", "none").has_links());
     }
 
     #[test]
@@ -702,6 +718,27 @@ mod tests {
         assert_eq!(map.line_of("setup-2"), None);
     }
 
+    /// The headings as the list has them: what they say without their
+    /// markdown, and the anchor `o` opens.
+    #[test]
+    fn headings_are_listed_as_they_read() {
+        let text = "## Set `up`\n\ntext\n\n### The [board](b.md)\n\n## Set up\n";
+        let map = Map::of(REPO, "README.md", text);
+        let listed: Vec<(&str, u8, usize, &str)> = map
+            .headings
+            .iter()
+            .map(|h| (&*h.title, h.level, h.line, &*h.anchor))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("Set up", 2, 1, "set-up"),
+                ("The board", 3, 5, "the-board"),
+                ("Set up", 2, 7, "set-up-1"),
+            ]
+        );
+    }
+
     fn file(path: &str, text: &str) -> Got {
         Got::Json(Arc::new(serde_json::json!({
             "name": path.rsplit('/').next(), "path": path, "encoding": "base64",
@@ -715,49 +752,88 @@ mod tests {
         Doc::readme(REPO, "README.md", None, fetch)
     }
 
+    fn linked(fetch: &Arc<Fetcher>, path: &str, anchor: Option<&str>) -> Doc {
+        let anchor = anchor.map(String::from);
+        Doc::linked(REPO, path, anchor, None, Arc::clone(fetch))
+    }
+
     /// The rows and `at` are two readings of one list, in every shape of it.
     #[test]
     fn rows_and_at_agree() {
-        let waiting = readme("x").open("docs/a.md", None);
-        waiting
-            .fetch
-            .seed(doc_req(REPO, "docs/b.md"), Got::Failed("HTTP 404".into()));
-        let failed = waiting.open("docs/b.md", None);
-        let full = readme("# T\n[w](https://example.com) [h](#t) [d](a.md)");
-        assert_eq!(full.link(full.sel).unwrap().text, "d", "documents first");
-        for mut d in [readme("none"), full, failed, waiting] {
+        let full = readme("## A\n\n### B\n\n## C\n");
+        let waiting = linked(&full.fetch, "docs/a.md", None);
+        let gone = doc_req(REPO, "docs/b.md");
+        full.fetch.seed(gone, Got::Failed("HTTP 404".into()));
+        let failed = linked(&full.fetch, "docs/b.md", None);
+        for (mut d, headings, says) in [
+            (full, 3, "A"),
+            (readme("none"), 0, "no headings in this document"),
+            (failed, 0, "could not read the document"),
+            (waiting, 0, "asking github\u{2026}"),
+        ] {
             let rows = d.rows();
-            assert_eq!(rows.len(), d.layout().len());
+            assert_eq!(rows.len(), headings.max(1), "{says}");
+            assert_eq!(rows[0].label, says);
             for (i, row) in rows.iter().enumerate() {
-                let on = matches!(d.at(i), At::Link(_) | At::Nothing);
-                assert_eq!(row.selectable, on, "{}", row.label);
-                if let Some(link) = d.link(i) {
-                    assert_eq!(row.label, link.text);
-                }
+                assert!(row.selectable, "{}", row.label);
+                let title = d.heading(i).map(|h| h.title.clone());
+                assert_eq!(title.is_some(), i < headings, "{}", row.label);
+                assert!(title.is_none_or(|t| t == row.label));
             }
-            assert!(rows[d.sel].selectable);
+            // A row that stands for the headings is none of them.
+            assert_eq!(d.at(headings), At::Nothing);
+            assert!(matches!(
+                d.on_action(Action::Activate, headings),
+                Flow::Continue
+            ));
         }
     }
 
-    /// `enter` opens the document in a screen of its own, which asks for it.
+    /// A document that starts at `##` is not indented for it.
     #[test]
-    fn a_link_to_a_document_opens_it() {
-        let mut d = readme("[d](docs/a.md)");
-        d.fetch.seed(
-            doc_req(REPO, "docs/a.md"),
-            file("docs/a.md", "[up](../README.md)"),
-        );
-        let Flow::Push(mut next) = d.on_action(Action::Activate, d.sel) else {
-            panic!("opened nothing");
-        };
-        assert!(next.title().ends_with("docs/a.md"));
-        assert!(next.rows().iter().any(|r| r.label == "up"));
+    fn the_outline_is_indented_from_its_own_top() {
+        let depths: Vec<u16> = readme("## A\n\n### B\n\n## C\n")
+            .rows()
+            .iter()
+            .map(|r| r.depth)
+            .collect();
+        assert_eq!(depths, [0, 1, 0]);
     }
 
+    /// A link to a heading of another document opens it on that heading's row.
     #[test]
-    fn a_heading_that_is_not_there_is_said() {
-        let mut d = readme("[h](#gone)");
-        d.on_action(Action::Activate, d.sel);
-        assert!(d.status.contains("no heading"), "{}", d.status);
+    fn a_document_opens_on_the_heading_its_link_named() {
+        let fetch = Arc::new(Fetcher::new(REPO));
+        let text = "# Wiring\n\n## Pins\n\n## Fuses\n";
+        fetch.seed(doc_req(REPO, "docs/w.md"), file("docs/w.md", text));
+        assert_eq!(linked(&fetch, "docs/w.md", Some("Fuses")).initial_sel(), 2);
+        assert_eq!(linked(&fetch, "docs/w.md", None).initial_sel(), 0);
+        let gone = linked(&fetch, "docs/w.md", Some("gone"));
+        assert_eq!(gone.initial_sel(), 0);
+        assert!(gone.status.contains("no heading"), "{}", gone.status);
+    }
+
+    /// `o` is this document on github.com, at the heading the row is.
+    #[test]
+    fn o_opens_the_document_at_the_rows_heading() {
+        let fetch = Arc::new(Fetcher::new(REPO));
+        let text = "# Wiring\n\n## The fuses\n";
+        fetch.seed(doc_req(REPO, "docs/w.md"), file("docs/w.md", text));
+        let d = linked(&fetch, "docs/w.md", None);
+        let here = "https://github.com/sam-dev/lighthouse/blob/HEAD/docs/w.md";
+        assert_eq!(d.url(1), format!("{here}#the-fuses"));
+        assert_eq!(linked(&fetch, "docs/x.md", None).url(0).len(), here.len());
+    }
+
+    /// Text is scrolled by tui-core: `enter` on a heading says why nothing moved.
+    #[test]
+    fn enter_on_a_heading_of_text_says_it_cannot_jump() {
+        let mut d = readme("# A\n\n## B\n");
+        assert!(matches!(d.on_action(Action::Activate, 1), Flow::Dirty));
+        assert!(
+            d.status.contains("only a document Neovim draws"),
+            "{}",
+            d.status
+        );
     }
 }

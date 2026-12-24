@@ -587,6 +587,13 @@ build that reaches one of these stops and says so. Items 13 and 20 are specified
 18. **A config file.** Saved searches for item 8, keys, the palette.
 19. **Releases.** Binaries on GitHub Releases. crates.io needs tui-core published first: it
     cannot take a git dependency.
+21. **A document's keys, where tui-core has to change.** Three things a document Neovim
+    draws cannot do with the tui-core `Cargo.lock` pins. The footer says `enter widen` while
+    the cursor is on a link, and the line over the document says where `enter` goes: a
+    canvas has to be able to name its keys. A document is a screen with a list beside it
+    (its headings), because no screen opens with its pane on the whole window. And text,
+    where there is no Neovim, has no cursor, so no link in it is followed: tui-core's pane
+    stops (roest1/tui-core#47) are that cursor, once `markdown` says which line a link is on.
 
 After those, in no order yet: Insights (traffic first; About has the contributors' charts),
 a repository's releases and tags, commit history, opening a repository that is not cloned,

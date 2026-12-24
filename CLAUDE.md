@@ -25,8 +25,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   `lost` (a command that failed after its screen was closed), `viewer` (a diff or a log,
   full width), `delta` (a diff in two columns), `charts` (About's donut and sparklines),
   `user` (the user level — the root, and its Account and Keys tabs), `readme` (a
-  README in a pane, About's and the profile's, or another document), `doc` (what `v`
-  opens: a document beside the links in it, and where each one goes), `orgs`
+  README in a pane, About's and the profile's, or another document, and the cursor in it),
+  `doc` (a document as a screen, beside its headings, and where each link in one goes), `orgs`
   (the org list and one org's three tabs), `index` (every clone under
   `~/github`, read from disk), `root` (the repo tree — the user level's Repos
   tab), `runs` (the Actions screen), `steps` (one run as a tree), `gh` (the
@@ -117,11 +117,12 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   failing, and refusing. A write has to come out of `y` pressed straight after
   the key that asked; another key or a cursor move has to withdraw it; `l`
   runs and closes nothing; every command names its repository; and a refused
-  screen has to look different from a waiting one and say why. Six lists in
+  screen has to look different from a waiting one and say why. Seven lists in
   that file are decisions, each with its reason beside it: `ONE_KEY` (what may
   run unasked), `OPENS_ELSEWHERE` (what `o` may open off github.com),
   `CONFIRMED` (every kind of write the crawl saw confirmed, so the rule cannot
-  pass by reaching none), `ASKS_NOTHING`, `FOLDS_ITS_OWN` and `NOT_REACHED`. A
+  pass by reaching none), `ASKS_NOTHING`, `FOLDS_ITS_OWN`, `NOT_REACHED` and
+  `LINKED` (a document only a link opens, which the crawl opens itself). A
   new screen needs nothing added; a new write shows up as a diff to
   `CONFIRMED`. Rules 1, 5, 6 and 7 are still each screen's own tests.
 
@@ -159,14 +160,17 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   `src/nvim.lua`, which fetches the plugin at one commit into its own folder. Never their
   settings changed, never a plugin added to them.
 
-  *No key reaches it.* What the pane's keys do is a fixed list of commands that take numbers:
-  six scrolls, "show this line" (`nvim::SHOW`), and `nvim::Act`, which is `p` play or pause,
-  `f` a picture on the whole pane and back, `H` and `L` sideways. A README is a stranger's:
-  `-R`, modelines off, and nothing typed at the pane can get to a command line. Forwarding
-  the plugin's own keys would open one. `no_key_is_ever_forwarded` holds the list.
+  *No key reaches it.* What the pane's keys do is a fixed list of scripts that take numbers:
+  six ways to move the cursor (`nvim::MOVE`), "put it here" (`nvim::SHOW`), "mark this"
+  (`nvim::MARK`), and `nvim::Act`, which is `p` play or pause, `f` a picture on the whole
+  pane and back, `H` and `L` sideways. A README is a stranger's: `-R`, modelines off, and
+  nothing typed at the pane can get to a command line. Forwarding the plugin's own keys
+  would open one. `Nvim::lua` is the one place a script is run, and
+  `no_key_is_ever_forwarded` holds it to that.
 
-  *`Act` goes to what is in view*, since the pane shows no cursor for the plugin's keys to go
-  by. `H` and `L` move every wide block in view, not the first: at the end of a document the
+  *`Act` goes to what is in view*, not to what the cursor is on: the plugin's own keys go by
+  the cursor's line, and `p` and `f` are pressed from the list as well, where nobody has
+  moved one. `H` and `L` move every wide block in view, not the first: at the end of a document the
   second could never be scrolled to be the first. From a picture on the whole pane they go to
   the other pictures. `nvim::ACT` calls the plugin's inner modules, which it may move: then
   nothing is on offer and the document is still drawn. So try the keys in a terminal before
@@ -192,12 +196,51 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   copy of GitHub's text, given a name in the clone's folder (`beside`): pictures are found
   from there, and with the copy's own folder one edited line took them all away. A picture on the web is not drawn.
 
-- **A document's links are a list, and each document is a screen.** `v` opens the README
-  beside its links (`doc`), and `enter` on one that names a markdown file of the repository
-  opens that file the same way, so `-` goes back through them. Not a cursor in the document:
-  that would mean keys sent to Neovim, and the text drawn without it has none. Not the
-  mouse: tui-core leaves it to the terminal (its `term.rs` says what taking it cost). What
-  has to stay true:
+- **A link is followed where it is read, and each document is a screen.** Where Neovim
+  draws a document, the pane has a cursor: `j` and `k` move it a row, `]` and `[` put it on
+  the next link and the one before, and `enter` on a link goes where it does. That is so in
+  About, in Account and in `doc`, since the three share `readme::ReadmePane`. A link to a
+  markdown file of the repository opens that file as a screen (`doc`), so `-` goes back
+  through them. Without Neovim a document is text, and a link in it is not followed: text
+  has no cursor. Not a list of the links beside the document, which `doc` was first:
+  Riley found it no way to follow one (2026-12-24), and dropped it for the cursor. Not the
+  mouse: tui-core leaves it to the terminal (its `term.rs` says what taking it cost). Not
+  the plugin's own `<CR>`, which follows a link too: that is a key sent to Neovim. What has
+  to stay true:
+
+  *`]` and `[`, not `n` and `N`*, which are the next match in the diff viewer and would be
+  again in a document that is searched. Not no key at all: `h` and `l` are tui-core's, so
+  the cursor does not go sideways, and a link in the middle of a row would be out of reach.
+
+  *`doc` is the document beside its headings.* A screen with a pane has a list (tui-core's
+  `Split`), and a document's own is its outline: a row is a heading, moving to one brings
+  it into view, and `o` opens it on github.com. `v` opens the README that way, which is
+  also how a scene and the crawl get to `doc` with no Neovim. A document only a link opens
+  the crawl opens itself (`LINKED` in `crawl.rs`), or the document GitHub will not hand
+  over would be drawn by no test and its request held to no schema.
+
+  *The cursor is Neovim's, and only numbers go either way.* A move is a number and a count,
+  and its answer is the line and the byte the cursor is on. Which link is there is read
+  from the text this program has (`doc::Map::at`), every place a link is written, so
+  Neovim is never asked what a link says or where it leads.
+
+  *`j` is a row of the screen, not a line of the file* (`gj`). A paragraph is often one
+  line, and a link in its third row could not be reached.
+
+  *What `enter` will do is on the pane's first line before it is pressed*, the address
+  whole. A link is a stranger's, and one that leaves github.com opens a browser: under a
+  cursor its address is not in view. Where the cursor is on no link, `enter` is
+  tui-core's, and widens the pane.
+
+  *The cursor is shown from the first key the pane takes.* tui-core does not tell a screen
+  when the pane gets the keys. `l` from the list arrives as `Action::Open` on its way
+  there, which is when `ReadmePane::act` shows it. A README nobody has gone into has no
+  block on its first letter.
+
+  *It is drawn here, one reversed cell where Neovim says its cursor is* (`Screen::point`).
+  Over a picture too, since a document starts with a heading and a heading is one: the
+  cell is a hole in a sixel, so the picture is drawn again from what is kept of it when the
+  cursor leaves. A kitty picture is text that stands for it, and comes back with the text.
 
   *A link is a stranger's.* `doc::goes` is the one place that says where it leads. A path
   out of the repository is no link, and neither is any scheme but http and https.

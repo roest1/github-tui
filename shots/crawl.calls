@@ -88,7 +88,6 @@ api -i repos/sam-dev/lighthouse/actions/runs?per_page=40&head_sha=SHA
 api -i repos/sam-dev/lighthouse/branches?per_page=100
 api -i repos/sam-dev/lighthouse/collaborators?per_page=100
 api -i repos/sam-dev/lighthouse/community/profile
-api -i repos/sam-dev/lighthouse/contents/README.md
 api -i repos/sam-dev/lighthouse/contents/docs/wiring.md
 api -i repos/sam-dev/lighthouse/contributors?per_page=100
 api -i repos/sam-dev/lighthouse/deployments?environment=production&per_page=5
