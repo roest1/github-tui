@@ -161,9 +161,10 @@ fn first_line(stderr: &[u8], otherwise: &str) -> String {
 
 /// What a command that failed said, every line of it up to a screenful.
 ///
-/// Not `first_line`: that is `gh`'s habit, and `git` has another. The first
-/// line of a refused push is where it was pushing to, and the files in the way
-/// of a `git switch` are named under its first line.
+/// Not `first_line`, which is enough for a read that failed. The first line of
+/// a refused push is where it was pushing to, the files in the way of a `git
+/// switch` are named under its first line, and what to do about a merge `gh`
+/// will not send is under that.
 fn complaint(stderr: &[u8], otherwise: &str) -> String {
     const MOST: usize = 12;
     let text = String::from_utf8_lossy(stderr);
@@ -313,7 +314,8 @@ pub enum Req {
     /// `gh run rerun` and `gh run cancel` are a network round trip each, and
     /// run on the main thread they froze the screen for it. They go through
     /// the pool like everything else, and the answer is only whether it
-    /// worked: `Got::Json` of a null, or `Got::Failed` with gh's reason.
+    /// worked: `Got::Json` of a null, or `Got::Failed` with everything gh said
+    /// about why not. `headline` is the one line of it.
     ///
     /// Sent with `Fetcher::send`, never `request`: a command is not something
     /// to answer from the last time it was run.
@@ -699,6 +701,10 @@ fn cmd(req: &Req, args: &[String]) -> Got {
     };
     match gh().args(args).output() {
         Ok(o) if o.status.success() => parse(req, o.stdout),
+        // A command refused is read by somebody deciding what to do instead,
+        // and gh puts that after its first line: `gh pr merge` says there which
+        // flags would have worked.
+        Ok(o) if matches!(req, Req::Do { .. }) => Got::Failed(complaint(&o.stderr, silent)),
         Ok(o) => Got::Failed(first_line(&o.stderr, silent)),
         Err(e) => Got::Failed(spawn_error(e)),
     }
@@ -1295,6 +1301,23 @@ mod tests {
         assert_eq!(headline(&why), "error: failed to push");
         assert_eq!(headline("gh: Not Found"), "gh: Not Found");
         assert_eq!(headline(""), "");
+    }
+
+    /// `gh pr merge` on a branch that is behind says why on its first line and
+    /// what would work on the next two. A read that failed has one line's room.
+    #[test]
+    fn a_command_gh_refused_keeps_every_line_and_a_read_the_first() {
+        probe::stand_in_is("sh".into(), Vec::new());
+        let script = "printf 'X not mergeable\\nadd the `--auto` flag.\\n' >&2; exit 1";
+        let args = vec!["-c".to_string(), script.to_string()];
+        let why = |req: Req| match probe::ask("a/b", &req, &Mutex::default()) {
+            Got::Failed(why) => why,
+            _ => panic!("{req:?} did not fail"),
+        };
+        let said = why(Req::Do { args: args.clone() });
+        assert_eq!(said, "X not mergeable\nadd the `--auto` flag.");
+        assert_eq!(why(Req::Cmd { args }), "X not mergeable");
+        assert_eq!(headline(&said), "X not mergeable");
     }
 
     /// What is piped arrives, whole.

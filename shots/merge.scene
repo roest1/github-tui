@@ -1,5 +1,6 @@
 # What stands between a pull request and merging, in each shape it has: behind
-# with a review missing, a `y` waited on, set to merge by itself, and blocked.
+# with a review missing, a `y` waited on, set to merge by itself, blocked, and
+# in conflict. The cursor starts on the row that gets it further.
 size 140 40
 run github
 wait Pair Extraordinaire
@@ -17,7 +18,7 @@ keys /Merge<cr><cr>
 wait Update branch
 shot 48-merge-behind
 
-keys jjj<cr>
+keys <cr>
 wait y confirm update branch
 shot 49-merge-asks
 
@@ -36,3 +37,30 @@ wait 0 of 1 ticked
 keys <esc>/Fog<cr><cr>
 wait changes requested
 shot 52-pull-request-blocked
+
+keys /Merge<cr><cr>
+wait Merge when ready
+shot 53-merge-blocked
+
+# The one that conflicts is in another repository.
+keys -<esc>-
+wait 0 of 1 ticked
+keys <esc>-
+wait filed under
+keys <esc>
+wait tide-clock
+keys /tide-clock<cr><cr>
+wait sam-dev/tide-clock
+keys ggkl
+wait main
+keys ggkl
+wait Count the tide
+keys jj<cr>
+wait approved by
+keys /Merge<cr><cr>
+wait Checkout to resolve
+shot 54-merge-conflicts
+
+keys <cr>
+wait y confirm checkout
+shot 55-merge-checkout-asks

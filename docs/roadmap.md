@@ -48,10 +48,10 @@ which this scope allows.
 **Scene.** Every scene that opens a repository presses `ggk` to reach the strip. They lose
 those keys, and the goldens show the strip lit on the first frame.
 
-## 2. The merge screen sends nothing GitHub will refuse
+## 2. The merge screen sends nothing GitHub will refuse (done)
 
-**What.** Four things on the merge screen (`src/merge.rs`), which today arms `gh pr merge`
-on `enter` whatever state the pull request is in:
+**What.** Four things on the merge screen (`src/merge.rs`), which armed `gh pr merge` on
+`enter` whatever state the pull request was in:
 
 - `Merge PR #N` on a pull request that cannot merge (a draft, conflicts, or
   `mergeStateStatus` of `BLOCKED` or `BEHIND` without the bypass ticked) is not armed. The
@@ -60,16 +60,18 @@ on `enter` whatever state the pull request is in:
 - A refusal is shown whole and wrapped. `gh::first_line` keeps one line, and gh's second
   line is the one that says what to do instead.
 - On conflicts, `Checkout to resolve` is a row, running the `gh pr checkout` the pull
-  request's menu has. Whether GitHub names the conflicted files is not checked: the item
-  checks, and promises the names only if an API has them.
-- The bypass is offered where GitHub says the viewer may: `viewerCanMergeAsAdmin`, which is
-  on `PullRequest` in the pinned schema, in place of `viewerCanAdminister`. A ruleset's
-  bypass list can name a role, a team or an app.
+  request's menu has. It names no conflicted files, because no GitHub API does (`CLAUDE.md`,
+  "The merge screen sends no merge GitHub has said it will refuse").
+- The bypass is offered where `viewerCanMergeAsAdmin` says the viewer may, as well as to an
+  admin: a ruleset's bypass list can name a role, a team or an app. It was to replace
+  `viewerCanAdminister`, and does not, because GitHub answers false to an admin who may
+  (`CLAUDE.md`, "The bypass is offered to an admin").
 
 **Requests.** None added: one field more in `pull.rs`'s query.
 **Writes.** None new. Checkout is confirmed from the menu already.
 **Scene.** `merge.scene`: the cursor's starting row on the blocked pull request, and a new
-conflicted pull request in the stand-in with `Checkout to resolve`.
+conflicted pull request in the stand-in with `Checkout to resolve`. It is in
+`sam-dev/tide-clock`, so that no list of lighthouse's changed for it.
 
 ## 3. The merge screen and the pane read again while checks run
 

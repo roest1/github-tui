@@ -5,7 +5,7 @@ merge · sam-dev/lighthouse #213
                                                     │Checks  1 running · 1 passed
  [ Update branch ]   merge main into fea…  3 behind │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
    Merge when ready     merge commit · auto-merge   │  ⏳ ci / clippy  required
-   Merge PR #213     merge commit            behind │
+   Merge PR #213     main has moved, and a…  behind │
                                                     │Approvals  1 still required
                                                     │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
                                                     │

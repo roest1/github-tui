@@ -1,0 +1,40 @@
+merge · sam-dev/tide-clock #31
+   ▸ Merge method     merge commit                  │#31 Count the tide in minutes, not hours
+   Delete head branch     after merge           [x] │jo-park · 3d · +27 −14 in 3 files
+                                                    │────────────────────────────────────────────────────────────────────────
+ [ Checkout to resolve ]   gh pr checkout           │Checks  2 passed
+   Merge PR #31     it conflicts with m…  conflicts │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                                                    │
+                                                    │Approvals  approved by mika-ito
+                                                    │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                                                    │
+                                                    │Branch  fix/tide-minutes → main
+                                                    │━━━━ 4 behind │ 2 ahead ━━
+                                                    │
+                                                    │Merge  conflicts
+                                                    │  it conflicts with main: resolve that on the branch
+                                                    │────────────────────────────────────────────────────────────────────────
+                                                    │Fetches its head and switches the clone at
+                                                    │~/github/public/tide-clock
+                                                    │to it. Merge main into it there, and git names the files
+                                                    │that conflict. GitHub does not say which they are.
+                                                    │────────────────────────────────────────────────────────────────────────
+                                                    │Updates fix/tide-minutes for the harbor controller.
+                                                    │
+                                                    │• Tested on bench hardware
+                                                    │• Keeps lamp and horn timings deterministic
+                                                    │
+                                                    │Why
+                                                    │
+                                                    │The keeper on duty reads this at night, on the small screen by the
+                                                    │stairs.
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ enter ask to run · o browser · r refresh       │
+ / filter · y copy · < collapse · - back        │  $ cd ~/github/public/tide-clock && gh pr checkout 31 --repo sam-dev/tide-clock
+ ctrl-c quit                                    │

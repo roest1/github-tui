@@ -29,7 +29,7 @@ autoMergeAllowed allowUpdateBranch viewerCanAdminister \
 pullRequest(number:$number){number title body state isDraft mergeable mergeStateStatus \
 reviewDecision createdAt additions deletions changedFiles author{login} \
 headRefName headRefOid baseRefName \
-viewerCanUpdateBranch viewerCanEnableAutoMerge viewerCanDisableAutoMerge \
+viewerCanUpdateBranch viewerCanEnableAutoMerge viewerCanDisableAutoMerge viewerCanMergeAsAdmin \
 autoMergeRequest{mergeMethod enabledBy{login}} \
 latestOpinionatedReviews(first:30){nodes{state author{login}}} \
 baseRef{compare(headRef:$head){aheadBy behindBy} \
@@ -136,6 +136,9 @@ pub struct Pull {
     pub can_update: bool,
     pub can_auto: bool,
     pub can_stop_auto: bool,
+    /// GitHub's word that the viewer may merge past the rules, where it is
+    /// true. False says nothing: see `Answer::offers_bypass`.
+    pub can_bypass: bool,
     pub auto: Option<Auto>,
     /// Each reviewer's latest approval or request for changes.
     pub reviews: Vec<Review>,
@@ -157,11 +160,24 @@ pub struct Answer {
     pub pull: Pull,
 }
 
+/// What GitHub would do with a plain merge, sent now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plain {
+    /// Merge it, or GitHub says a word this does not know, and its answer to
+    /// the merge will say more than a guess here.
+    Merges,
+    Refused,
+    /// `UNKNOWN`, or there is nothing open to merge. Neither of the other two:
+    /// a screen waits for the answer.
+    NotSaid,
+}
+
 /// Whether it can merge, in one word, and what is in the way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Standing {
     pub word: &'static str,
     pub colour: u8,
+    pub plain: Plain,
     /// One line each. Empty for `ready`.
     pub why: Vec<String>,
 }
@@ -184,9 +200,13 @@ impl Pull {
     /// that has to be up to date. What `--admin` merges past, for somebody
     /// who may. `BEHIND` counts: GitHub says that and not `BLOCKED` for one
     /// that is behind and has no review either (measured 2026-12-22), and
-    /// offered only on `BLOCKED` the bypass went missing exactly there.
+    /// offered only on `BLOCKED` the bypass went missing exactly there. No
+    /// rule makes a conflict, and `--admin` does not merge past one.
     pub fn held(&self) -> bool {
-        self.is_open() && !self.draft && matches!(self.merge_state.as_str(), "BLOCKED" | "BEHIND")
+        self.is_open()
+            && !self.draft
+            && !self.conflicts()
+            && matches!(self.merge_state.as_str(), "BLOCKED" | "BEHIND")
     }
 
     fn approvals(&self) -> usize {
@@ -214,16 +234,23 @@ impl Pull {
     }
 
     pub fn standing(&self) -> Standing {
-        let say = |word, colour, why: Vec<String>| Standing { word, colour, why };
+        use Plain::{Merges, NotSaid, Refused};
+        let say = |word, colour, plain, why: Vec<String>| Standing {
+            word,
+            colour,
+            plain,
+            why,
+        };
         match self.state {
-            State::Merged => return say("\u{1f7e3} merged", idx::GRY, vec![]),
-            State::Closed => return say("closed", idx::GRY, vec![]),
+            State::Merged => return say("\u{1f7e3} merged", idx::GRY, NotSaid, vec![]),
+            State::Closed => return say("closed", idx::GRY, NotSaid, vec![]),
             State::Open => {}
         }
         if self.draft || self.merge_state == "DRAFT" {
             return say(
                 "draft",
                 idx::GRY,
+                Refused,
                 vec!["a draft does not merge: mark it ready first".into()],
             );
         }
@@ -231,6 +258,7 @@ impl Pull {
             return say(
                 "conflicts",
                 idx::RED,
+                Refused,
                 vec![format!(
                     "it conflicts with {}: resolve that on the branch",
                     self.base
@@ -241,22 +269,24 @@ impl Pull {
             return say(
                 "checking",
                 idx::DIM,
+                NotSaid,
                 vec!["github is working out whether it can merge".into()],
             );
         }
         match self.merge_state.as_str() {
-            "CLEAN" | "HAS_HOOKS" => say("ready", idx::GRN, vec![]),
+            "CLEAN" | "HAS_HOOKS" => say("ready", idx::GRN, Merges, vec![]),
             "BEHIND" => {
                 let mut why = vec![format!(
                     "{} has moved, and a rule wants this branch up to date",
                     self.base
                 )];
                 why.extend(self.review_line());
-                say("behind", idx::YEL, why)
+                say("behind", idx::YEL, Refused, why)
             }
             "UNSTABLE" => say(
                 "checks",
                 idx::YEL,
+                Merges,
                 vec!["it can merge: a check no rule asks for has not passed".into()],
             ),
             "BLOCKED" => {
@@ -285,9 +315,9 @@ impl Pull {
                 if why.is_empty() {
                     why.push(format!("a rule on {} is not met", self.base));
                 }
-                say("blocked", idx::YEL, why)
+                say("blocked", idx::YEL, Refused, why)
             }
-            _ => say("open", idx::DIM, vec![]),
+            _ => say("open", idx::DIM, Merges, vec![]),
         }
     }
 }
@@ -307,6 +337,20 @@ impl Answer {
             && !p.conflicts()
             && p.behind.unwrap_or(0) > 0
             && (self.policy.suggests_update || p.merge_state == "BEHIND")
+    }
+
+    /// Whether to offer merging past the rules: something a rule holds, for an
+    /// admin or for somebody GitHub says may.
+    ///
+    /// Either, because neither is the whole answer. A ruleset's bypass list can
+    /// name a role, a team or an app, which `viewerCanAdminister` knows nothing
+    /// of. And `viewerCanMergeAsAdmin` was false on every blocked pull request
+    /// of a ruleset with the admin role on its bypass list, whose owner merges
+    /// past it (measured 2026-12-23): asked alone, it took the bypass away
+    /// from the people who have one. An admin the list leaves out is offered a
+    /// merge GitHub refuses, and is told why.
+    pub fn offers_bypass(&self) -> bool {
+        self.pull.held() && (self.policy.admin || self.pull.can_bypass)
     }
 }
 
@@ -500,6 +544,8 @@ struct WirePull {
     viewer_can_enable_auto_merge: bool,
     #[serde(default)]
     viewer_can_disable_auto_merge: bool,
+    #[serde(default)]
+    viewer_can_merge_as_admin: bool,
     auto_merge_request: Option<WireAuto>,
     #[serde(default)]
     latest_opinionated_reviews: Option<Nodes<WireReview>>,
@@ -634,6 +680,7 @@ pub fn parse(v: &serde_json::Value) -> Result<Answer, serde_json::Error> {
         can_update: p.viewer_can_update_branch,
         can_auto: p.viewer_can_enable_auto_merge,
         can_stop_auto: p.viewer_can_disable_auto_merge,
+        can_bypass: p.viewer_can_merge_as_admin,
         auto: p.auto_merge_request.map(|a| Auto {
             method: a.merge_method.to_ascii_lowercase(),
             by: crate::logs::plain(&a.enabled_by.map(|b| b.login).unwrap_or_default()),
@@ -763,7 +810,7 @@ impl Reader {
 // ─── Drawing ─────────────────────────────────────────────────────────────
 
 /// Cells of a bar and of the text under it: the pane's, up to what `rule` is.
-fn across(cols: u16) -> usize {
+pub(crate) fn across(cols: u16) -> usize {
     (cols as usize).saturating_sub(2).clamp(8, 72)
 }
 
@@ -1062,6 +1109,7 @@ pub(crate) mod tests {
             "headRefName": "fix/beam-drift", "headRefOid": "deadbeef12345678",
             "baseRefName": "main", "viewerCanUpdateBranch": false,
             "viewerCanEnableAutoMerge": false, "viewerCanDisableAutoMerge": false,
+            "viewerCanMergeAsAdmin": false,
             "autoMergeRequest": null, "latestOpinionatedReviews": reviews,
             "baseRef": base, "commits": commits
         });
@@ -1203,6 +1251,36 @@ pub(crate) mod tests {
         assert_eq!(a.pull.standing().why, ["a rule on main is not met"]);
         let a = read(|pr| pr["mergeable"] = json!("CONFLICTING"));
         assert_eq!(a.pull.standing().word, "conflicts");
+    }
+
+    #[test]
+    fn what_github_would_do_with_a_merge_is_said_for_every_state() {
+        let plain = |change: fn(&mut Value)| read(change).pull.standing().plain;
+        for (state, want) in [
+            ("CLEAN", Plain::Merges),
+            ("HAS_HOOKS", Plain::Merges),
+            ("UNSTABLE", Plain::Merges),
+            ("A_NEW_ONE", Plain::Merges),
+            ("BLOCKED", Plain::Refused),
+            ("BEHIND", Plain::Refused),
+            ("DIRTY", Plain::Refused),
+            ("UNKNOWN", Plain::NotSaid),
+        ] {
+            let a = read(|pr| pr["mergeStateStatus"] = json!(state));
+            assert_eq!(a.pull.standing().plain, want, "{state}");
+        }
+        assert_eq!(plain(|pr| pr["isDraft"] = json!(true)), Plain::Refused);
+        assert_eq!(
+            plain(|pr| pr["mergeable"] = json!("CONFLICTING")),
+            Plain::Refused
+        );
+        // Blocked, and whether it conflicts as well is not known.
+        let half = |pr: &mut Value| {
+            pr["mergeable"] = json!("UNKNOWN");
+            pr["mergeStateStatus"] = json!("BLOCKED");
+        };
+        assert_eq!(plain(half), Plain::NotSaid);
+        assert_eq!(plain(|pr| pr["state"] = json!("MERGED")), Plain::NotSaid);
     }
 
     #[test]
