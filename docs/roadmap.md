@@ -62,9 +62,10 @@ those keys, and the goldens show the strip lit on the first frame.
 - On conflicts, `Checkout to resolve` is a row, running the `gh pr checkout` the pull
   request's menu has. It names no conflicted files, because no GitHub API does (`CLAUDE.md`,
   "The merge screen sends no merge GitHub has said it will refuse").
-- The bypass is offered where GitHub says the viewer may: `viewerCanMergeAsAdmin`, which is
-  on `PullRequest` in the pinned schema, in place of `viewerCanAdminister`. A ruleset's
-  bypass list can name a role, a team or an app.
+- The bypass is offered where `viewerCanMergeAsAdmin` says the viewer may, as well as to an
+  admin: a ruleset's bypass list can name a role, a team or an app. It was to replace
+  `viewerCanAdminister`, and does not, because GitHub answers false to an admin who may
+  (`CLAUDE.md`, "The bypass is offered to an admin").
 
 **Requests.** None added: one field more in `pull.rs`'s query.
 **Writes.** None new. Checkout is confirmed from the menu already.

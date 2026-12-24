@@ -1,7 +1,7 @@
 merge · sam-dev/lighthouse #203
    ▸ Merge method     merge commit                  │#203 Bump serde from 1.0.219 to 1.0.228
    Delete head branch     after merge           [x] │dependabot · 2w · +6 −6 in 3 files
- [ Bypass rules (--admin) ]   you may           [ ] │────────────────────────────────────────────────────────────────────────
+ [ Bypass rules (--admin) ]   requires admin    [ ] │────────────────────────────────────────────────────────────────────────
                                                     │Checks  2 passed
    Update branch     merge main into dep…  1 behind │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
    Stop auto-merge     it is on                auto │

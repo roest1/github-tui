@@ -25,7 +25,7 @@ use crate::paint::{idx, BOLD, DIM, GRN, GRY, OFF, PUR, RED, YEL};
 const QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$head:String!){\
 repository(owner:$owner,name:$name){\
 mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed deleteBranchOnMerge \
-autoMergeAllowed allowUpdateBranch \
+autoMergeAllowed allowUpdateBranch viewerCanAdminister \
 pullRequest(number:$number){number title body state isDraft mergeable mergeStateStatus \
 reviewDecision createdAt additions deletions changedFiles author{login} \
 headRefName headRefOid baseRefName \
@@ -73,6 +73,7 @@ pub struct Policy {
     pub auto_merge: bool,
     /// "Always suggest updating pull request branches".
     pub suggests_update: bool,
+    pub admin: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,9 +136,8 @@ pub struct Pull {
     pub can_update: bool,
     pub can_auto: bool,
     pub can_stop_auto: bool,
-    /// GitHub's word that the viewer may merge past the rules. Not whether they
-    /// administer the repository: a ruleset's bypass list can name a role, a
-    /// team or an app, and can leave an admin out.
+    /// GitHub's word that the viewer may merge past the rules, where it is
+    /// true. False says nothing: see `Answer::offers_bypass`.
     pub can_bypass: bool,
     pub auto: Option<Auto>,
     /// Each reviewer's latest approval or request for changes.
@@ -338,6 +338,20 @@ impl Answer {
             && p.behind.unwrap_or(0) > 0
             && (self.policy.suggests_update || p.merge_state == "BEHIND")
     }
+
+    /// Whether to offer merging past the rules: something a rule holds, for an
+    /// admin or for somebody GitHub says may.
+    ///
+    /// Either, because neither is the whole answer. A ruleset's bypass list can
+    /// name a role, a team or an app, which `viewerCanAdminister` knows nothing
+    /// of. And `viewerCanMergeAsAdmin` was false on every blocked pull request
+    /// of a ruleset with the admin role on its bypass list, whose owner merges
+    /// past it (measured 2026-12-23): asked alone, it took the bypass away
+    /// from the people who have one. An admin the list leaves out is offered a
+    /// merge GitHub refuses, and is told why.
+    pub fn offers_bypass(&self) -> bool {
+        self.pull.held() && (self.policy.admin || self.pull.can_bypass)
+    }
 }
 
 // ─── The answer as GitHub sends it ───────────────────────────────────────
@@ -367,6 +381,8 @@ struct WireRepo {
     auto_merge_allowed: bool,
     #[serde(default)]
     allow_update_branch: bool,
+    #[serde(default)]
+    viewer_can_administer: bool,
     pull_request: Option<WirePull>,
 }
 
@@ -593,6 +609,7 @@ pub fn parse(v: &serde_json::Value) -> Result<Answer, serde_json::Error> {
         delete_branch_on_merge: repo.delete_branch_on_merge,
         auto_merge: repo.auto_merge_allowed,
         suggests_update: repo.allow_update_branch,
+        admin: repo.viewer_can_administer,
     };
     let p = repo
         .pull_request
@@ -1092,7 +1109,7 @@ pub(crate) mod tests {
             "headRefName": "fix/beam-drift", "headRefOid": "deadbeef12345678",
             "baseRefName": "main", "viewerCanUpdateBranch": false,
             "viewerCanEnableAutoMerge": false, "viewerCanDisableAutoMerge": false,
-            "viewerCanMergeAsAdmin": true,
+            "viewerCanMergeAsAdmin": false,
             "autoMergeRequest": null, "latestOpinionatedReviews": reviews,
             "baseRef": base, "commits": commits
         });
@@ -1100,7 +1117,7 @@ pub(crate) mod tests {
         json!({"data": {"repository": {
             "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": true,
             "deleteBranchOnMerge": true, "autoMergeAllowed": true, "allowUpdateBranch": true,
-            "pullRequest": pr}}})
+            "viewerCanAdminister": true, "pullRequest": pr}}})
     }
 
     /// The same with the repository's settings changed too.
@@ -1135,7 +1152,7 @@ pub(crate) mod tests {
         assert!(p.checks[0].required && !p.checks[1].required);
         assert_eq!(p.checks[1].verdict, Verdict::Passed);
         assert_eq!(p.standing().word, "ready");
-        assert!(a.policy.suggests_update && p.can_bypass);
+        assert!(a.policy.suggests_update && a.policy.admin);
     }
 
     #[test]

@@ -211,7 +211,7 @@ impl Merge {
     }
 
     fn can_bypass(&self) -> bool {
-        self.pr().is_some_and(|p| p.held() && p.can_bypass)
+        self.got().is_some_and(Answer::offers_bypass)
     }
 
     fn bypassing(&self) -> bool {
@@ -662,7 +662,7 @@ impl Screen for Merge {
                     };
                     rows.push(
                         Row::leaf("Bypass rules (--admin)")
-                            .detail("you may")
+                            .detail("requires admin")
                             .badged(badge, color),
                     );
                 }
@@ -968,15 +968,12 @@ mod tests {
     const REPO: &str = "sam-dev/lighthouse";
     const CLONE: &str = "/clones/lighthouse";
 
-    /// A pull request in `state` (GraphQL's word) for somebody who may merge
-    /// past the rules or not.
-    fn seed_pr(fetch: &Fetcher, state: &str, bypass: bool) {
-        let v = wire(|pr| {
-            pr["viewerCanMergeAsAdmin"] = json!(bypass);
-            match state {
-                "MERGED" | "CLOSED" => pr["state"] = json!(state),
-                other => pr["mergeStateStatus"] = json!(other),
-            }
+    /// A pull request in `state` (GraphQL's word) for somebody who is an
+    /// admin or not.
+    fn seed_pr(fetch: &Fetcher, state: &str, admin: bool) {
+        let v = wire_repo(json!({"viewerCanAdminister": admin}), |pr| match state {
+            "MERGED" | "CLOSED" => pr["state"] = json!(state),
+            other => pr["mergeStateStatus"] = json!(other),
         });
         seed(fetch, 214, v);
     }
@@ -1101,7 +1098,7 @@ mod tests {
     }
 
     #[test]
-    fn bypass_row_appears_only_when_a_rule_holds_it_and_github_says_you_may() {
+    fn bypass_row_appears_only_when_a_rule_holds_it_and_somebody_may() {
         let fetch = Arc::new(Fetcher::new(REPO));
         seed_pr(&fetch, "CLEAN", true);
         let mut m = opened(&fetch, Writes::default());
@@ -1116,11 +1113,17 @@ mod tests {
         m.sync();
         assert!(m.layout().contains(&At::Bypass));
 
-        // Blocked, and GitHub says no: an admin a ruleset's bypass list leaves
-        // out is one of those.
+        // Not an admin, and GitHub does not say they may either.
         seed_pr(&fetch, "BLOCKED", false);
         m.sync();
         assert!(!m.layout().contains(&At::Bypass));
+
+        // Not an admin, and on a ruleset's bypass list.
+        let (m, _) = opened_on(json!({"viewerCanAdminister": false}), |pr| {
+            pr["mergeStateStatus"] = json!("BLOCKED");
+            pr["viewerCanMergeAsAdmin"] = json!(true);
+        });
+        assert!(m.layout().contains(&At::Bypass));
 
         // `--admin` merges past a rule and not past a conflict.
         let (m, _) = opened_on(json!({}), |pr| {

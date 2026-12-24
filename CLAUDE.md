@@ -428,9 +428,13 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   owner's review is not a count: both read "a review is still required".
 
   *The bypass is offered on `BEHIND` too.* GitHub says that, not `BLOCKED`, for a
-  pull request that is behind and has no review either. And where GitHub says the viewer
-  may (`viewerCanMergeAsAdmin`), not where they administer the repository: a ruleset's
-  bypass list can name a role, a team or an app.
+  pull request that is behind and has no review either.
+
+  *The bypass is offered to an admin, or where `viewerCanMergeAsAdmin` says so*
+  (`Answer::offers_bypass`), never on that field alone: it was false for the owner of this
+  repository, on pull requests only a missing review held, with the admin role on the
+  ruleset's bypass list (measured 2026-12-23). REST's `current_user_can_bypass`, on each
+  ruleset, had it right, and is a request for each.
 
   *The menu is made again when the pull request changed under it* (`PrMenu::sync`):
   `Mark ready` stayed on offer for one just marked ready.

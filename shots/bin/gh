@@ -128,6 +128,7 @@ def pull(repo, num):
     return {"data": {"repository": {
         "mergeCommitAllowed": True, "squashMergeAllowed": True, "rebaseMergeAllowed": True,
         "deleteBranchOnMerge": True, "autoMergeAllowed": True, "allowUpdateBranch": True,
+        "viewerCanAdminister": True,
         "pullRequest": {
             "number": num, "title": p["title"], "body": BODY.format(branch=p["headRefName"]),
             "state": "OPEN", "isDraft": p["isDraft"], "mergeable": "CONFLICTING" if state == "DIRTY" else "MERGEABLE",
@@ -139,7 +140,7 @@ def pull(repo, num):
             "viewerCanUpdateBranch": behind > 0,
             "viewerCanEnableAutoMerge": blocked and not auto,
             "viewerCanDisableAutoMerge": bool(auto),
-            "viewerCanMergeAsAdmin": True,
+            "viewerCanMergeAsAdmin": False,  # what GitHub says to an owner too: see Answer::offers_bypass
             "autoMergeRequest": auto,
             "latestOpinionatedReviews": {"nodes": [{"state": s, "author": {"login": who}} for s, who in reviews]},
             "baseRef": {

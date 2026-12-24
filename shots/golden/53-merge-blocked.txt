@@ -1,7 +1,7 @@
 merge · sam-dev/lighthouse #211
    ▸ Merge method     merge commit                  │#211 Fog horn: one blast every thirty seconds, not every three
    Delete head branch     after merge           [x] │jo-park · 3d · +9 −9 in 3 files
-   Bypass rules (--admin)     you may           [ ] │────────────────────────────────────────────────────────────────────────
+   Bypass rules (--admin)     requires admin    [ ] │────────────────────────────────────────────────────────────────────────
                                                     │Checks  1 failed · 1 passed
  [ Merge when ready ]   merge commit · auto-merge   │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
    Merge PR #211     changes were request…  blocked │  ❌ ci / rust  required
