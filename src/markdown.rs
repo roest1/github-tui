@@ -381,7 +381,7 @@ fn is_badge(url: &str) -> bool {
 }
 
 /// The value of one attribute in a tag's text, or nothing.
-fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
+pub(crate) fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
     for quote in ['"', '\''] {
         if let Some((_, v)) = tag.split_once(&format!(" {name}={quote}")) {
             return v.split(quote).next().unwrap_or_default();

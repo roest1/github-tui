@@ -107,6 +107,9 @@ impl Screen for RepoHost {
     fn on_sidebar(&mut self, action: Action, sel: usize) -> Flow {
         self.host.on_sidebar(action, sel)
     }
+    fn on_pane(&mut self, action: Action, sel: usize) -> Flow {
+        self.host.on_pane(action, sel)
+    }
     fn answered(&mut self, text: Option<String>) -> Flow {
         self.host.answered(text)
     }

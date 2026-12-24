@@ -11,7 +11,9 @@
 //! It starts where `main` does, at the user level, over the clones
 //! `shots/setup` makes, and follows every `Flow::Push`. So a screen added
 //! later is crawled without being listed anywhere, and a test below names the
-//! ones no key could reach, so that gap is a list and not a guess.
+//! ones no key could reach, so that gap is a list and not a guess. The one
+//! door it cannot go through is a link under Neovim's cursor, so what is
+//! behind one is opened for it (`LINKED`).
 //!
 //! What it holds every screen to:
 //!
@@ -79,6 +81,14 @@ const ONE_KEY: &[(&[&str], &str)] = &[
         "gh prints what it is about to grant and waits",
     ),
 ];
+
+/// A document of a repository, opened as `enter` on a link to it opens it
+/// (`readme::ReadmePane::follow`). A link is followed under Neovim's cursor and
+/// no test starts a Neovim, so no key pressed here gets to one. Left out, a
+/// document GitHub will not hand over would be a state no test draws (the
+/// README's own is said before `v` opens anything), and the request for a
+/// document would be in no `.calls` file for `shots/schema` to check.
+const LINKED: &[(&str, &str)] = &[("sam-dev/lighthouse", "docs/wiring.md")];
 
 /// The screens with a group row that `/` is not to open, and why.
 const FOLDS_ITS_OWN: &[(&str, &str)] = &[
@@ -255,6 +265,12 @@ impl Crawl {
         let mut crawl = Self::default();
         let mut root = world.root();
         crawl.visit(net, root.as_mut(), "root", 0);
+        for (repo, path) in LINKED {
+            let fetch = Arc::new(crate::gh::Fetcher::new(repo));
+            let mut doc = crate::doc::Doc::linked(repo, path, None, None, fetch);
+            crawl.slug = Some(repo.to_string());
+            crawl.visit(net, &mut doc, &format!("linked {path}"), 0);
+        }
         crawl
     }
 
@@ -823,11 +839,18 @@ fn the_crawl_confirms_the_writes_it_is_there_to_watch() {
 }
 
 /// Screens whose `o` may open a web address off github.com, and why each may.
-const OPENS_ELSEWHERE: &[(&str, &str)] = &[(
-    "Account",
-    "the profile's own links, a website and accounts elsewhere, which the \
-     signed-in user typed into their profile; only http and https (`Link::new`)",
-)];
+const OPENS_ELSEWHERE: &[(&str, &str)] = &[
+    (
+        "Account",
+        "the profile's own links, a website and accounts elsewhere, which the \
+         signed-in user typed into their profile; only http and https (`Link::new`)",
+    ),
+    (
+        "Doc",
+        "the links of a document, each with its address on its row, as on \
+         github.com; only http and https (`doc::goes`)",
+    ),
+];
 
 /// Screens that draw the same thing whether GitHub has not answered or has
 /// refused, because they ask it for nothing: what they show comes from the

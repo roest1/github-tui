@@ -1,5 +1,5 @@
-//! Full-width scrollable in-TUI viewer for PR diffs, changed files, full CI
-//! logs, and READMEs.
+//! Full-width scrollable in-TUI viewer for PR diffs, changed files and full
+//! CI logs.
 //!
 //! Replaces `Flow::Detach` (`gh pr diff`, `less -R`, external `nvim`) so
 //! reading diffs, logs, and docs stays inside `github-tui` with native
@@ -292,7 +292,7 @@ pub struct Viewer {
 
 impl Viewer {
     /// Open the viewer on lines that are already formatted (e.g. ANSI-styled
-    /// CI logs or rendered README markdown).
+    /// CI logs or a list of files).
     pub fn from_lines(title: impl Into<String>, lines: Vec<String>, url: Option<String>) -> Self {
         Self {
             title: title.into(),

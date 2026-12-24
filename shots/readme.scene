@@ -1,0 +1,12 @@
+# The README with the window's width, beside its headings. `v` opens it, `-`
+# returns. A link is followed under Neovim's cursor, which no scene has.
+size 140 40
+run github
+wait Pair Extraordinaire
+keys ggkl
+wait public
+keys j<cr>/lighthouse<cr><cr>
+wait Keeps the light on
+keys v
+wait lighthouse · README.md
+shot 56-readme-outline
