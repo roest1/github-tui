@@ -938,8 +938,8 @@ length, and `tick` redraws only when another block is due.
   by`, `Assigned to`, `Labels`, state, sort), ticks kept by NUMBER, bulk actions
   through the `EACH` loop (`gh issue close|reopen|edit` take one number each,
   as `gh pr` does), and close-as `completed` / `not planned`. `gh issue list
-  --json` gives it in one call. Most of the work is lifting `prs.rs`' sidebar
-  into something both screens share instead of copying it. Build it after a
+  --json` gives it in one call. The sidebar and the ticks are in
+  `filters.rs`, for both screens to use instead of a copy. Build it after a
   week of using github.com's issues for something real, the same rule as
   rulesets. [Roadmap item 13](../roadmap.md#13-issues) specifies it, and
   departs from the week of use and from `gh issue list`; it says why.

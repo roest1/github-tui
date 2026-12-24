@@ -14,7 +14,10 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   linguist's bar; contributors, with the avatar in the pane), `markdown` (a README
   as pane lines), `nvim` (a README as Neovim draws it, with `nvim.lua`, the settings of
   the one that is ours), `branches` (the full-width branch table), `prs` (pull
-  requests: filters in a sidebar, the list beside it), `secrets`, `envs`
+  requests: filters in a sidebar, the list beside it), `filters` (what a filtered list has
+  whatever it lists: the sidebar's dropdowns, the ticks, the row that counts them, and the
+  loop a bulk action runs; the screen says which controls there are and which one asks
+  GitHub again), `secrets`, `envs`
   (environments, and the reviewer picker), `rules` (the rulesets that apply to a
   branch, read-only), `menu` (a row's actions — the design's three-dots), `merge` (merging
   one pull request), `pull` (one pull request as GitHub has it: the read both that
@@ -312,7 +315,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
   **A bulk action is `gh` once per pull request.** `gh pr close`, `reopen` and
   `edit` take exactly one number, so one command naming three is a usage error
-  and nothing closes. The item is a `sh -c` loop (`EACH` in `prs.rs`) with the
+  and nothing closes. The item is a `sh -c` loop (`EACH` in `filters.rs`) with the
   numbers as its first argument and the `gh` call as the rest — arguments, never
   script text. It is the one place a command goes through a shell.
 
