@@ -128,7 +128,7 @@ checkout.
 **Done when** each of those writes has an answer from GitHub written down, and the
 repository is gone.
 
-## 5. GraphQL held to GitHub's schema
+## 5. GraphQL held to GitHub's schema (done)
 
 **Why before item 8.** Two screens ask GraphQL already (`about.rs`, `pull.rs`), items 8
 and 9 are GraphQL too, and `shots/schema` checks REST only. Every field `pull.rs` reads has a
@@ -198,7 +198,8 @@ query {
 }
 ```
 
-Written without the fragment if item 5's checker refuses fragments. Each row needs
+Written without the named fragment, which `shots/schema` refuses: each search spells out
+`nodes{... on PullRequest{…}}`. Each row needs
 `number title isDraft reviewDecision updatedAt url author{login} repository{nameWithOwner}`
 and `commits(last:1){nodes{commit{statusCheckRollup{state}}}}`. `@me` is resolved by the
 token, so it works when `user::login` is `None`.

@@ -41,13 +41,16 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 - `shots/delta/` — what a real `delta` drew, played back by `shots/bin/delta` and by the
   tests. That file says when and how to record them again.
 - `shots/schema` — holds the stand-in, and the app's requests, to GitHub's published
-  description of its REST API (github/rest-api-description, pinned by commit in the script):
-  every path is one GitHub documents, every query parameter is one the endpoint takes, and
-  every field the stand-in answers with is in GitHub's answer with its type. So a field
+  description of its REST API (github/rest-api-description) and its GraphQL schema
+  (github/docs), each pinned by commit in the script. REST: every path is one GitHub
+  documents, every query parameter is one the endpoint takes, and every field the stand-in
+  answers with is in GitHub's answer with its type. GraphQL: every field and argument in a
+  query is GitHub's, and the stand-in answers with nothing the query did not select. A query
+  is written without named fragments and directives, which it refuses. So a field
   invented or misspelled in `bin/gh` fails CI rather than passing every other check on a
   screen the real API would break. It reads the requests from `shots/golden/*.calls` and
-  `shots/crawl.calls`. `gh pr list`, `gh secret list` and the GraphQL query are not REST and
-  are not covered.
+  `shots/crawl.calls`. What `gh pr list --json` and `gh secret list --json` answer is in
+  neither, so there the stand-in has to have exactly the fields the request names.
 - `shots/crawl.calls` — every request `src/crawl.rs` can make the app send, down every path a
   key opens. After a change that is meant: `CRAWL_UPDATE=1 cargo test crawl`, read the diff,
   commit it.
