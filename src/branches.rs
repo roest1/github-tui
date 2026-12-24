@@ -911,12 +911,14 @@ impl Branches {
                     format!("Merge PR #{pr_num}"),
                     "merge or update branch in github-tui",
                     Act::open({
+                        let dir = self.dir.clone();
                         let (repo, fetch, writes) =
                             (repo.clone(), Arc::clone(&self.fetch), self.writes.clone());
                         move || {
                             Box::new(crate::merge::Merge::open(
                                 &repo,
                                 pr_num,
+                                &dir,
                                 Arc::clone(&fetch),
                                 writes.clone(),
                             ))

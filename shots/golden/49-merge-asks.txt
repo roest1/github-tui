@@ -1,11 +1,11 @@
 merge · sam-dev/lighthouse #213
    ▸ Merge method     merge commit                  │#213 Read tide tables from the harbor API
    Delete head branch     after merge           [x] │mika-ito · 15h · +612 −88 in 3 files
-   Bypass rules (--admin)     requires admin    [ ] │────────────────────────────────────────────────────────────────────────
+   Bypass rules (--admin)     you may           [ ] │────────────────────────────────────────────────────────────────────────
                                                     │Checks  1 running · 1 passed
  [ Update branch ]   merge main into fea…  3 behind │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
    Merge when ready     merge commit · auto-merge   │  ⏳ ci / clippy  required
-   Merge PR #213     merge commit            behind │
+   Merge PR #213     main has moved, and a…  behind │
                                                     │Approvals  1 still required
                                                     │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
                                                     │

@@ -1,11 +1,11 @@
 merge · sam-dev/lighthouse #213
- [ ▸ Merge method ]   merge commit                  │#213 Read tide tables from the harbor API
+   ▸ Merge method     merge commit                  │#213 Read tide tables from the harbor API
    Delete head branch     after merge           [x] │mika-ito · 15h · +612 −88 in 3 files
-   Bypass rules (--admin)     requires admin    [ ] │────────────────────────────────────────────────────────────────────────
+   Bypass rules (--admin)     you may           [ ] │────────────────────────────────────────────────────────────────────────
                                                     │Checks  1 running · 1 passed
-   Update branch     merge main into fea…  3 behind │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ [ Update branch ]   merge main into fea…  3 behind │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
    Merge when ready     merge commit · auto-merge   │  ⏳ ci / clippy  required
-   Merge PR #213     merge commit            behind │
+   Merge PR #213     main has moved, and a…  behind │
                                                     │Approvals  1 still required
                                                     │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
                                                     │
@@ -16,7 +16,7 @@ merge · sam-dev/lighthouse #213
                                                     │  main has moved, and a rule wants this branch up to date
                                                     │  1 approval still required
                                                     │────────────────────────────────────────────────────────────────────────
-                                                    │Only methods enabled in this repository's settings are offered.
+                                                    │Merges the base branch into this branch, on GitHub.
                                                     │────────────────────────────────────────────────────────────────────────
                                                     │Updates feat/tide-tables for the harbor controller.
                                                     │
@@ -35,6 +35,6 @@ merge · sam-dev/lighthouse #213
                                                     │
                                                     │
                                                     │
- enter open/close · o browser · r refresh       │  $ gh pr merge 213 --merge --delete-branch --match-head-commit
- / filter · y copy · < collapse · - back        │    9c1d8099d7371df0be8f14055e15e7530a02d2a1 --repo sam-dev/lighthouse
- ctrl-c quit                                    │
+                                                    │
+ enter ask to run · o browser · r refresh · / filter · y copy        │  $ gh pr update-branch 213 --repo sam-dev/lighthouse
+ < collapse · - back · ctrl-c quit                                   │
