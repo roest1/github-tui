@@ -114,6 +114,8 @@ struct Armed {
 
 #[derive(Debug, Clone)]
 struct InFlight {
+    /// The row that was asked about.
+    at: At,
     verb: &'static str,
     done_msg: String,
     req: Req,
@@ -170,7 +172,7 @@ impl Merge {
             repo: repo.to_string(),
             number,
             dir: dir.to_path_buf(),
-            reader: Reader::new(repo, number, Arc::clone(&fetch)),
+            reader: Reader::new(repo, number, Arc::clone(&fetch), writes.clone()),
             fetch,
             writes,
             asked: false,
@@ -618,6 +620,10 @@ impl Screen for Merge {
         };
         let standing = pr.standing();
 
+        let running = match &self.phase {
+            Phase::Running(flight) => Some(flight.at),
+            _ => None,
+        };
         let mut rows = Vec::new();
         for at in self.layout() {
             match at {
@@ -708,6 +714,13 @@ impl Screen for Merge {
                             .detail(detail)
                             .badged(badge, color),
                     );
+                }
+            }
+            // In place of what the row said: that was about before the `y`.
+            if running == Some(at) {
+                if let Some(row) = rows.last_mut() {
+                    let word = self.writes.doing(self.number).unwrap_or("running\u{2026}");
+                    row.badges = vec![(word.into(), idx::YEL)];
                 }
             }
         }
@@ -840,6 +853,7 @@ impl Screen for Merge {
                 let req = armed.req;
                 self.writes.send(&self.fetch, req.clone());
                 self.phase = Phase::Running(InFlight {
+                    at: armed.at,
                     verb,
                     done_msg,
                     req,
@@ -1283,6 +1297,8 @@ mod tests {
             Flow::Dirty
         ));
         assert!(matches!(m.phase, Phase::Running(_)));
+        let said = m.rows()[merge_row].badges.clone();
+        assert_eq!(said, [("merging\u{2026}".to_string(), idx::YEL)]);
         assert_eq!(writes.count(), 0, "not marked until GitHub confirms");
 
         // Land the Req::Do answer.
@@ -1295,6 +1311,13 @@ mod tests {
         m.sync();
         assert!(matches!(m.phase, Phase::Done(_)));
         assert_eq!(writes.count(), 1);
+        // And it is merged, though what was read last says it is open.
+        assert_eq!(m.pr().unwrap().standing().word, "\u{1f7e3} merged");
+        writes.news_is_old();
+        // The rows it lost come first, and are the first tick's.
+        assert!(matches!(m.tick(), Tick::Retarget));
+        assert!(matches!(m.tick(), Tick::Changed));
+        assert!(m.pr().unwrap().is_open(), "GitHub's own word is kept out");
     }
 
     #[test]

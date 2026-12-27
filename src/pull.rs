@@ -16,6 +16,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::gh::{Fetcher, Maybe, Req};
+use crate::menu::Writes;
 use crate::model::Verdict;
 use crate::paint::{idx, BOLD, DIM, GRN, GRY, OFF, PUR, RED, YEL};
 use crate::sync::Clock;
@@ -813,12 +814,16 @@ pub struct Reader {
     whole: Clock,
     checks: Clock,
     tries: u8,
+    /// The commands this screen and the ones over it send.
+    writes: Writes,
+    /// What is shown is a command's word for it, over what was read.
+    ahead: bool,
     /// `time::now` when the running checks' times were last drawn.
     drawn: i64,
 }
 
 impl Reader {
-    pub fn new(repo: &str, number: u64, fetch: Arc<Fetcher>) -> Self {
+    pub fn new(repo: &str, number: u64, fetch: Arc<Fetcher>, writes: Writes) -> Self {
         Self {
             repo: repo.to_string(),
             number,
@@ -830,6 +835,8 @@ impl Reader {
             whole: Clock::default(),
             checks: Clock::default(),
             tries: 0,
+            writes,
+            ahead: false,
             drawn: 0,
         }
     }
@@ -914,12 +921,16 @@ impl Reader {
                 self.runs = now;
             }
         }
-        self.got = Maybe::Got(overlaid(full, &self.runs));
+        let mut shown = overlaid(full, &self.runs);
+        let news = self.writes.news(self.number);
+        self.ahead = news.is_some_and(|news| news.over(&mut shown.pull));
+        self.got = Maybe::Got(shown);
     }
 
     /// How often the full answer is asked for as things are.
     fn every(&self) -> Duration {
         match self.got() {
+            _ if self.ahead => UNDECIDED_EVERY,
             Some(a) if !a.pull.is_open() => CLOSED_EVERY,
             Some(a) if a.pull.undecided() && self.tries < UNDECIDED_TRIES => UNDECIDED_EVERY,
             Some(a) if a.pull.checks.iter().any(|c| !c.verdict.done()) => RUNNING_EVERY,
@@ -948,9 +959,13 @@ impl Reader {
         Some(wait.min(Duration::from_secs(1)))
     }
 
-    /// Has a running check's time moved on since it was drawn? True once a
-    /// second at most.
+    /// Has something to draw changed with no answer in: a running check's time,
+    /// once a second at most, or what a command said, which is only held so long.
     pub fn ticked(&mut self) -> bool {
+        if self.ahead && self.writes.news(self.number).is_none() {
+            self.sync();
+            return true;
+        }
         let timed = |c: &Check| c.verdict == Verdict::Running && c.started.is_some();
         let now = crate::time::now();
         let running = self.got().is_some_and(|a| a.pull.checks.iter().any(timed));
@@ -1529,7 +1544,12 @@ pub(crate) mod tests {
     }
 
     fn reader(fetch: &Arc<Fetcher>) -> Reader {
-        let mut r = Reader::new("sam-dev/lighthouse", 214, Arc::clone(fetch));
+        let mut r = Reader::new(
+            "sam-dev/lighthouse",
+            214,
+            Arc::clone(fetch),
+            Writes::default(),
+        );
         r.open();
         r
     }
@@ -1579,7 +1599,12 @@ pub(crate) mod tests {
                 pr["mergeStateStatus"] = json!("UNKNOWN");
             })
         };
-        let mut r = Reader::new("sam-dev/lighthouse", 214, Arc::clone(&fetch));
+        let mut r = Reader::new(
+            "sam-dev/lighthouse",
+            214,
+            Arc::clone(&fetch),
+            Writes::default(),
+        );
         // Remembered from before, and not shown until it is asked again.
         seed(&fetch, 214, undecided());
         r.sync();
@@ -1682,7 +1707,12 @@ pub(crate) mod tests {
     #[test]
     fn failed_is_not_waiting() {
         let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
-        let mut r = Reader::new("sam-dev/lighthouse", 9, Arc::clone(&fetch));
+        let mut r = Reader::new(
+            "sam-dev/lighthouse",
+            9,
+            Arc::clone(&fetch),
+            Writes::default(),
+        );
         r.open();
         let waiting = pane(&r, 80);
         fetch.seed(r.req(), Got::Failed("GraphQL: Could not resolve".into()));

@@ -42,6 +42,7 @@ pub mod markdown;
 pub mod menu;
 pub mod merge;
 pub mod model;
+pub mod news;
 pub mod nvim;
 pub mod orgs;
 pub mod paint;

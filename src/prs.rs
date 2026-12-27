@@ -38,7 +38,7 @@ use crate::gh::{Fetcher, Got, Req};
 use crate::keys::{key, note, said};
 use crate::menu::{Act, Item, Menu, Writes};
 use crate::paint::{idx, BOLD, DIM, OFF};
-use crate::pull::Reader;
+use crate::pull::{Reader, State};
 use crate::root::PrJump;
 use crate::sync::Clock;
 use crate::time;
@@ -301,6 +301,8 @@ pub struct Prs {
     side: Sidebar,
     epoch_seen: u64,
     clock: Clock,
+    /// What is listed is a command's word for it, over what was read.
+    ahead: bool,
     error: Option<String>,
     /// `r` was pressed and nothing has landed since. Said in the footer,
     /// because the list on show is still the old one until it does.
@@ -345,6 +347,7 @@ impl Prs {
             side,
             epoch_seen: 0,
             clock: Clock::default(),
+            ahead: false,
             error: None,
             refreshing: false,
             sel: 0,
@@ -471,6 +474,7 @@ impl Prs {
     /// How often the list is asked for as things are.
     fn every(&self) -> Duration {
         match self.state() {
+            _ if self.ahead => RUNNING_EVERY,
             "closed" | "merged" => CLOSED_EVERY,
             _ if self.prs.iter().any(Pr::running) => RUNNING_EVERY,
             _ => OPEN_EVERY,
@@ -491,6 +495,7 @@ impl Prs {
                 Ok(prs) => {
                     self.prs = prs;
                     self.error = None;
+                    self.overlay();
                     let prs = &self.prs;
                     self.ticks.keep(|n| prs.iter().any(|p| p.number == n));
                     self.learn_options();
@@ -504,6 +509,32 @@ impl Prs {
         self.apply();
         let moved = on.is_some_and(|n| self.follow(n));
         self.apply_jump() || moved
+    }
+
+    /// Lay what the commands that worked made true over what was read. One that
+    /// was closed leaves the list of open ones here, and not when GitHub's
+    /// next answer has it.
+    fn overlay(&mut self) {
+        let wanted = self.state().to_ascii_uppercase();
+        let before = self.prs.len();
+        let mut ahead = false;
+        let writes = &self.writes;
+        self.prs.retain_mut(|pr| {
+            let Some(news) = writes.news(pr.number) else {
+                return true;
+            };
+            if let Some(draft) = news.draft {
+                ahead |= std::mem::replace(&mut pr.is_draft, draft) != draft;
+            }
+            let Some(state) = news.state else {
+                return true;
+            };
+            let word = state_word(state);
+            ahead |= pr.state.as_deref() != Some(word);
+            pr.state = Some(word.into());
+            wanted == "ALL" || wanted == word
+        });
+        self.ahead = ahead || self.prs.len() != before;
     }
 
     /// Keep the cursor on pull request `number`, or in the list when it is gone.
@@ -652,6 +683,15 @@ impl Prs {
         )))
     }
 
+    /// What `tick` answers after a `sync`.
+    fn synced(&mut self, moved: bool) -> Tick {
+        if !moved {
+            return Tick::Changed;
+        }
+        self.side.stay();
+        Tick::Retarget
+    }
+
     fn pr_menu(&self, pr: &Pr) -> PrMenu {
         let made = Made {
             repo: self.repo.clone(),
@@ -660,6 +700,15 @@ impl Prs {
             writes: self.writes.clone(),
         };
         PrMenu::of(made, pr.clone())
+    }
+}
+
+/// A state as `gh pr list` spells it.
+fn state_word(state: State) -> &'static str {
+    match state {
+        State::Open => "OPEN",
+        State::Closed => "CLOSED",
+        State::Merged => "MERGED",
     }
 }
 
@@ -948,7 +997,12 @@ impl PrMenu {
     fn of(made: Made, pr: Pr) -> Self {
         Self {
             menu: made.menu(&pr),
-            reader: Reader::new(&made.repo, pr.number, Arc::clone(&made.fetch)),
+            reader: Reader::new(
+                &made.repo,
+                pr.number,
+                Arc::clone(&made.fetch),
+                made.writes.clone(),
+            ),
             epoch_seen: made.fetch.epoch(),
             wrote: made.writes.count(),
             made,
@@ -964,11 +1018,7 @@ impl PrMenu {
         let Some(pull) = self.reader.got().map(|a| &a.pull) else {
             return false;
         };
-        let state = match pull.state {
-            crate::pull::State::Open => "OPEN",
-            crate::pull::State::Closed => "CLOSED",
-            crate::pull::State::Merged => "MERGED",
-        };
+        let state = state_word(pull.state);
         if pull.draft == self.pr.is_draft && self.pr.state.as_deref() == Some(state) {
             return false;
         }
@@ -1154,16 +1204,19 @@ impl Screen for Prs {
         if wrote || self.stale {
             self.stale = false;
             self.epoch_seen = self.fetch.epoch();
+            // With what it did, and not once the list is here again.
+            let moved = self.sync();
             self.again();
-            return Tick::Changed;
+            return self.synced(moved);
+        }
+        // Nothing vouches for it any more, so what was read is right.
+        if self.ahead && !self.writes.has_news() {
+            let moved = self.sync();
+            return self.synced(moved);
         }
         if self.fetch.landed(&mut self.epoch_seen) {
-            return if self.sync() {
-                self.side.stay();
-                Tick::Retarget
-            } else {
-                Tick::Changed
-            };
+            let moved = self.sync();
+            return self.synced(moved);
         }
         let mut wait = self.clock.turn(&self.fetch, &self.req(), self.every());
         if self.fetch.pending() {
@@ -1223,7 +1276,10 @@ impl Screen for Prs {
                 pr.shape()
             ))
             .moves_as(pr.number);
-            r = r.badged(review, rc);
+            r = match self.writes.doing(pr.number) {
+                Some(doing) => r.badged(doing, idx::YEL),
+                None => r.badged(review, rc),
+            };
             if let Some((c, cc)) = pr.checks() {
                 r = r.badged(c, cc);
             }
@@ -2358,8 +2414,56 @@ mod tests {
         assert!(matches!(menu.on_action(Action::Activate, row), Flow::Dirty));
         assert!(matches!(menu.on_action(Action::Key('y'), row), Flow::Dirty));
         assert!(!crate::gh::probe::commands().is_empty());
-        crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(serde_json::Value::Null)));
+        // The list is on its way too, and is not what a command answers.
+        crate::gh::probe::land(|_, req, _| match req {
+            Req::Cmd { .. } => Got::Json(Arc::new(serde_json::from_str(RAW).unwrap())),
+            _ => Got::Json(Arc::new(serde_json::Value::Null)),
+        });
         assert!(matches!(menu.tick(), Tick::Changed));
+    }
+
+    /// `gh` said it is closed, and the list GitHub gives can be from before.
+    #[test]
+    fn a_closed_pull_request_leaves_the_list_before_github_says_so() {
+        let mut p = screen();
+        let Flow::Push(mut menu) = p.on_action(Action::Activate, 1) else {
+            panic!("enter on a pull request opens its menu");
+        };
+        run_row(&mut menu, "Close");
+        drop(menu);
+        p.tick();
+        assert_eq!(nums(&p), vec![69, 68], "still listed as open");
+        assert_eq!(p.every(), RUNNING_EVERY, "nothing asks whether it is so");
+        // The same old list again does not bring it back.
+        crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(serde_json::from_str(RAW).unwrap())));
+        p.tick();
+        assert_eq!(nums(&p), vec![69, 68]);
+        // GitHub never agreed, so GitHub is right.
+        p.writes.news_is_old();
+        p.tick();
+        assert_eq!(nums(&p), vec![70, 69, 68]);
+    }
+
+    #[test]
+    fn a_row_says_what_is_being_done_to_it_and_a_failure_puts_it_back() {
+        let mut p = screen();
+        let Flow::Push(mut menu) = p.on_action(Action::Activate, 1) else {
+            panic!("enter on a pull request opens its menu");
+        };
+        let row = menu.rows().iter().position(|r| r.label == "Close").unwrap();
+        let before = p.rows()[1].badges.clone();
+        menu.on_action(Action::Activate, row);
+        menu.on_action(Action::Key('y'), row);
+        assert_eq!(menu.rows()[row].badges[0].0, "running\u{2026}");
+        assert_eq!(p.rows()[1].badges[0].0, "closing\u{2026}");
+        crate::gh::probe::land(|_, req, _| match req {
+            Req::Cmd { .. } => Got::Json(Arc::new(serde_json::from_str(RAW).unwrap())),
+            _ => Got::Failed("no".into()),
+        });
+        menu.tick();
+        assert_eq!(menu.rows()[row].badges[0].0, "\u{2717} failed");
+        p.tick();
+        assert_eq!(p.rows()[1].badges, before);
     }
 
     /// A menu that ran something is followed by a re-read, for one pull

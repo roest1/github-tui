@@ -28,7 +28,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   README in a pane, About's and the profile's), `orgs`
   (the org list and one org's three tabs), `index` (every clone under
   `~/github`, read from disk), `root` (the repo tree — the user level's Repos
-  tab), `runs` (the Actions screen), `steps` (one run as a tree), `gh` (the
+  tab), `news` (what a command made true, before GitHub is read again), `runs` (the Actions screen), `steps` (one run as a tree), `gh` (the
   threaded `gh api` caller and the cross-session cache), `scopes` (what the
   token may do, asked of the token), `model` (the API's types and the one place
   that says what a status MEANS), `render` (the pane bodies), `logs` (step
@@ -498,6 +498,18 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
   *A screen around another hands `status` on*, or the corner is empty: `RepoHost`, `Told`,
   `PrMenu`.
+
+- **What a command did shows when `gh` says it worked, not when GitHub is read again.**
+  A merged pull request was still open for a moment after the merge, which looks like a key
+  that did nothing. `news` reads off the command what it makes true, `menu::Writes` keeps it,
+  and `pull::Reader` and `Prs` lay it over what they read. What has to stay true:
+
+  *Never before `gh` answers.* Until then the row says `merging…` and takes no key, and a
+  failure leaves everything as it was.
+
+  *For ten seconds at most* (`news::HOLD`). An answer from before the command does not take
+  it back, but one that still differs after that is right: `gh pr merge` succeeds for a
+  merge that only went into a queue.
 
 - **The merge screen sends no merge GitHub has said it will refuse.** `enter` armed
   `gh pr merge` on a draft and on a conflict, and the `y` bought a refusal. `Standing::plain`
