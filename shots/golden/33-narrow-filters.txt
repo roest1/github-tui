@@ -1,4 +1,4 @@
- sam-dev/lighthouse  📓 About   Branches  [  Pull Requests ]…      ⚙️ Settings
+ sam-dev/lighthouse  …   Branches  [  Pull Requests ]…        ⚙️ Settings   0s
 ────────────────────────────────────────────────────────────────────────────────
  [ ▸ state ]   open
    ▸ sort     newest

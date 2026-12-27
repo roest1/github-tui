@@ -486,6 +486,19 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   *The corner is words* (`sync::corner`): `3s`, `40s` in yellow when late, `offline` in red.
   It is the age of the older of the two answers.
 
+- **The pull request list keeps itself up to date too**, with `gh pr list` and one
+  `sync::Clock`. What has to stay true, since nobody pressed a key:
+
+  *The cursor goes with its pull request* (`Prs::follow`), and an open dropdown keeps the
+  options it has (`Sidebar::learn`): a pull request or an author that came in above it put
+  `enter` on another one.
+
+  *One query, not a light one beside it.* It costs 2 points for one pull request or fifty,
+  and a query for the check states alone took as long (measured 2026-12-26).
+
+  *A screen around another hands `status` on*, or the corner is empty: `RepoHost`, `Told`,
+  `PrMenu`.
+
 - **The merge screen sends no merge GitHub has said it will refuse.** `enter` armed
   `gh pr merge` on a draft and on a conflict, and the `y` bought a refusal. `Standing::plain`
   is what GitHub would do, beside the words for why, so the row and the pane cannot

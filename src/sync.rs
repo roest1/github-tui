@@ -18,6 +18,10 @@ const SLOWEST: Duration = Duration::from_secs(60);
 /// connection is back: doubled like the others, it was 19s (measured 2026-12-26).
 const OFFLINE_EVERY: Duration = Duration::from_secs(5);
 
+/// The most an answer is taken to have needed: a screen under a menu is not
+/// asked, and counts its answer from when it is on top again.
+const LONGEST: Duration = Duration::from_secs(10);
+
 /// How many reads in a row fail before the corner says so. One is a blip: the
 /// next is seconds away.
 const MISSED: u32 = 2;
@@ -32,6 +36,8 @@ pub struct Clock {
     failed: u32,
     /// The last failure was the connection, not an answer from GitHub.
     offline: bool,
+    /// How long the last answer took to come, `LONGEST` at most.
+    took: Duration,
 }
 
 impl Clock {
@@ -51,6 +57,9 @@ impl Clock {
     /// Ask for `req` if `every` has passed, and say how long to sleep before
     /// the next turn. Each failure in a row doubles the wait, so a limit that
     /// was hit is not hit again every second. No connection is `OFFLINE_EVERY`.
+    /// An answer that takes long is waited out as long again: a list of fifty
+    /// pull requests took 3 to 5s (cli/cli, 2026-12-26), and asked for every
+    /// five it would be GitHub's work without a stop.
     pub fn turn(&mut self, fetch: &Fetcher, req: &Req, every: Duration) -> Duration {
         if fetch.flying(req) {
             return IN_FLIGHT;
@@ -62,10 +71,12 @@ impl Clock {
                 None => 0,
             };
             self.offline = trouble.is_some_and(|why| word(&why) == OFFLINE);
+            self.took = self.asked.map_or(Duration::ZERO, |at| at.elapsed());
         }
         let every = match self.offline {
             true => OFFLINE_EVERY,
             false => every
+                .max(2 * self.took.min(LONGEST))
                 .saturating_mul(1 << self.failed.min(6))
                 .min(SLOWEST.max(every)),
         };
@@ -83,6 +94,16 @@ impl Clock {
 
     pub fn failing(&self) -> bool {
         self.failed >= MISSED
+    }
+
+    /// `Screen::status` for a screen whose one answer is `req`'s. Nothing before
+    /// there is an answer: the screen itself says that it waits, or cannot.
+    pub fn status(&self, fetch: &Fetcher, req: &Req, every: Duration, cols: u16) -> String {
+        let Some(at) = fetch.heard(req) else {
+            return String::new();
+        };
+        let why = self.failing().then(|| fetch.trouble(req)).flatten();
+        corner(crate::time::now() - at, every, why.as_deref(), cols)
     }
 }
 

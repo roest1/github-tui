@@ -1,4 +1,4 @@
- sam-dev/lighthouse  📓 About   Branches  [  Pull Requests ]…      ⚙️ Settings
+ sam-dev/lighthouse  …   Branches  [  Pull Requests ]…        ⚙️ Settings   0s
 ────────────────────────────────────────────────────────────────────────────────
    ▸ □ 0 of 5 ticked     space ticks one · a ticks all
  [ □ #214 Keep the beam level when the wind shifts ]   sam-dev…  ✅ approved ✅
@@ -20,5 +20,5 @@
 
 
 
-  enter its menu · o browser · r refresh · space tick · a tick all · h filters
+  enter its menu · o browser · space tick · a tick all · h filters
   hjkl navigate · / filter · - back · ctrl-c quit

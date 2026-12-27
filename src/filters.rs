@@ -233,7 +233,14 @@ impl Sidebar {
     /// Selections are kept by NAME across a refresh: the option list can grow,
     /// and re-indexing a `Vec<bool>` would silently move a tick onto someone
     /// else.
+    ///
+    /// One that is open is left alone: the list is read again with nobody asking,
+    /// and an option that came in above the cursor put it on somebody else. So
+    /// the screen has to call this again after a key in the sidebar.
     pub(crate) fn learn(&mut self, control: usize, now: Vec<String>) {
+        if self.open[control] {
+            return;
+        }
         if let Control::Many { options, on, .. } = &mut self.controls[control] {
             *on = now
                 .iter()
@@ -332,6 +339,12 @@ impl Sidebar {
     /// what the last key came to.
     pub(crate) fn land(&self) -> Option<usize> {
         self.land
+    }
+
+    /// The next `Retarget` is about the list. `land` is still set from the last
+    /// dropdown that closed, and the cursor may have moved on since.
+    pub(crate) fn stay(&mut self) {
+        self.land = None;
     }
 
     pub(crate) fn on_action(&mut self, action: Action, sel: usize) -> Pressed {
