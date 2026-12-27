@@ -956,7 +956,7 @@ impl Reader {
         if self.fetch.pending() {
             wait = wait.min(crate::gh::IN_FLIGHT);
         }
-        Some(wait.min(Duration::from_secs(1)))
+        Some(wait.min(crate::sync::second()))
     }
 
     /// Has something to draw changed with no answer in: a running check's time,
@@ -967,9 +967,8 @@ impl Reader {
             return true;
         }
         let timed = |c: &Check| c.verdict == Verdict::Running && c.started.is_some();
-        let now = crate::time::now();
         let running = self.got().is_some_and(|a| a.pull.checks.iter().any(timed));
-        running && std::mem::replace(&mut self.drawn, now) != now
+        running && crate::sync::ticked(&mut self.drawn)
     }
 
     /// `Screen::status` for a screen that shows this: the age of the older of

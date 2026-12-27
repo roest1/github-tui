@@ -20,6 +20,7 @@ use crate::gh::{headline, Fetcher, Got, Req, IN_FLIGHT};
 use crate::keys::{key, note, said};
 use crate::menu::{spinner, typed_words, Writes};
 use crate::paint::{idx, BOLD, DIM, GRN, GRY, OFF, ORG, RED, YEL};
+use crate::sync;
 
 const SPINNER_EVERY: Duration = IN_FLIGHT;
 /// The base branch of a pull request nobody picked one for.
@@ -137,6 +138,14 @@ fn detail_req(repo: &str, number: u64) -> Req {
 }
 
 impl PrForm {
+    /// What is on show from GitHub, for the age in the corner.
+    fn shown(&self) -> Vec<Req> {
+        match &self.mode {
+            Mode::Edit { number, .. } => vec![detail_req(&self.repo, *number)],
+            Mode::Create { .. } => Vec::new(),
+        }
+    }
+
     /// Open an in-TUI form to create a new pull request.
     pub fn create(
         repo: &str,
@@ -557,6 +566,10 @@ impl Drop for PrForm {
 }
 
 impl Screen for PrForm {
+    fn status(&self, cols: u16) -> String {
+        sync::age(&self.fetch, &self.shown(), cols)
+    }
+
     /// What `y` is about to send, and then what is out. The title and the
     /// description are the rows of the form; a long one is cut in the box.
     fn command(&self) -> Option<CommandLine> {
@@ -639,7 +652,7 @@ impl Screen for PrForm {
         ) {
             return self.fetch.waiting();
         }
-        Tick::Idle
+        sync::aging(&self.fetch, &self.shown(), Tick::Idle)
     }
 
     fn rows(&mut self) -> Vec<Row> {

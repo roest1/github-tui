@@ -1,4 +1,4 @@
- sam-dev/lighthouse  📓 About  [  Branches ]   Pull Requests   Actions                                                        ⚙️ Settings
+ sam-dev/lighthouse  📓 About  [  Branches ]   Pull Requests   Actions                                               ⚙️ Settings   0s ago
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  [ ○ [default] ⭐🔒 main ]   Merge pull request #207 from sam-dev/lamp-timer              👤 Sam Dev        1d                 ✅ ok
 
@@ -36,5 +36,5 @@
 
 
 
-  enter its menu · f fetch · r refresh · ● here  ○ local copy  ⭐ default  🔒 protected  behind │ ahead vs default · hjkl navigate
-  / filter · - back · ctrl-c quit
+  enter its menu · f fetch · ● here  ○ local copy  ⭐ default  🔒 protected  behind │ ahead vs default · hjkl navigate · / filter · - back
+  ctrl-c quit

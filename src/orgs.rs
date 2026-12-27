@@ -38,6 +38,7 @@ use crate::gh::{Fetcher, Got, Req, PAGE};
 use crate::index::Repo;
 use crate::keys::{key, said};
 use crate::paint::{idx, BOLD, DIM, GRY, OFF, ORG, PUR, RED};
+use crate::sync;
 
 /// The row that ends a list which may have been cut. A row of its own,
 /// because a list that stops without saying so reads as the whole list.
@@ -114,6 +115,13 @@ pub struct OrgList {
 const ORGS_PATH: &str = "user/orgs?per_page=100";
 
 impl OrgList {
+    /// What is on show from GitHub, for the age in the corner.
+    fn shown(&self) -> Vec<Req> {
+        vec![Req::Json {
+            path: ORGS_PATH.into(),
+        }]
+    }
+
     pub fn new(fetch: Arc<Fetcher>) -> Self {
         fetch.request(Req::Json {
             path: ORGS_PATH.into(),
@@ -204,6 +212,10 @@ impl OrgList {
 }
 
 impl Screen for OrgList {
+    fn status(&self, cols: u16) -> String {
+        sync::age(&self.fetch, &self.shown(), cols)
+    }
+
     fn title(&self) -> String {
         "orgs".into()
     }
@@ -218,7 +230,7 @@ impl Screen for OrgList {
             self.sync();
             return Tick::Changed;
         }
-        self.fetch.waiting()
+        sync::aging(&self.fetch, &self.shown(), self.fetch.waiting())
     }
 
     fn rows(&mut self) -> Vec<Row> {
@@ -474,6 +486,13 @@ fn list_path(org: &str, kind: Kind) -> String {
 }
 
 impl OrgPane {
+    /// What is on show from GitHub, for the age in the corner.
+    fn shown(&self) -> Vec<Req> {
+        vec![Req::Json {
+            path: self.path.clone(),
+        }]
+    }
+
     fn make(fetch: Arc<Fetcher>, org: &str, kind: Kind) -> Self {
         let path = list_path(org, kind);
         fetch.request(Req::Json { path: path.clone() });
@@ -695,6 +714,10 @@ fn build_rows(kind: Kind, v: &serde_json::Value) -> Result<Vec<Line>, String> {
 }
 
 impl Screen for OrgPane {
+    fn status(&self, cols: u16) -> String {
+        sync::age(&self.fetch, &self.shown(), cols)
+    }
+
     fn title(&self) -> String {
         self.org.clone()
     }
@@ -709,7 +732,7 @@ impl Screen for OrgPane {
             self.sync();
             return Tick::Changed;
         }
-        self.fetch.waiting()
+        sync::aging(&self.fetch, &self.shown(), self.fetch.waiting())
     }
 
     fn rows(&mut self) -> Vec<Row> {

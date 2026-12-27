@@ -78,6 +78,7 @@ use crate::menu::{Act, Item, Menu, Writes};
 use crate::model::{Job, Run, Verdict};
 use crate::paint::{idx, BLU, BOLD, DIM, GRN, GRY, OFF, RED, YEL};
 use crate::readme::ReadmePane;
+use crate::sync;
 use crate::time;
 
 /// The one host an avatar is fetched from. See the module header.
@@ -776,6 +777,18 @@ pub(crate) struct Face {
 }
 
 impl About {
+    /// What is on show from GitHub, for the age in the corner.
+    fn shown(&self) -> Vec<Req> {
+        let repo = &self.repo;
+        vec![
+            about_req(repo),
+            contributors_req(repo),
+            crate::readme::readme_req(repo),
+            community_req(repo),
+            stats_req(repo),
+        ]
+    }
+
     pub fn open(repo: &str, clone: &Path, fetch: Arc<Fetcher>) -> Self {
         fetch.request(about_req(repo));
         fetch.request(contributors_req(repo));
@@ -1852,6 +1865,10 @@ fn compact(n: u64) -> String {
 }
 
 impl Screen for About {
+    fn status(&self, cols: u16) -> String {
+        sync::age(&self.fetch, &self.shown(), cols)
+    }
+
     fn title(&self) -> String {
         "about".into()
     }
@@ -1968,7 +1985,7 @@ impl Screen for About {
         if let Some(t) = self.readme.tick() {
             return t;
         }
-        self.fetch.waiting()
+        sync::aging(&self.fetch, &self.shown(), self.fetch.waiting())
     }
 
     fn rows(&mut self) -> Vec<Row> {

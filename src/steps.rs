@@ -19,7 +19,7 @@
 //! rather than for a failure should not present as a list of closed boxes.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tui_core::{nav::Action, Flow, FooterItem, Pane, Row, Screen, Tick};
 
@@ -27,10 +27,12 @@ use crate::gh::{Fetcher, Got, Maybe, Req, IN_FLIGHT};
 use crate::keys::{key, said};
 use crate::model::{Job, Run, Verdict};
 use crate::paint::{DIM, OFF, ORG, RED};
-use crate::runs::{all_completed, arrived, denied, log_answer, refreshed, REFRESHING};
+use crate::runs::{
+    all_completed, arrived, denied, log_answer, refreshed, JOBS_EVERY, LIVE_EVERY, REFRESHING,
+};
+use crate::sync::{self, Clock};
 use crate::{logs, render, time};
 
-const JOBS_EVERY: Duration = Duration::from_secs(5);
 const PAGER_WAIT: Duration = Duration::from_secs(10);
 
 /// What the cursor is on, resolved once.
@@ -64,7 +66,13 @@ pub struct Steps {
     trouble: Option<String>,
     open: Vec<bool>,
     epoch_seen: u64,
-    jobs_due: Option<Instant>,
+    /// Both run while the run does: the jobs are what moves, and the list is
+    /// what says that it is over. All jobs so far being done does not, since those
+    /// of a `needs:` chain do not exist until what they wait on has finished.
+    jobs_clock: Clock,
+    list_clock: Clock,
+    /// The second a running time was last drawn at. See `sync::ticked`.
+    drawn: i64,
     sel: usize,
     /// Where the cursor goes after this screen moved the rows under it. Read
     /// by `initial_sel` on the `Flow::Retarget` that follows, and cleared by
@@ -89,14 +97,20 @@ impl Steps {
             trouble: None,
             open: Vec::new(),
             epoch_seen: 0,
-            jobs_due: None,
+            jobs_clock: Clock::default(),
+            list_clock: Clock::default(),
+            drawn: 0,
             sel: 0,
             land: None,
             status: String::new(),
         };
         // Already in hand whenever the parent screen's pane had it, which is
         // every time you arrive by pressing enter on a run you were looking at.
-        me.fetch.request(me.jobs_req());
+        let jobs = me.jobs_req();
+        match me.run.verdict().done() {
+            true => me.fetch.request(jobs),
+            false => me.jobs_clock.open(&me.fetch, jobs),
+        }
         me.sync();
         me
     }
@@ -109,29 +123,12 @@ impl Steps {
         }
     }
 
-    /// Pull whatever has landed into our own state, and re-arm the clock from
-    /// it.
-    ///
-    /// The clock used to be re-armed from `self.run`, a clone taken when the
-    /// screen opened and never touched again. Opened on a live run it said
-    /// "live" forever, so the jobs were asked for every five seconds until
-    /// the screen was closed -- long after the last of them had finished.
-    ///
-    /// Now each half is re-armed by its own arrival, and only by that:
-    ///
-    ///   * JOBS that have not all completed ask to be looked at again. Jobs
-    ///     that have, stop the clock and ask the LIST once instead.
-    ///   * the LIST then says whether the run is over. If it is, the run here
-    ///     is replaced with the finished one and nothing is scheduled. If it
-    ///     is not -- a `needs:` chain creates its later jobs only as the
-    ///     earlier ones finish, so every job so far being done is not the run
-    ///     being done -- the jobs clock starts again.
-    ///
-    /// "Its own arrival" is `arrived`, not the epoch: a log landing bumps the
-    /// epoch too, and re-asking the list every time anything landed would
-    /// have each answer trigger the next.
+    /// Pull whatever has landed into our own state.
     fn sync(&mut self) {
-        let now = Instant::now();
+        // An answer can be that nothing has changed.
+        if !self.fetch.flying(&self.jobs_req()) {
+            refreshed(&mut self.status);
+        }
         if let Some(Got::Runs(runs)) = self.fetch.get(&self.list) {
             if arrived(&self.list_seen, &runs) {
                 // The same ATTEMPT only. A rerun is the same id with new
@@ -141,9 +138,7 @@ impl Steps {
                     .find(|r| r.id == self.run.id && r.run_attempt == self.run.run_attempt);
                 if let Some(run) = found {
                     self.run = run.clone();
-                    let done = self.run.verdict().done();
-                    self.jobs_due = (!done).then(|| now + JOBS_EVERY);
-                    if done {
+                    if self.run.verdict().done() {
                         // Asked for as final now, which the fetcher answers by
                         // fetching once more and keeping it: the snapshot in
                         // hand was taken while the run was live.
@@ -158,30 +153,16 @@ impl Steps {
                 self.trouble = None;
                 if arrived(&self.jobs_seen, &jobs) {
                     self.take(&jobs);
-                    if self.run.verdict().done() {
-                        self.jobs_due = None;
-                    } else if all_completed(&jobs) {
-                        self.jobs_due = None;
-                        self.fetch.refresh(self.list.clone());
-                    } else {
-                        self.jobs_due = Some(now + JOBS_EVERY);
+                    if all_completed(&jobs) {
+                        self.list_clock.hurry();
                     }
                     self.jobs_seen = Some(jobs);
-                    refreshed(&mut self.status);
                 }
             }
             // Kept, and shown: a fetch that failed is not one still in
             // flight and is not a run with no jobs.
-            Some(Got::Failed(e)) => {
-                self.trouble = Some(e);
-                refreshed(&mut self.status);
-            }
-            // A missing scope is not something asking again will change.
-            Some(Got::Denied(d)) => {
-                self.trouble = Some(denied(&d));
-                self.jobs_due = None;
-                refreshed(&mut self.status);
-            }
+            Some(Got::Failed(e)) => self.trouble = Some(e),
+            Some(Got::Denied(d)) => self.trouble = Some(denied(&d)),
             _ => {}
         }
         self.want_logs();
@@ -371,19 +352,35 @@ impl Screen for Steps {
             self.sync();
             return Tick::Changed;
         }
+        let jobs = self.jobs_req();
+        // A finished run has nothing more to say, and a missing scope is not
+        // something asking again will change.
+        let refused = matches!(self.fetch.get(&jobs), Some(Got::Denied(_)));
+        if self.run.verdict().done() || refused {
+            return self.fetch.waiting();
+        }
+        if sync::ticked(&mut self.drawn) {
+            return Tick::Changed;
+        }
+        let mut wait = self.jobs_clock.turn(&self.fetch, &jobs, JOBS_EVERY);
+        wait = wait.min(self.list_clock.turn(&self.fetch, &self.list, LIVE_EVERY));
         if self.fetch.pending() {
-            return Tick::Wake(IN_FLIGHT);
+            wait = wait.min(IN_FLIGHT);
         }
-        let t = Instant::now();
-        if self.jobs_due.is_some_and(|d| t >= d) {
-            self.jobs_due = Some(t + JOBS_EVERY);
-            self.fetch.refresh(self.jobs_req());
-            return Tick::Wake(IN_FLIGHT);
+        // Awake for the next second, for the age in the corner.
+        Tick::Wake(wait.min(sync::second()))
+    }
+
+    /// Nothing for a run that is over: what cannot change is never old.
+    fn status(&self, cols: u16) -> String {
+        if self.run.verdict().done() {
+            return String::new();
         }
-        match self.jobs_due.map(|d| d.saturating_duration_since(t)) {
-            Some(d) => Tick::Wake(d),
-            None => Tick::Idle,
-        }
+        let asked = [
+            (&self.jobs_clock, self.jobs_req()),
+            (&self.list_clock, self.list.clone()),
+        ];
+        sync::status(&self.fetch, &asked, LIVE_EVERY, cols)
     }
 
     fn folds(&mut self) -> Vec<&mut bool> {
@@ -527,13 +524,14 @@ impl Screen for Steps {
             (Action::Key('o'), _) => self.browse(&at),
             (Action::Key('r'), _) => {
                 self.fetch.refresh(self.jobs_req());
+                self.jobs_clock.restart();
                 for job in &self.jobs {
                     self.fetch.retry(Req::Log { job: job.id });
                 }
-                // And the run itself, while it may still change: the list is
-                // what restarts a clock that a failed fetch stopped.
+                // And the run itself, while it may still change.
                 if !self.run.verdict().done() {
                     self.fetch.refresh(self.list.clone());
+                    self.list_clock.restart();
                 }
                 self.status = REFRESHING.into();
                 Flow::Dirty
@@ -598,7 +596,11 @@ impl Screen for Steps {
             At::Step(_, _) => vec![key("L", "this step's log")],
             At::Nothing => vec![key("j/k", "move")],
         };
-        items.extend([key("o", "browser"), key("r", "refresh")]);
+        items.push(key("o", "browser"));
+        // While it runs it keeps itself up to date.
+        if self.run.verdict().done() {
+            items.push(key("r", "refresh"));
+        }
         Some(items)
     }
 }
@@ -653,7 +655,9 @@ mod tests {
             trouble: None,
             open,
             epoch_seen: 0,
-            jobs_due: None,
+            jobs_clock: Clock::default(),
+            list_clock: Clock::default(),
+            drawn: 0,
             sel: 0,
             land: None,
             status: String::new(),
@@ -688,6 +692,12 @@ mod tests {
                 .seed(Req::Log { job }, Got::Log(Arc::new(String::new())));
         }
         s
+    }
+
+    /// A tick that is not taken by a running time, which is drawn once a second.
+    fn turn(s: &mut Steps) {
+        s.drawn = time::now();
+        s.tick();
     }
 
     fn text(pane: Pane) -> String {
@@ -766,62 +776,42 @@ mod tests {
         assert!(matches!(s.at(0), At::Nothing));
     }
 
-    /// The clock is re-armed by what ARRIVED. It used to be re-armed from the
-    /// run as it was when the screen opened, which never stopped being live:
-    /// a run watched to its finish was polled every five seconds for good.
+    /// The run here is a copy from when the screen opened, and it never stopped
+    /// being live: a run watched to its finish was polled for good.
     #[test]
     fn a_run_watched_to_its_finish_stops_being_polled() {
         let mut s = live();
-        let going = JOBS.replace(
-            r#""status":"completed","conclusion":"failure""#,
-            r#""status":"in_progress""#,
-        );
-        s.fetch.seed(s.jobs_req(), parsed(&going));
-        s.sync();
-        assert!(s.jobs_due.is_some(), "stopped watching jobs still going");
-        assert!(
-            !s.fetch.pending(),
-            "asked for something with jobs still going"
-        );
+        turn(&mut s);
+        assert!(s.fetch.flying(&s.jobs_req()) && s.fetch.flying(&list()));
+        let still = Got::Runs(Arc::new(vec![s.run.clone()]));
+        s.fetch.arrive(&list(), still.clone());
+        s.fetch.arrive(&s.jobs_req(), parsed(JOBS));
+        assert!(matches!(s.tick(), Tick::Changed));
+        assert_eq!(s.status(80), " 0s");
 
-        // Every job has completed. Nothing more can come of asking for them
-        // again, so the clock stops -- and the LIST is asked, because only it
-        // says whether the run is over.
-        s.fetch.seed(s.jobs_req(), parsed(JOBS));
-        s.sync();
-        assert!(
-            s.jobs_due.is_none(),
-            "still polling jobs that have all finished"
-        );
-        assert!(
-            s.fetch.pending(),
-            "did not ask the list whether the run is over"
-        );
-        assert!(
-            !s.run.verdict().done(),
-            "called the run finished on its own say-so"
-        );
+        // Every job is done, and only the list says whether the run is over.
+        turn(&mut s);
+        assert!(s.fetch.flying(&list()), "did not ask whether it is over");
+        assert!(!s.run.verdict().done(), "called it over on its own say-so");
 
-        // The list says it is still going: a `needs:` chain with jobs it has
-        // not created yet. Watching starts again.
-        let mut still = s.run.clone();
-        still.updated_at = Some("2026-08-25T19:36:00Z".into());
-        s.fetch.seed(list(), Got::Runs(Arc::new(vec![still])));
-        s.sync();
-        assert!(s.jobs_due.is_some(), "gave up on a run the list calls live");
+        // It is not: a `needs:` chain with jobs it has not created yet.
+        s.fetch.arrive(&list(), still);
+        turn(&mut s);
+        s.jobs_clock.hurry();
+        turn(&mut s);
+        assert!(s.fetch.flying(&s.jobs_req()), "gave up on a live run");
+        s.fetch.settle();
 
-        // And once the list says it is over, the run here is the finished
-        // one and nothing is scheduled.
         let mut over = s.run.clone();
         over.status = Some("completed".into());
         over.conclusion = Some("failure".into());
-        s.fetch.seed(list(), Got::Runs(Arc::new(vec![over])));
-        s.sync();
-        assert!(
-            s.run.verdict().done(),
-            "the run was not updated from the list"
-        );
-        assert!(s.jobs_due.is_none(), "still polling a finished run");
+        s.fetch.arrive(&list(), Got::Runs(Arc::new(vec![over])));
+        turn(&mut s);
+        assert!(s.run.verdict().done(), "not updated from the list");
+        s.fetch.arrive(&s.jobs_req(), parsed(JOBS));
+        turn(&mut s);
+        assert!(matches!(s.tick(), Tick::Idle), "still polling");
+        assert_eq!(s.status(80), "", "what cannot change is never old");
     }
 
     /// A list that mentions a LATER attempt of this run is about other jobs.

@@ -1,4 +1,4 @@
- sam-dev/lighthouse  📓 About   Branches   Pull Requests  [  Actions ]                ⚙️ Settings
+ sam-dev/lighthouse  📓 About   Branches   Pull Requests  [  Actions ]       ⚙️ Settings   0s ago
 ────────────────────────────────────────────────────────────────────────────────────────────────────
      Read tide tables from the…  ⏳ run │ci #405  fix/fog-horn
    ● Keep the beam level when t…  ✅ ok │Fog horn: one blast every thirty seconds
@@ -36,5 +36,5 @@
                                         │✅ 1 passed   ❌ 1 failed
                                         │
                                         │
-  enter jobs & steps · o browser · r refresh · b just fix/beam-drift · e rerun · x cancel
-  L whole log · hjkl navigate · / filter · < collapse · - back · ctrl-c quit
+  enter jobs & steps · o browser · b just fix/beam-drift · e rerun · x cancel · L whole log
+  hjkl navigate · / filter · < collapse · - back · ctrl-c quit

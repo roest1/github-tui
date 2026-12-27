@@ -1222,8 +1222,8 @@ impl Screen for Prs {
         if self.fetch.pending() {
             wait = wait.min(crate::gh::IN_FLIGHT);
         }
-        // A second at most, for the age in the corner.
-        Tick::Wake(wait.min(Duration::from_secs(1)))
+        // Awake for the next second, for the age in the corner.
+        Tick::Wake(wait.min(crate::sync::second()))
     }
 
     fn status(&self, cols: u16) -> String {

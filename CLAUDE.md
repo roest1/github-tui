@@ -497,7 +497,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   and a query for the check states alone took as long (measured 2026-12-26).
 
   *A screen around another hands `status` on*, or the corner is empty: `RepoHost`, `Told`,
-  `PrMenu`.
+  `PrMenu`, `EnvMenu`.
 
 - **What a command did shows when `gh` says it worked, not when GitHub is read again.**
   A merged pull request was still open for a moment after the merge, which looks like a key
@@ -812,14 +812,29 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   branch badge only when it is not `main`/`master`. Same rule as `dots`' `off`
   badge.
 
-- **The Actions screen runs TWO clocks, and both stop by themselves.** The list
-  is re-asked every 15s, the selected run's jobs every 5s — each only while the
-  thing it is watching is unfinished, and each re-armed from what ARRIVED
-  rather than on a fixed timer. A list of completed runs schedules nothing, so
-  there is no stop button to find and no timer left running behind a cursor
-  that has moved on. The jobs clock follows the CURSOR, which is the half most
-  easily got wrong: visiting five runs during a build must not leave five
-  timers behind.
+- **Actions, a live run and Branches keep themselves up to date, one screen at a time.**
+  Only the top screen's active tab ticks (tui-core), so nothing is asked for a screen that is
+  not on show. Each constant says why it is what it is. What has to stay true:
+
+  *Every one of these requests is sent with its `ETag`* (`Req::is_polled`). Nearly all answers
+  are then a 304, which is free: with CI running, 33 asks in 45s cost nothing, where 9 had
+  cost 9 requests and 1.9 MB (rust-lang/rust, 2026-12-26). Not a finished run's jobs, which
+  go to disk from an answer that has a body.
+
+  *Only the run under the cursor has its jobs asked for*, and only while it is going. Visiting
+  five runs during a build must not leave five timers behind. That all of its jobs are done
+  does not end it: a `needs:` chain makes the later ones only then, so the list is asked.
+
+  *The cursor goes with its run and its branch* (`Actions::sync`, `Branches::catch_up`). A run
+  that begins comes in at the top, and `x` was then about another one.
+
+  *A running time is drawn by the second* (`sync::ticked`). A 304 draws nothing, and the time
+  stood still.
+
+- **A screen that does not keep itself up to date says how old it is** (`sync::age`), and wakes
+  only when that reads differently (`sync::aging`): settings, rules, orgs, the account, keys,
+  About, a diff. Environments and secrets ask once a minute. What cannot change has no age: a
+  finished run, a finished job's log. Nor has what is read from disk, the repository list.
 
 - **A toggle that cannot come back is not a toggle.** The Actions screen is
   reachable two ways — the repo's 🚀 tab, and the pull request menu's "Workflow
@@ -862,12 +877,6 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   ago makes nothing arrive, so the screen sat on an empty list saying "no
   workflow runs here yet" about a scope with six runs in it. `toggle_scope`
   calls `sync()` itself now.
-
-  Worth keeping because of how it hid. A live run re-arms the list clock and
-  that refresh DOES bump the epoch, so on any repo with something building the
-  list reappeared a second later and the bug was invisible. It only showed on a
-  scope where everything had finished — which is every commit scope on a pull
-  request that has stopped moving, i.e. most of them.
 
   `Fetcher::seed` exists for this, `#[cfg(test)]` only: `request` reaches the
   network and `get` is the only way back out, so how a screen behaves on an

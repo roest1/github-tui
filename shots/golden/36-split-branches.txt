@@ -1,4 +1,4 @@
- sam-dev/lighthouse  📓 About  [  Branches ]…   ⚙️ Settings
+ sam-dev/lighthouse  …  [  Branches ]…     ⚙️ Settings   0s
 ────────────────────────────────────────────────────────────
  [ ○ [default] ⭐🔒 main ]   Merge …    1d     ✅ ok
 
@@ -34,7 +34,7 @@
 
 
 
-  enter its menu · f fetch · r refresh
+  enter its menu · f fetch
   ● here  ○ local copy  ⭐ default  🔒 protected  behind │
   ahead vs default · hjkl navigate · / filter · - back
   ctrl-c quit

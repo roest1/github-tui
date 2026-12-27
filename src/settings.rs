@@ -20,6 +20,7 @@ use crate::gh::{Fetcher, Got, Req};
 use crate::keys::{key, said};
 use crate::paint::{idx, BOLD, DIM, GRN, GRY, OFF, ORG, PUR, RED, YEL};
 use crate::scopes::Granted;
+use crate::sync;
 
 /// The shared tab label for Settings at every level.
 pub const TAB: &str = "\u{2699}\u{fe0f} Settings";
@@ -49,6 +50,11 @@ pub struct UserSettings {
 }
 
 impl UserSettings {
+    /// What is on show from GitHub, for the age in the corner.
+    fn shown(&self) -> Vec<Req> {
+        vec![Self::profile_req()]
+    }
+
     pub fn new(fetch: Arc<Fetcher>) -> Self {
         Self {
             fetch,
@@ -95,6 +101,10 @@ impl UserSettings {
 }
 
 impl Screen for UserSettings {
+    fn status(&self, cols: u16) -> String {
+        sync::age(&self.fetch, &self.shown(), cols)
+    }
+
     fn title(&self) -> String {
         "settings".into()
     }
@@ -108,7 +118,7 @@ impl Screen for UserSettings {
         if self.fetch.landed(&mut self.epoch_seen) {
             return Tick::Changed;
         }
-        self.fetch.waiting()
+        sync::aging(&self.fetch, &self.shown(), self.fetch.waiting())
     }
 
     fn rows(&mut self) -> Vec<Row> {
@@ -434,6 +444,11 @@ pub struct OrgSettings {
 }
 
 impl OrgSettings {
+    /// What is on show from GitHub, for the age in the corner.
+    fn shown(&self) -> Vec<Req> {
+        vec![self.req()]
+    }
+
     pub fn open(fetch: Arc<Fetcher>, login: &str) -> Self {
         Self {
             login: login.to_string(),
@@ -493,6 +508,10 @@ impl OrgSettings {
 }
 
 impl Screen for OrgSettings {
+    fn status(&self, cols: u16) -> String {
+        sync::age(&self.fetch, &self.shown(), cols)
+    }
+
     fn title(&self) -> String {
         format!("{} \u{b7} settings", self.login)
     }
@@ -507,7 +526,7 @@ impl Screen for OrgSettings {
             self.sync();
             return Tick::Changed;
         }
-        self.fetch.waiting()
+        sync::aging(&self.fetch, &self.shown(), self.fetch.waiting())
     }
 
     fn rows(&mut self) -> Vec<Row> {

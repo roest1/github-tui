@@ -5,7 +5,9 @@
 //! answer on show, in tui-core's `Screen::status`, and a word where asking
 //! fails.
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use tui_core::Tick;
 
 use crate::gh::{Fetcher, Req, IN_FLIGHT};
 use crate::paint::{OFF, RED, YEL};
@@ -44,6 +46,16 @@ impl Clock {
     /// Ask now, not when it is due.
     pub fn hurry(&mut self) {
         self.asked = None;
+    }
+
+    /// Ask for `req` for a screen that has just opened. One that is here already
+    /// is on show meanwhile, and asked for at the next turn: it can be an hour old.
+    pub fn open(&mut self, fetch: &Fetcher, req: Req) {
+        if fetch.heard(&req).is_some() {
+            return self.hurry();
+        }
+        fetch.request(req);
+        self.restart();
     }
 
     /// Asked by the screen itself just now, for a reason of its own.
@@ -99,11 +111,70 @@ impl Clock {
     /// `Screen::status` for a screen whose one answer is `req`'s. Nothing before
     /// there is an answer: the screen itself says that it waits, or cannot.
     pub fn status(&self, fetch: &Fetcher, req: &Req, every: Duration, cols: u16) -> String {
-        let Some(at) = fetch.heard(req) else {
-            return String::new();
-        };
-        let why = self.failing().then(|| fetch.trouble(req)).flatten();
-        corner(crate::time::now() - at, every, why.as_deref(), cols)
+        status(fetch, &[(self, req.clone())], every, cols)
+    }
+}
+
+/// How long until the clock says another second, for what counts in seconds. A
+/// wait of one second each time drifted, and one was drawn 0.8s late and the next
+/// on time (2026-12-26).
+pub fn second() -> Duration {
+    let into = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_millis());
+    // Past it by a little: woken just before it, there is nothing new to draw.
+    Duration::from_millis(1005 - u64::from(into))
+}
+
+/// Is it another second than `drawn`? For a screen with the time of something that
+/// is running on it: an answer that says the same draws nothing, and the time stood
+/// still for as long as nothing else happened.
+pub fn ticked(drawn: &mut i64) -> bool {
+    let now = crate::time::now();
+    std::mem::replace(drawn, now) != now
+}
+
+/// `Screen::status` for a screen that shows several answers, each with its
+/// clock: the age of the oldest, and why one of them keeps failing.
+pub fn status(fetch: &Fetcher, asked: &[(&Clock, Req)], every: Duration, cols: u16) -> String {
+    let Some(at) = asked.iter().filter_map(|(_, req)| fetch.heard(req)).min() else {
+        return String::new();
+    };
+    let why = asked
+        .iter()
+        .filter(|(clock, _)| clock.failing())
+        .find_map(|(_, req)| fetch.trouble(req));
+    corner(crate::time::now() - at, every, why.as_deref(), cols)
+}
+
+/// `Screen::status` for a screen that asks when it is opened and on `r`, and
+/// not by itself: the age of the oldest of `reqs`, which is never late.
+pub fn age(fetch: &Fetcher, reqs: &[Req], cols: u16) -> String {
+    match oldest(fetch, reqs) {
+        Some(age) => corner(age, Duration::MAX, None, cols),
+        None => String::new(),
+    }
+}
+
+fn oldest(fetch: &Fetcher, reqs: &[Req]) -> Option<i64> {
+    let at = reqs.iter().filter_map(|req| fetch.heard(req)).min()?;
+    Some((crate::time::now() - at).max(0))
+}
+
+/// What such a screen answers from `tick` with nothing new to draw: `tick`, but
+/// awake when its age reads differently. Each second at first, then each minute.
+pub fn aging(fetch: &Fetcher, reqs: &[Req], tick: Tick) -> Tick {
+    let Some(age) = oldest(fetch, reqs) else {
+        return tick;
+    };
+    let next = match age {
+        ..60 => second(),
+        _ => Duration::from_secs(60 - age as u64 % 60),
+    };
+    match tick {
+        Tick::Idle => Tick::Wake(next),
+        Tick::Wake(d) => Tick::Wake(d.min(next)),
+        tick => tick,
     }
 }
 
@@ -159,8 +230,8 @@ pub fn corner(age: i64, every: Duration, trouble: Option<&str>, cols: u16) -> St
     let ago = if wide { " ago" } else { "" };
     let said = format!("{:>3}{ago}", short(age));
     // Three turns missed, and never sooner than a slow answer can explain.
-    let late = (3 * every.as_secs()).max(15);
-    match age > late as i64 {
+    let late = every.as_secs().saturating_mul(3).max(15);
+    match age.max(0) as u64 > late {
         true => format!("{YEL}{said}{OFF}"),
         false => said,
     }
@@ -209,6 +280,39 @@ mod tests {
         assert!(corner(16, FIVE, None, 80).contains(YEL));
         let minute = Duration::from_secs(60);
         assert!(!corner(100, minute, None, 80).contains(YEL));
+    }
+
+    #[test]
+    fn several_answers_are_as_old_as_the_oldest() {
+        let fetch = Fetcher::new("sam-dev/lighthouse");
+        let req = |path: &str| Req::Json { path: path.into() };
+        let (a, b) = (req("a"), req("b"));
+        assert_eq!(age(&fetch, &[a.clone(), b.clone()], 80), "");
+        assert!(matches!(
+            aging(&fetch, std::slice::from_ref(&a), Tick::Idle),
+            Tick::Idle
+        ));
+        fetch.arrive(&a, Got::Json(Default::default()));
+        // What has not come yet has no age: the screen says that it waits.
+        assert_eq!(age(&fetch, &[a.clone(), b.clone()], 80), " 0s");
+        fetch.backdate(&a, 7 * 60 + 50);
+        fetch.arrive(&b, Got::Json(Default::default()));
+        let both = [a, b];
+        assert_eq!(
+            age(&fetch, &both, 80),
+            " 7m",
+            "and no color: it is not late"
+        );
+        assert!(matches!(
+            aging(&fetch, &both, Tick::Idle),
+            Tick::Wake(d) if d <= Duration::from_secs(10)
+        ));
+        let soon = Duration::from_millis(5);
+        assert!(matches!(
+            aging(&fetch, &both, Tick::Wake(soon)),
+            Tick::Wake(d) if d == soon
+        ));
+        assert!(matches!(aging(&fetch, &both, Tick::Changed), Tick::Changed));
     }
 
     /// Another width is a whole frame, and what is beside it moves.

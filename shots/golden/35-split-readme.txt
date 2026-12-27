@@ -1,4 +1,4 @@
- sam-dev/lighthouse  [ 📓 About ]   Branches…   ⚙️ Settings
+ sam-dev/lighthouse  [ 📓 About ]…          ⚙️ Settings   0s
 ────────────────────────────────────────────────────────────
  README.md
  ───────────────────────────────────────────────────────────

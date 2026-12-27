@@ -396,6 +396,16 @@ impl Req {
         matches!(self, Req::Jobs { persist: true, .. })
     }
 
+    /// Can the same question have another answer later? Then it is sent with the
+    /// `ETag` of the last one. Not a finished run's jobs: they go to disk from the
+    /// answer that is final, and a 304 has no body to write.
+    fn is_polled(&self) -> bool {
+        matches!(
+            self,
+            Req::Json { .. } | Req::Runs { .. } | Req::Jobs { persist: false, .. }
+        )
+    }
+
     /// Where this answer lives between sessions, if it is allowed to.
     fn cache_path(&self, repo: &str) -> Option<PathBuf> {
         // The user-level fetcher is not repo-scoped and caches nothing, so an
@@ -871,9 +881,9 @@ fn ask(repo: &str, req: &Req, tag: Option<&str>, seen: &Mutex<Granted>) -> Heard
     if !reply.ok {
         return Got::Failed(reply.err).into();
     }
-    // Only for what is asked over and over. A run's jobs go to disk from the
-    // answer that is final, and a 304 has no body to write.
-    let tag = matches!(req, Req::Json { .. })
+    // Only for what is asked over and over.
+    let tag = req
+        .is_polled()
         .then(|| scopes::header(&reply.headers, "ETag").map(str::to_string))
         .flatten();
     let got = parse(req, reply.body.clone());
@@ -928,6 +938,8 @@ impl Fetcher {
                         Ok(g) => g.tags.get(&key).cloned(),
                         Err(_) => return,
                     };
+                    // Jobs asked for as final share a key with the ones polled.
+                    let tag = tag.filter(|_| req.is_polled());
                     let heard = fetch(&repo, &req, tag.as_deref(), &granted);
                     let Ok(mut g) = state.lock() else { return };
                     if g.again.remove(&key) {
@@ -1101,9 +1113,8 @@ impl Fetcher {
 
     /// Ask again, ignoring what we already have.
     ///
-    /// For the two clocks the Actions screen runs on: the run list going stale,
-    /// and a live run's jobs changing under the cursor. It deliberately does
-    /// NOT clear the existing answer -- the screen keeps rendering the last
+    /// For a person who asked, and after a write; a clock asks with `poll`. It
+    /// deliberately does NOT clear the existing answer -- the screen keeps rendering the last
     /// good one while the new one is in flight, so a refresh is invisible
     /// rather than a flicker through an empty pane.
     pub fn refresh(&self, req: Req) {
@@ -1152,6 +1163,14 @@ impl Fetcher {
     /// Why the last ask for `req` failed, if it did.
     pub fn trouble(&self, req: &Req) -> Option<String> {
         self.state.lock().ok()?.trouble.get(&req.key()).cloned()
+    }
+
+    /// Make the answer to `req` `secs` older. Tests only.
+    #[cfg(test)]
+    pub(crate) fn backdate(&self, req: &Req, secs: i64) {
+        if let Some(at) = self.state.lock().unwrap().heard.get_mut(&req.key()) {
+            *at -= secs;
+        }
     }
 
     /// Land an answer as a worker does. Tests only.
@@ -1642,5 +1661,23 @@ mod tests {
             .cache_path(repo)
             .expect("logs are cached");
         assert!(log.ends_with("roest1/dotfiles/job-99.log"), "{log:?}");
+    }
+
+    /// A final answer is written to disk, and a 304 has nothing to write.
+    #[test]
+    fn a_finished_runs_jobs_are_asked_for_whole() {
+        let jobs = |persist| Req::Jobs {
+            run: 1,
+            attempt: 1,
+            persist,
+        };
+        assert_eq!(
+            jobs(true).key(),
+            jobs(false).key(),
+            "so a tag would be sent"
+        );
+        assert!(!jobs(true).is_polled());
+        assert!(jobs(false).is_polled());
+        assert!(!Req::Log { job: 1 }.is_polled());
     }
 }
