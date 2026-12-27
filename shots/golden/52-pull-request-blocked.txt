@@ -1,4 +1,4 @@
-pull request · #211  Fog horn: one blast every thirty seconds, not every three
+pull request · #211  Fog horn: one blast every thirty seconds, not every three                                                       0s ago
  [ Checkout locally ]   gh pr checkout              │#211 Fog horn: one blast every thirty seconds, not every three
    Diff     view diff in github-tui                 │jo-park · 3d · +9 −9 in 3 files
    Changed files     view changed files in github-… │────────────────────────────────────────────────────────────────────────
@@ -36,5 +36,5 @@ pull request · #211  Fog horn: one blast every thirty seconds, not every three
                                                     │
                                                     │
                                                     │
-  enter asks, then y · r refresh · / filter     │  $ cd ~/github/public/lighthouse && gh pr checkout 211 --repo sam-dev/lighthouse
-  y copy · < collapse · - back · ctrl-c quit    │
+  enter asks, then y · / filter · y copy        │  $ cd ~/github/public/lighthouse && gh pr checkout 211 --repo sam-dev/lighthouse
+  < collapse · - back · ctrl-c quit             │

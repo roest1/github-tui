@@ -57,6 +57,7 @@ pub mod scopes;
 pub mod secrets;
 pub mod settings;
 pub mod steps;
+pub mod sync;
 pub mod time;
 pub mod user;
 pub mod viewer;

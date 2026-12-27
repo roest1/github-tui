@@ -922,6 +922,10 @@ impl Screen for PrMenu {
         self.menu.title()
     }
 
+    fn status(&self, cols: u16) -> String {
+        self.reader.status(cols)
+    }
+
     fn focus(&mut self, sel: usize) {
         self.sel = sel;
         self.menu.focus(sel);
@@ -937,7 +941,7 @@ impl Screen for PrMenu {
         if landed {
             self.sync();
         }
-        if landed || matches!(menu, Tick::Changed) {
+        if landed || matches!(menu, Tick::Changed) || self.reader.ticked() {
             return Tick::Changed;
         }
         match (menu, self.reader.clock()) {
@@ -995,9 +999,7 @@ impl Screen for PrMenu {
         said(self)
     }
     fn footer_items(&self) -> Option<Vec<FooterItem>> {
-        let mut items = self.menu.footer_items()?;
-        items.push(key("r", "refresh"));
-        Some(items)
+        self.menu.footer_items()
     }
 }
 

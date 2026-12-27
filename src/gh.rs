@@ -106,6 +106,13 @@ struct Reply {
 }
 
 impl Reply {
+    /// GitHub has nothing newer than the `ETag` it was sent. `gh` calls that a
+    /// failure, as it does every status that is not a success.
+    fn unchanged(&self) -> bool {
+        let status = self.headers.lines().next().unwrap_or_default();
+        status.split_whitespace().nth(1) == Some("304")
+    }
+
     fn granted(&self) -> Option<Granted> {
         scopes::header(&self.headers, "X-OAuth-Scopes").map(Granted::parse)
     }
@@ -437,6 +444,21 @@ pub enum Got {
     Failed(String),
 }
 
+impl Got {
+    /// Why this is no answer, when GitHub refused or could not be reached.
+    fn trouble(&self) -> Option<String> {
+        match self {
+            Got::Failed(why) => Some(why.clone()),
+            Got::Denied(d) => Some(d.fix()),
+            _ => None,
+        }
+    }
+
+    fn is_answer(&self) -> bool {
+        !matches!(self, Got::Pending | Got::Failed(_) | Got::Denied(_))
+    }
+}
+
 /// Three answers, not two.
 ///
 /// A fetch has three outcomes, and "not yet" and "cannot" want different
@@ -508,6 +530,82 @@ struct State {
     /// Jobs answers fetched once their run had FINISHED, so that is what they
     /// are for good. One fetched while the run was live is a snapshot.
     settled: HashSet<String>,
+    /// The `ETag` of the answer held, sent with the next ask for it. GitHub
+    /// answers 304 while nothing changed, and those do not count against the
+    /// hourly limit.
+    tags: HashMap<String, String>,
+    /// When GitHub last said that the answer held is how things are, by
+    /// `time::now`. A 304 says so too.
+    heard: HashMap<String, i64>,
+    /// In flight because a clock asked and nobody is waiting for it: see `poll`.
+    quiet: HashSet<String>,
+    /// Asked for by name while a poll of it was out. That answer can be from
+    /// before a write, so it is dropped and asked for once more.
+    again: HashSet<String>,
+    /// Why the last poll failed, over an answer that was kept.
+    trouble: HashMap<String, String>,
+}
+
+impl State {
+    /// Take what came back for `req`, and say whether there is anything new to
+    /// draw. `false` moves no epoch: an answer that says the same once a second
+    /// would otherwise redraw the screen once a second.
+    fn take(&mut self, req: &Req, heard: Heard) -> bool {
+        let key = req.key();
+        self.flying.remove(&key);
+        let quiet = self.quiet.remove(&key);
+        let Some(got) = heard.got else {
+            self.trouble.remove(&key);
+            self.heard.insert(key, crate::time::now());
+            return !quiet;
+        };
+        let held = self.answers.get(&key);
+        if let Some(why) = got.trouble() {
+            if quiet && held.is_some_and(Got::is_answer) {
+                self.trouble.insert(key, why);
+                return false;
+            }
+            self.tags.remove(&key);
+            self.heard.remove(&key);
+            self.trouble.insert(key.clone(), why);
+            self.answers.insert(key, got);
+            return true;
+        }
+        self.trouble.remove(&key);
+        self.heard.insert(key.clone(), crate::time::now());
+        match heard.tag {
+            Some(tag) => self.tags.insert(key.clone(), tag),
+            None => self.tags.remove(&key),
+        };
+        if req.is_final() {
+            self.settled.insert(key.clone());
+        }
+        let same = matches!((held, &got), (Some(Got::Json(a)), Got::Json(b)) if a == b);
+        if !same {
+            self.answers.insert(key, got);
+        }
+        !(quiet && same)
+    }
+}
+
+/// What came back for one request.
+struct Heard {
+    /// `None` when GitHub said the answer already held is still the answer.
+    got: Option<Got>,
+    /// The bytes it was read from, when they are an answer worth keeping:
+    /// `gh api` said yes and they parsed.
+    body: Option<Vec<u8>>,
+    tag: Option<String>,
+}
+
+impl From<Got> for Heard {
+    fn from(got: Got) -> Self {
+        Self {
+            got: Some(got),
+            body: None,
+            tag: None,
+        }
+    }
 }
 
 type Shared = Arc<Mutex<State>>;
@@ -710,32 +808,31 @@ fn cmd(req: &Req, args: &[String]) -> Got {
     }
 }
 
-fn fetch(repo: &str, req: &Req, seen: &Mutex<Granted>) -> Got {
-    let (got, body) = ask(repo, req, seen);
+fn fetch(repo: &str, req: &Req, tag: Option<&str>, seen: &Mutex<Granted>) -> Heard {
+    let heard = ask(repo, req, tag, seen);
     // Written only after it parses. A truncated or error-page body cached as if
     // it were an answer is a failure that survives restarts, which is the worst
     // kind this file can produce.
-    if let (Some(body), Some(path)) = (body, req.cache_path(repo)) {
+    if let (Some(body), Some(path)) = (&heard.body, req.cache_path(repo)) {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
         let tmp = path.with_extension("part");
-        if std::fs::write(&tmp, &body).is_ok() {
+        if std::fs::write(&tmp, body).is_ok() {
             let _ = std::fs::rename(&tmp, &path);
         }
     }
-    got
+    heard
 }
 
-/// The answer, and the bytes it was read from when they are an answer worth
-/// keeping: `gh api` said yes and they parsed. Touches no disk.
-fn ask(repo: &str, req: &Req, seen: &Mutex<Granted>) -> (Got, Option<Vec<u8>>) {
-    let args: Vec<String> = match req {
+/// One request, sent. `tag` is the `ETag` of the answer held. Touches no disk.
+fn ask(repo: &str, req: &Req, tag: Option<&str>, seen: &Mutex<Granted>) -> Heard {
+    let mut args: Vec<String> = match req {
         // `gh <subcommand>`, not `gh api`, so they take the other route.
-        Req::Cmd { args } | Req::Text { args } | Req::Do { args } => return (cmd(req, args), None),
-        Req::Exec { argv, dir } => return (exec(argv, dir.as_deref(), None), None),
+        Req::Cmd { args } | Req::Text { args } | Req::Do { args } => return cmd(req, args).into(),
+        Req::Exec { argv, dir } => return exec(argv, dir.as_deref(), None).into(),
         Req::ExecStdin { argv, dir, stdin } => {
-            return (exec(argv, dir.as_deref(), Some(stdin)), None)
+            return exec(argv, dir.as_deref(), Some(stdin)).into()
         }
         Req::Runs { query } => vec![format!("repos/{repo}/actions/runs?{query}")],
         Req::Jobs { run, .. } => vec![format!("repos/{repo}/actions/runs/{run}/jobs?per_page=100")],
@@ -747,9 +844,12 @@ fn ask(repo: &str, req: &Req, seen: &Mutex<Granted>) -> (Got, Option<Vec<u8>>) {
         Req::Image { url } => vec![url.clone()],
         Req::Page { url } => vec!["-H".into(), "Authorization: none".into(), url.clone()],
     };
+    if let Some(tag) = tag {
+        args.extend(["-H".into(), format!("If-None-Match: {tag}")]);
+    }
     let reply = match api(&args) {
         Ok(r) => r,
-        Err(e) => return (Got::Failed(e), None),
+        Err(e) => return Got::Failed(e).into(),
     };
     // The token's scopes ride along on EVERY response, so they cost no call of
     // their own -- there is no startup probe here and does not need to be one.
@@ -758,15 +858,31 @@ fn ask(repo: &str, req: &Req, seen: &Mutex<Granted>) -> (Got, Option<Vec<u8>>) {
             *slot = g;
         }
     }
+    if tag.is_some() && reply.unchanged() {
+        return Heard {
+            got: None,
+            body: None,
+            tag: None,
+        };
+    }
     if let Some(d) = reply.denied() {
-        return (Got::Denied(d), None);
+        return Got::Denied(d).into();
     }
     if !reply.ok {
-        return (Got::Failed(reply.err), None);
+        return Got::Failed(reply.err).into();
     }
+    // Only for what is asked over and over. A run's jobs go to disk from the
+    // answer that is final, and a 304 has no body to write.
+    let tag = matches!(req, Req::Json { .. })
+        .then(|| scopes::header(&reply.headers, "ETag").map(str::to_string))
+        .flatten();
     let got = parse(req, reply.body.clone());
-    let keep = (!matches!(got, Got::Failed(_))).then_some(reply.body);
-    (got, keep)
+    let read = got.is_answer();
+    Heard {
+        got: Some(got),
+        body: read.then_some(reply.body),
+        tag: tag.filter(|_| read),
+    }
 }
 
 impl Fetcher {
@@ -806,15 +922,22 @@ impl Fetcher {
                         Err(_) => return,
                     }
                 };
-                let got = fetch(&repo, &req, &granted);
-                let Ok(mut g) = state.lock() else { return };
                 let key = req.key();
-                if req.is_final() && !matches!(got, Got::Failed(_) | Got::Denied(_)) {
-                    g.settled.insert(key.clone());
+                loop {
+                    let tag = match state.lock() {
+                        Ok(g) => g.tags.get(&key).cloned(),
+                        Err(_) => return,
+                    };
+                    let heard = fetch(&repo, &req, tag.as_deref(), &granted);
+                    let Ok(mut g) = state.lock() else { return };
+                    if g.again.remove(&key) {
+                        continue;
+                    }
+                    if g.take(&req, heard) {
+                        epoch.fetch_add(1, Ordering::Relaxed);
+                    }
+                    break;
                 }
-                g.flying.remove(&key);
-                g.answers.insert(key, got);
-                epoch.fetch_add(1, Ordering::Relaxed);
             });
         }
         // Nor does a test touch the real cache directory.
@@ -989,11 +1112,56 @@ impl Fetcher {
         };
         let key = req.key();
         if !guard.flying.insert(key.clone()) {
-            return; // already in flight; a second copy would just race it
+            // Already in flight; a second copy would just race it. A poll went
+            // out before whatever this is for, so it goes round once more.
+            if guard.quiet.remove(&key) {
+                guard.again.insert(key);
+            }
+            return;
         }
         guard.answers.entry(key).or_insert(Got::Pending);
         drop(guard);
         self.out(req);
+    }
+
+    /// Ask again because a clock says so, with nobody waiting.
+    ///
+    /// Unlike `refresh`, an answer that says the same moves no epoch, and a
+    /// failure leaves the answer there was: a connection that drops for a second
+    /// is no reason to take a pull request off the screen. `trouble` has why.
+    pub fn poll(&self, req: Req) {
+        let Ok(mut guard) = self.state.lock() else {
+            return;
+        };
+        let key = req.key();
+        if !guard.flying.insert(key.clone()) {
+            return;
+        }
+        guard.quiet.insert(key.clone());
+        guard.answers.entry(key).or_insert(Got::Pending);
+        drop(guard);
+        self.out(req);
+    }
+
+    /// When GitHub last said the answer to `req` is how things are, by
+    /// `time::now`. `None` before the first.
+    pub fn heard(&self, req: &Req) -> Option<i64> {
+        self.state.lock().ok()?.heard.get(&req.key()).copied()
+    }
+
+    /// Why the last ask for `req` failed, if it did.
+    pub fn trouble(&self, req: &Req) -> Option<String> {
+        self.state.lock().ok()?.trouble.get(&req.key()).cloned()
+    }
+
+    /// Land an answer as a worker does. Tests only.
+    #[cfg(test)]
+    pub(crate) fn arrive(&self, req: &Req, got: Got) {
+        if let Ok(mut s) = self.state.lock() {
+            if s.take(req, got.into()) {
+                self.epoch.fetch_add(1, Ordering::Relaxed);
+            }
+        }
     }
 
     /// Send a command, and take down whatever the last one like it answered.
@@ -1195,7 +1363,9 @@ pub(crate) mod probe {
 
     /// What the stand-in answers to one request of one repo's fetcher.
     pub(crate) fn ask(repo: &str, req: &Req, seen: &Mutex<Granted>) -> Got {
-        super::ask(repo, req, seen).0
+        super::ask(repo, req, None, seen)
+            .got
+            .expect("a 304 without an ETag")
     }
 
     /// Answer everything in flight, as a worker would: the answer goes in, the
@@ -1212,22 +1382,24 @@ pub(crate) mod probe {
                     continue;
                 };
                 let Ok(mut s) = state.lock() else { continue };
-                let keys: Vec<String> = s.flying.drain().collect();
+                let keys: Vec<String> = s.flying.iter().cloned().collect();
                 if keys.is_empty() {
                     continue;
                 }
+                s.again.clear();
+                let mut news = false;
                 for key in keys {
                     let Some(req) = s.asked.remove(&key) else {
+                        s.flying.remove(&key);
                         continue;
                     };
                     let got = answer(&w.repo, &req, &w.granted);
-                    if req.is_final() && !matches!(got, Got::Failed(_) | Got::Denied(_)) {
-                        s.settled.insert(key.clone());
-                    }
-                    s.answers.insert(key, got);
+                    news |= s.take(&req, got.into());
                     landed += 1;
                 }
-                w.epoch.fetch_add(1, Ordering::Relaxed);
+                if news {
+                    w.epoch.fetch_add(1, Ordering::Relaxed);
+                }
             }
             landed
         })

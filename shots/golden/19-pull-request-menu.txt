@@ -1,10 +1,10 @@
-pull request · #213  Read tide tables from the harbor API
+pull request · #213  Read tide tables from the harbor API                                                                            0s ago
  [ Checkout locally ]   gh pr checkout              │#213 Read tide tables from the harbor API
    Diff     view diff in github-tui                 │mika-ito · 15h · +612 −88 in 3 files
    Changed files     view changed files in github-… │────────────────────────────────────────────────────────────────────────
    Comment     gh pr comment --body                 │Checks  1 running · 1 passed
    Workflow runs for this commit     head 9c1d809   │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-   Approve     gh pr review --approve               │  ⏳ ci / clippy  required
+   Approve     gh pr review --approve               │  ⏳ ci / clippy  1m42s  required
    Request changes     gh pr review --request-chan… │
    Add a label     gh pr edit --add-label           │Approvals  1 still required
    Add a reviewer     gh pr edit --add-reviewer     │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -36,5 +36,5 @@ pull request · #213  Read tide tables from the harbor API
                                                     │
                                                     │
                                                     │
-  enter asks, then y · r refresh · / filter     │  $ cd ~/github/public/lighthouse && gh pr checkout 213 --repo sam-dev/lighthouse
-  y copy · < collapse · - back · ctrl-c quit    │
+  enter asks, then y · / filter · y copy        │  $ cd ~/github/public/lighthouse && gh pr checkout 213 --repo sam-dev/lighthouse
+  < collapse · - back · ctrl-c quit             │

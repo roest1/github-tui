@@ -33,7 +33,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   token may do, asked of the token), `model` (the API's types and the one place
   that says what a status MEANS), `render` (the pane bodies), `logs` (step
   slicing, log colouring, and scrubbing what a log may send a terminal), `keys` (which
-  words in a footer are keys), `time`
+  words in a footer are keys), `sync` (how often a screen asks
+  again, and how old it says it is), `time`
   (ISO 8601 without a date crate), `paint` (the palette), `crawl` (test only: every key on every
   row of every screen, see the eight rules below), plus the lib/bin pair.
 - `shots/` — what tui-core's `shots/run` takes pictures of. `*.scene` are the screens,
@@ -439,8 +440,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
   *`UNKNOWN` is not an answer.* GitHub says it first and works the real one out
   behind the request. The reader asks again every two seconds, five times, and
-  then says it is not known; drawn as `open` it was a merge screen with nothing
-  wrong on it.
+  then says it is not known and asks as often as for any other; drawn as `open` it
+  was a merge screen with nothing wrong on it.
 
   *Green is earned*, as on the list: a check counts as passed only when it says
   so, and the ones that did not are named under the bar.
@@ -460,6 +461,30 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
   *The menu is made again when the pull request changed under it* (`PrMenu::sync`):
   `Mark ready` stayed on offer for one just marked ready.
+
+- **An open pull request is kept as it is on GitHub, and the corner says how old it is.**
+  Nobody should press `r` there, so the footer does not name it; the key still works.
+  `pull::Reader` has two clocks (`sync::Clock`), and their constants say why each is as it
+  is. What has to stay true:
+
+  *Running checks are asked for over REST, every second.* It takes an `ETag`, and a 304 is
+  not counted against the limit. GraphQL takes none, so it is asked for the rest, slower,
+  and at once when a check finishes: whether it can merge is only there.
+
+  *Neither answer takes back a check the other has finished* (`overlaid`). They are read at
+  different times. A merge that was blocked is `UNKNOWN` from that moment to the next full
+  answer: with the last check green and the old word kept, it said a rule was not met.
+
+  *A clock asks with `Fetcher::poll`, a person or a write with `refresh`.* A poll that says
+  the same draws nothing, and one that fails leaves what is on the screen. A `refresh` while
+  a poll is out goes round once more: that answer can be from before the write.
+
+  *Not `gh event listen`* (checked 2026-12-26, a preview): it says when a suite is done and
+  not a check, nothing came for the last suite of the run measured, and it is one
+  subscription for each pull request.
+
+  *The corner is words* (`sync::corner`): `3s`, `40s` in yellow when late, `offline` in red.
+  It is the age of the older of the two answers.
 
 - **The merge screen sends no merge GitHub has said it will refuse.** `enter` armed
   `gh pr merge` on a draft and on a conflict, and the `y` bought a refusal. `Standing::plain`

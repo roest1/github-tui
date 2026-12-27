@@ -182,6 +182,9 @@ impl Screen for Told {
     }
 
     // The rest is the screen's own.
+    fn status(&self, cols: u16) -> String {
+        self.inner.status(cols)
+    }
     fn title(&self) -> String {
         self.inner.title()
     }

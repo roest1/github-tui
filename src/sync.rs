@@ -1,0 +1,243 @@
+//! How old is what is on the screen, and is it still being asked for?
+//!
+//! A number that goes up and falls back is what shows that a screen is alive;
+//! `r` was pressed because nothing did. So the corner has the age of the oldest
+//! answer on show, in tui-core's `Screen::status`, and a word where asking
+//! fails.
+
+use std::time::{Duration, Instant};
+
+use crate::gh::{Fetcher, Req, IN_FLIGHT};
+use crate::paint::{OFF, RED, YEL};
+
+/// The longest wait between two tries of a read that keeps failing.
+const SLOWEST: Duration = Duration::from_secs(60);
+
+/// Between two tries with no connection. Nothing gets to GitHub, so there is no
+/// limit to spare, and the wait is how long the screen stays old once the
+/// connection is back: doubled like the others, it was 19s (measured 2026-12-26).
+const OFFLINE_EVERY: Duration = Duration::from_secs(5);
+
+/// How many reads in a row fail before the corner says so. One is a blip: the
+/// next is seconds away.
+const MISSED: u32 = 2;
+
+/// One request asked again and again, by a screen that says how often.
+#[derive(Default)]
+pub struct Clock {
+    /// When it was last asked. `None` asks at the next turn.
+    asked: Option<Instant>,
+    /// Asked, and how it went has not been counted.
+    out: bool,
+    failed: u32,
+    /// The last failure was the connection, not an answer from GitHub.
+    offline: bool,
+}
+
+impl Clock {
+    /// Ask now, not when it is due.
+    pub fn hurry(&mut self) {
+        self.asked = None;
+    }
+
+    /// Asked by the screen itself just now, for a reason of its own.
+    pub fn restart(&mut self) {
+        self.asked = Some(Instant::now());
+        self.out = true;
+        self.failed = 0;
+        self.offline = false;
+    }
+
+    /// Ask for `req` if `every` has passed, and say how long to sleep before
+    /// the next turn. Each failure in a row doubles the wait, so a limit that
+    /// was hit is not hit again every second. No connection is `OFFLINE_EVERY`.
+    pub fn turn(&mut self, fetch: &Fetcher, req: &Req, every: Duration) -> Duration {
+        if fetch.flying(req) {
+            return IN_FLIGHT;
+        }
+        if std::mem::take(&mut self.out) {
+            let trouble = fetch.trouble(req);
+            self.failed = match trouble {
+                Some(_) => self.failed + 1,
+                None => 0,
+            };
+            self.offline = trouble.is_some_and(|why| word(&why) == OFFLINE);
+        }
+        let every = match self.offline {
+            true => OFFLINE_EVERY,
+            false => every
+                .saturating_mul(1 << self.failed.min(6))
+                .min(SLOWEST.max(every)),
+        };
+        let left = self
+            .asked
+            .map_or(Duration::ZERO, |at| every.saturating_sub(at.elapsed()));
+        if !left.is_zero() {
+            return left;
+        }
+        self.asked = Some(Instant::now());
+        self.out = true;
+        fetch.poll(req.clone());
+        IN_FLIGHT
+    }
+
+    pub fn failing(&self) -> bool {
+        self.failed >= MISSED
+    }
+}
+
+/// The word for no connection, which `Clock` waits differently for.
+const OFFLINE: &str = "offline";
+
+/// The word for a read that keeps failing, from what `gh` said about it.
+fn word(why: &str) -> &'static str {
+    let why = why.to_ascii_lowercase();
+    let says = |any: &[&str]| any.iter().any(|w| why.contains(w));
+    if says(&["rate limit"]) {
+        "limited"
+    } else if says(&["(http "]) {
+        // GitHub answered, if only with a `Gateway Timeout`.
+        "failing"
+    } else if says(&[
+        "error connecting",
+        "dial tcp",
+        "no such host",
+        "timeout",
+        "timed out",
+    ]) {
+        OFFLINE
+    } else {
+        "failing"
+    }
+}
+
+/// `3s`, `40s`, `2m`, `5h`, `9d`: never more than three cells, so what is
+/// beside it does not move as it counts.
+fn short(secs: i64) -> String {
+    match secs.max(0) {
+        s if s < 60 => format!("{s}s"),
+        s if s < 3600 => format!("{}m", s / 60),
+        s if s < 86_400 => format!("{}h", s / 3600),
+        s => format!("{}d", (s / 86_400).min(99)),
+    }
+}
+
+/// The corner of a window `cols` wide, for an answer `age` seconds old that is
+/// asked for `every` so often. `trouble` is why asking keeps failing.
+///
+/// The words say it all, and a color only stresses them: see `Screen::status`.
+pub fn corner(age: i64, every: Duration, trouble: Option<&str>, cols: u16) -> String {
+    let wide = cols >= 100;
+    if let Some(why) = trouble {
+        let word = word(why);
+        return match wide {
+            true => format!("{RED}{word} {:>3}{OFF}", short(age)),
+            false => format!("{RED}{word}{OFF}"),
+        };
+    }
+    let ago = if wide { " ago" } else { "" };
+    let said = format!("{:>3}{ago}", short(age));
+    // Three turns missed, and never sooner than a slow answer can explain.
+    let late = (3 * every.as_secs()).max(15);
+    match age > late as i64 {
+        true => format!("{YEL}{said}{OFF}"),
+        false => said,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gh::Got;
+    use crate::paint::unstyled;
+    use tui_core::width::width;
+
+    const FIVE: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn the_corner_says_it_without_its_color() {
+        let say = |age, trouble, cols| unstyled(&corner(age, FIVE, trouble, cols));
+        assert_eq!(say(3, None, 100), " 3s ago");
+        assert_eq!(say(3, None, 99), " 3s");
+        assert_eq!(say(40, None, 99), "40s");
+        assert_eq!(
+            say(120, Some("error connecting to api.github.com"), 120),
+            "offline  2m"
+        );
+        assert_eq!(
+            say(120, Some("error connecting to api.github.com"), 80),
+            "offline"
+        );
+        assert_eq!(
+            say(9, Some("gh: API rate limit exceeded (HTTP 403)"), 80),
+            "limited"
+        );
+        assert_eq!(
+            say(9, Some("gh: Bad credentials (HTTP 401)"), 80),
+            "failing"
+        );
+        assert_eq!(
+            say(9, Some("gh: Gateway Timeout (HTTP 504)"), 80),
+            "failing"
+        );
+    }
+
+    #[test]
+    fn it_is_yellow_only_once_it_is_late() {
+        assert!(!corner(15, FIVE, None, 80).contains(YEL));
+        assert!(corner(16, FIVE, None, 80).contains(YEL));
+        let minute = Duration::from_secs(60);
+        assert!(!corner(100, minute, None, 80).contains(YEL));
+    }
+
+    /// Another width is a whole frame, and what is beside it moves.
+    #[test]
+    fn it_is_as_wide_at_any_age() {
+        for age in [0, 9, 10, 59, 60, 3599, 3600, 86_399, 86_400, 900_000_000] {
+            assert_eq!(width(&corner(age, FIVE, None, 80)), 3, "{age}");
+        }
+    }
+
+    #[test]
+    fn a_read_that_keeps_failing_is_asked_less_and_says_so() {
+        let fetch = Fetcher::new("sam-dev/lighthouse");
+        let req = Req::Json { path: "x".into() };
+        fetch.seed(req.clone(), Got::Json(Default::default()));
+        let mut clock = Clock::default();
+        assert_eq!(clock.turn(&fetch, &req, FIVE), IN_FLIGHT);
+        assert!(fetch.flying(&req));
+        for (n, wait) in [(1, 10), (2, 20), (3, 40), (4, 60), (5, 60)] {
+            fetch.arrive(&req, Got::Failed("gh: Bad Gateway (HTTP 502)".into()));
+            let left = clock.turn(&fetch, &req, FIVE);
+            assert!(left > Duration::from_secs(wait - 2), "{n}: {left:?}");
+            assert!(left <= Duration::from_secs(wait), "{n}: {left:?}");
+            assert_eq!(clock.failing(), n >= 2);
+            clock.hurry();
+            clock.turn(&fetch, &req, FIVE);
+        }
+        fetch.arrive(&req, Got::Json(Default::default()));
+        assert!(clock.turn(&fetch, &req, FIVE) <= FIVE);
+        assert!(!clock.failing());
+    }
+
+    #[test]
+    fn with_no_connection_it_keeps_trying_as_often() {
+        let fetch = Fetcher::new("sam-dev/lighthouse");
+        let req = Req::Json { path: "x".into() };
+        let minute = Duration::from_secs(60);
+        let mut clock = Clock::default();
+        for _ in 0..4 {
+            clock.turn(&fetch, &req, minute);
+            fetch.arrive(
+                &req,
+                Got::Failed("error connecting to api.github.com".into()),
+            );
+            assert!(clock.turn(&fetch, &req, minute) <= OFFLINE_EVERY);
+            clock.hurry();
+        }
+        assert!(clock.failing());
+        clock.turn(&fetch, &req, minute);
+        fetch.arrive(&req, Got::Json(Default::default()));
+        assert!(clock.turn(&fetch, &req, minute) > OFFLINE_EVERY);
+    }
+}

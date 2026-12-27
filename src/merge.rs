@@ -567,6 +567,10 @@ impl Screen for Merge {
         self.sel
     }
 
+    fn status(&self, cols: u16) -> String {
+        self.reader.status(cols)
+    }
+
     fn tick(&mut self) -> Tick {
         let landed = self.fetch.landed(&mut self.epoch_seen);
         if landed {
@@ -586,8 +590,9 @@ impl Screen for Merge {
         if matches!(self.phase, Phase::Running(_)) {
             return Tick::Wake(SPINNER_EVERY);
         }
-        // GitHub had not worked out yet whether it can merge: asked again
-        // here, a few times, and then left to `r`.
+        if self.reader.ticked() {
+            return Tick::Changed;
+        }
         match self.reader.clock() {
             Some(wait) => Tick::Wake(wait),
             None => self.fetch.waiting(),
@@ -961,7 +966,7 @@ impl Screen for Merge {
             }
             At::Status | At::Nothing => None,
         };
-        let rest = [key("o", "browser"), key("r", "refresh")];
+        let rest = [key("o", "browser")];
         Some(first.into_iter().chain(rest).collect())
     }
 }
@@ -1714,6 +1719,6 @@ mod tests {
         fetch.settle();
         m.sync();
         assert_eq!(m.rows()[now].badges[0].0, "ready");
-        assert!(matches!(m.tick(), Tick::Idle));
+        assert!(matches!(m.tick(), Tick::Wake(_)), "it stopped asking");
     }
 }
