@@ -80,9 +80,9 @@ const ARRIVING: Duration = Duration::from_millis(500);
 /// Font Awesome's clone, from a Nerd Font as the tabs' icons are: what GitHub's copy button
 /// shows. On a code block's box while the row is in it, since `yy` then copies the block.
 const COPY: &str = "\u{f24d}";
-/// How far left of the box's corner it is, with a blank on each side of it and then the
-/// border again. Some fonts draw it wider than its cell, and it needs the blank after it.
-const COPY_FROM_CORNER: usize = 3;
+/// How far left of the box's corner it is, with a blank on each side of it. Not beside the
+/// corner: some fonts draw it wider than its cell, and it would run into the line there.
+const COPY_FROM_CORNER: usize = 2;
 
 /// Which Neovim draws READMEs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2015,7 +2015,7 @@ mod tests {
         line(&mut s, 0, 0, "╭─ sh ─────╮");
         s.redraw(&event("flush", vec![]));
         let whole = crate::paint::unstyled(&raw(&s.paint(false), 0).concat());
-        assert_eq!(whole, format!("╭─ sh ─ {COPY} ─╮"));
+        assert_eq!(whole, format!("╭─ sh ── {COPY} ╮"));
         line(&mut s, 0, 0, "╭─ python ─╮");
         s.redraw(&event("flush", vec![]));
         assert_eq!(s.icon, None);
