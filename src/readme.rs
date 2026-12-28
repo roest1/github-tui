@@ -508,7 +508,11 @@ impl ReadmePane {
         (self.place, self.nth, self.yanking) = (place, 0, false);
         // What was said is about the row before, and `yy copy` about this one.
         let said = !std::mem::take(&mut self.said).is_empty();
-        let changed = said || coded != self.code().is_some();
+        let code = self.code().is_some();
+        let changed = said || coded != code;
+        if let Some(reader) = &mut self.reader {
+            reader.copies(code);
+        }
         if had.is_empty() && self.links.is_empty() {
             return changed;
         }

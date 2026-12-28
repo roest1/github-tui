@@ -47,6 +47,7 @@
 //!
 //! Neovim shades the row and marks the link on it, and what the plugin draws over the text
 //! hides both. So on a table and on wide code `Screen` does it again, over what was drawn.
+//! It also puts an icon on the box of the code block the row is in, for `yy`.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -75,6 +76,13 @@ const HELD: Duration = Duration::from_millis(200);
 /// answers in milliseconds, except while the plugin draws pictures, and past this the
 /// program would look hung.
 const ARRIVING: Duration = Duration::from_millis(500);
+
+/// Font Awesome's clone, from a Nerd Font as the tabs' icons are: what GitHub's copy button
+/// shows. On a code block's box while the row is in it, since `yy` then copies the block.
+const COPY: &str = "\u{f24d}";
+/// How far left of the box's corner it is, with a blank on each side of it and then the
+/// border again. Some fonts draw it wider than its cell, and it needs the blank after it.
+const COPY_FROM_CORNER: usize = 3;
 
 /// Which Neovim draws READMEs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -545,6 +553,14 @@ impl Reader {
             nvim.screen.settle();
             let at = spot.map_or([0; 4], |s| [s.line, s.from, s.to_line, s.to]);
             nvim.lua(MARK, at.map(Value::from).to_vec());
+        }
+    }
+
+    /// Whether the row is in a code block, which `yy` then copies: its box says so.
+    pub fn copies(&mut self, on: bool) {
+        if let Some(nvim) = self.nvim.as_mut().filter(|n| n.screen.copies != on) {
+            nvim.screen.copies = on;
+            nvim.screen.settle();
         }
     }
 
@@ -1088,6 +1104,10 @@ struct Screen {
     full: bool,
     /// The row that is lit now, and the cells of it that are the marked link.
     lit: Option<(usize, Range<usize>)>,
+    /// Whether the row is in a code block.
+    copies: bool,
+    /// The cell `COPY` is drawn in now: its row and its column.
+    icon: Option<(usize, usize)>,
 }
 
 impl Screen {
@@ -1114,6 +1134,8 @@ impl Screen {
             drawn: None,
             full: false,
             lit: None,
+            copies: false,
+            icon: None,
         };
         s.resize(cols as usize, rows as usize);
         s
@@ -1239,6 +1261,14 @@ impl Screen {
     fn light(&mut self) {
         let row = self.drawn.unwrap_or(self.cursor);
         let on = self.colors.is_some() && !self.full && row < self.rows;
+        let icon = self.corner(row).filter(|_| on && self.copies);
+        if icon != self.icon {
+            let was = std::mem::replace(&mut self.icon, icon);
+            let cells = [was, icon].into_iter().flatten();
+            let there = cells.filter(|(row, col)| *row < self.rows && col + 1 < self.cols);
+            self.changed
+                .extend(there.map(|(row, col)| (row, col - 1, col + 2)));
+        }
         let now = on.then(|| (row, self.found(row)));
         if now == self.lit {
             return;
@@ -1250,6 +1280,24 @@ impl Screen {
             let cells = (0..self.document()).filter(bare);
             self.changed.extend(cells.map(|col| (row, col, col + 1)));
         }
+    }
+
+    /// Where `COPY` goes on the box `row` is in: near the corner at its top right. `None`
+    /// when that has scrolled away, or the language's name is where the icon would be. No
+    /// line of the code ends in such a corner, since the side of the box comes after it.
+    fn corner(&self, row: usize) -> Option<(usize, usize)> {
+        (0..=row.min(self.rows.checked_sub(1)?))
+            .rev()
+            .find_map(|row| {
+                let cells = &self.cells[row * self.cols..][..self.document()];
+                let end = cells.iter().rposition(|c| !c.text.trim().is_empty())?;
+                if cells[end].text != "╮" {
+                    return None;
+                }
+                let from = end.checked_sub(COPY_FROM_CORNER + 1)?;
+                let border = cells[from..end].iter().all(|c| c.text == "─");
+                border.then_some((row, end - COPY_FROM_CORNER))
+            })
     }
 
     /// How many columns the document has: an empty window has the rest (`START`).
@@ -1322,11 +1370,20 @@ impl Screen {
                 Some(_) if col < self.document() => Light::Row,
                 _ => Light::None,
             };
-            if look != Some((cell.look, light)) {
-                look = Some((cell.look, light));
-                text.push_str(&self.sgr(cell.look, light));
+            // In the color of the text: in the border's it was hard to see.
+            let own = match self.icon == Some((row, col)) {
+                true => 0,
+                false => cell.look,
+            };
+            if look != Some((own, light)) {
+                look = Some((own, light));
+                text.push_str(&self.sgr(own, light));
             }
-            text.push_str(&cell.text);
+            text.push_str(match self.icon {
+                Some((on, at)) if on == row && col == at => COPY,
+                Some((on, at)) if on == row && col.abs_diff(at) == 1 => " ",
+                _ => &cell.text,
+            });
         }
         text.push_str("\x1b[0m");
         Paint::Text {
@@ -1927,6 +1984,41 @@ mod tests {
         // On a drawn row it is known where: the é is two bytes.
         let mut s = lit("é cd ef xy", Some(Shown::Bytes(3..5)));
         assert_eq!(drawn(&mut s), want);
+    }
+
+    /// The box of the code block the row is in has the icon of what `yy` does, and no other
+    /// box has: not from the row under it, nor where the name of the language is in the way.
+    #[test]
+    fn the_box_of_the_row_says_it_can_be_copied() {
+        let mut s = Screen::new(12, 5, (10, 22));
+        for (row, text) in ["╭─ sh ─────╮", "│ a ─────╮ │", "╰──────────╯", "text"]
+            .iter()
+            .enumerate()
+        {
+            line(&mut s, row as u64, 0, text);
+        }
+        s.colors = Some((0x11_22_33, 0x44_55_66));
+        s.paint(true);
+        let mut on = |row: u64, copies: bool| {
+            s.copies = copies;
+            let to = [1, row, 0].map(Value::from).to_vec();
+            s.redraw(&event("grid_cursor_goto", to));
+            s.redraw(&event("flush", vec![]));
+            let top = raw(&s.paint(false), 0).concat();
+            crate::paint::unstyled(&top)
+        };
+        assert_eq!(on(1, true), format!(" {COPY} "));
+        assert_eq!(on(2, true), "", "it is there already");
+        assert_eq!(on(3, false), "───", "the border is back");
+        assert_eq!(on(1, true), format!(" {COPY} "));
+        // Drawn again by Neovim, it still has it.
+        line(&mut s, 0, 0, "╭─ sh ─────╮");
+        s.redraw(&event("flush", vec![]));
+        let whole = crate::paint::unstyled(&raw(&s.paint(false), 0).concat());
+        assert_eq!(whole, format!("╭─ sh ─ {COPY} ─╮"));
+        line(&mut s, 0, 0, "╭─ python ─╮");
+        s.redraw(&event("flush", vec![]));
+        assert_eq!(s.icon, None);
     }
 
     /// Text drawn where a picture is takes it off the screen, so the shade goes round it.

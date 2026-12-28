@@ -257,6 +257,11 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   at the end, which would run it where it is pasted. It is two `y`s to this pane and no
   prefix in tui-core, where one `y` answers a confirm.
 
+  *The copy icon is on the box's border, and only on the block the row is in.* The code's own
+  rows are full, and an icon on every box would say that `yy` goes to any of them. `Screen` finds
+  the corner in what is drawn, `╮` with border before it, so a plugin that draws its box another
+  way shows no icon and copies all the same. So does a block whose top has scrolled away.
+
   *Only numbers go to Neovim.* A move is a number and a count. Its answer is the line the row
   is on and the bytes of it that show, or what the drawn rows say, which is only held against
   the text. Which links are there is read from the text
