@@ -26,7 +26,7 @@ use tui_core::{nav::Action, Canvas, Flow, FooterItem, Pane, Row, Screen, Tick};
 use crate::gh::{percent, Fetcher, Maybe};
 use crate::keys::{key, note, said};
 use crate::markdown::attr;
-use crate::nvim::{Place, Spot};
+use crate::nvim::{Place, Spot, Words};
 use crate::paint::idx;
 use crate::readme::ReadmePane;
 
@@ -64,6 +64,8 @@ pub(crate) struct Map {
     /// show, and where it goes. Not its address: Neovim hides that and still wraps at
     /// it, so a row can hold nothing else.
     written: Vec<(Range<usize>, Goes)>,
+    /// What the links in tables say, by the byte each starts at.
+    words: Vec<(usize, Words)>,
     /// The byte each line starts at.
     starts: Vec<usize>,
     /// Every anchor, and the line it is on, from 1.
@@ -80,13 +82,25 @@ impl Map {
         // The links being read, each with the bytes of it that show, as far as they are
         // read. An `<a>` is one too, and all between its tags shows.
         let mut open: Vec<(String, Range<usize>)> = Vec::new();
+        // What the table's row being read says so far, and up to where when a link began.
+        let mut row: Option<(String, usize)> = None;
         let mut heading: Option<(String, u8, usize)> = None;
-        let close = |map: &mut Self, (dest, shown): (String, Range<usize>)| {
+        let close = |map: &mut Self,
+                     row: &Option<(String, usize)>,
+                     (dest, shown): (String, Range<usize>)| {
             let words = text[shown.clone()].trim();
             // `[](url)` shows nothing to go to.
             if let Some(goes) = goes(repo, path, &dest).filter(|_| !words.is_empty()) {
                 let from = words.as_ptr() as usize - text.as_ptr() as usize;
                 map.written.push((from..from + words.len(), goes));
+                if let Some((said, began)) = row {
+                    let (before, text) = said.split_at(*began);
+                    let text = text.trim().to_string();
+                    if !text.is_empty() {
+                        let before = before.matches(&text).count();
+                        map.words.push((from, Words { text, before }));
+                    }
+                }
             }
         };
         let opts = Options::ENABLE_TABLES
@@ -104,7 +118,17 @@ impl Map {
                     *shown = from..range.end.max(shown.end);
                 }
             }
+            if let (Event::Text(t) | Event::Code(t), Some((said, _))) = (&event, &mut row) {
+                said.push_str(t);
+            }
             match event {
+                Event::Start(Tag::TableHead | Tag::TableRow) => row = Some((String::new(), 0)),
+                Event::End(TagEnd::TableHead | TagEnd::TableRow) => row = None,
+                Event::End(TagEnd::TableCell) => {
+                    if let Some((said, _)) = &mut row {
+                        said.push(' ');
+                    }
+                }
                 Event::Start(Tag::Link {
                     dest_url,
                     link_type,
@@ -117,10 +141,13 @@ impl Map {
                         _ => dest_url.into_string(),
                     };
                     open.push((dest, range.start..range.start));
+                    if let Some((said, began)) = &mut row {
+                        *began = said.len();
+                    }
                 }
                 Event::End(TagEnd::Link) => {
                     if let Some(link) = open.pop() {
-                        close(&mut map, link);
+                        close(&mut map, &row, link);
                     }
                 }
                 Event::Start(Tag::Heading { level, .. }) => {
@@ -155,9 +182,12 @@ impl Map {
                         if tag.starts_with("a ") && !href.is_empty() {
                             let inside = from + end + 1;
                             open.push((href.into(), inside..inside));
+                            if let Some((said, began)) = &mut row {
+                                *began = said.len();
+                            }
                         } else if tag == "/a" {
                             if let Some((href, shown)) = open.pop() {
-                                close(&mut map, (href, shown.start..from));
+                                close(&mut map, &row, (href, shown.start..from));
                             }
                         }
                     }
@@ -202,6 +232,13 @@ impl Map {
         let on = |b: &&(Range<usize>, Goes)| b.0.start <= to && b.0.end > from;
         let shown = self.written.iter().filter(on);
         shown.map(|(b, _)| self.spot(b.start, b.end)).collect()
+    }
+
+    /// What the link at `spot` says, when it is in a table.
+    pub fn words(&self, spot: Spot) -> Option<Words> {
+        let from = self.byte((spot.line, spot.from));
+        let at = self.words.iter().find(|(b, _)| *b == from);
+        at.map(|(_, words)| words.clone())
     }
 
     /// Where the link at `spot`, one `on` answered, goes.
@@ -718,6 +755,32 @@ mod tests {
             assert_eq!(map.line_of(anchor), Some(line), "{anchor}");
         }
         assert_eq!(map.line_of("setup-2"), None);
+    }
+
+    /// A table's links are known by what they say, since where they are written is not
+    /// where they show, and by how often the row says the same before.
+    #[test]
+    fn a_link_in_a_table_has_its_words() {
+        let text = "[out](a.md)\n\n| A | B |\n| - | - |\n\
+                    | wiring | [`wiring` b](b.md) <a href=\"c.md\">fuses</a> |\n";
+        let map = Map::of("sam-dev/lighthouse", "README.md", text);
+        let words = |line: usize| {
+            let to = text.lines().nth(line - 1).unwrap().len() - 1;
+            let links = map.on(Place { line, from: 0, to });
+            let words = links.iter().map(|l| map.words(*l));
+            words.collect::<Vec<_>>()
+        };
+        assert_eq!(words(1), [None]);
+        let said = |text: &str, before| {
+            let text = text.into();
+            Some(Words { text, before })
+        };
+        assert_eq!(words(5), [said("wiring b", 0), said("fuses", 0)]);
+        let twice = "| A |\n| - |\n| wiring [wiring](b.md) |\n";
+        let map = Map::of("sam-dev/lighthouse", "README.md", twice);
+        let (line, from, to) = (3, 0, 24);
+        let link = map.on(Place { line, from, to })[0];
+        assert_eq!(map.words(link), said("wiring", 1));
     }
 
     /// The headings as the list has them: what they say without their

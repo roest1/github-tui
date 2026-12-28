@@ -36,16 +36,20 @@
 //! picture or a wide block (`Act`). They take numbers and no text, so nothing typed at the
 //! pane can reach Neovim's command line or change the file.
 //!
-//! ## The cursor
+//! ## The row the keys are on
 //!
-//! Neovim has one, and says where on its screen it is (`grid_cursor_goto`). It is drawn
-//! here as one reversed cell, once the pane has taken a key. Every command that moves it
-//! answers where in the file it is now, as a line and a byte, and that is all this reads
-//! back: which link is there, and where it leads, is worked out from the text this program
-//! has (`doc::Map`), never asked of Neovim.
+//! It is the row Neovim has its cursor on, shaded once the pane has taken a key, and no
+//! cursor is drawn: this is text to read. Every command that moves it answers which bytes
+//! of which line are on the row now, and that is all this reads back: which links are
+//! there, and where they lead, is worked out from the text this program has (`doc::Map`),
+//! never asked of Neovim.
+//!
+//! Neovim shades the row and marks the link on it, and what the plugin draws over the text
+//! hides both. So on a table and on wide code `Screen` does it again, over what was drawn.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::ops::Range;
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -66,6 +70,10 @@ const FETCHING: Duration = Duration::from_secs(60);
 const PICTURES: Duration = Duration::from_millis(500);
 /// The longest a half-drawn frame is held back.
 const HELD: Duration = Duration::from_millis(200);
+/// The longest a key waits for the row to arrive where the keys before it sent it. Neovim
+/// answers in milliseconds, except while the plugin draws pictures, and past this the
+/// program would look hung.
+const ARRIVING: Duration = Duration::from_millis(500);
 
 /// Which Neovim draws READMEs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,7 +206,9 @@ vim.api.nvim_win_set_cursor(0, { math.min(line, vim.api.nvim_buf_line_count(0)),
 vim.cmd 'normal! zt'
 "#;
 
-/// Shade the row the cursor is on, or with 0 none.
+/// Shade the row the cursor is on, or with 0 none. Answers the colors a shaded row and a
+/// marked link have, -1 for none, since what the plugin draws over the text hides both and
+/// `Screen` draws them again there.
 ///
 /// The row and not its line, which is what 'cursorline' shades by itself: a paragraph is
 /// often one line, and all of it lit says nothing about where `j` goes from.
@@ -209,11 +219,18 @@ local on = ...
 vim.wo.concealcursor = 'nvic'
 vim.wo.cursorlineopt = 'screenline'
 vim.wo.cursorline = on == 1
+-- A theme can give a window colors of its own, and 'cursorline' is drawn in those.
+local function behind(group, space)
+  return vim.api.nvim_get_hl(space, { name = group, link = false }).bg
+end
+local own = vim.api.nvim_get_hl_ns { winid = 0 }
+if own < 0 then own = vim.api.nvim_get_hl_ns {} end
+return { behind('CursorLine', math.max(own, 0)) or behind('CursorLine', 0) or -1, behind('Visual', 0) or -1 }
 "#;
 
 /// Mark the bytes from one place to another as the link `enter` opens, or mark nothing
-/// when the first line is 0. What the plugin draws over the text, such as a table, covers
-/// the mark.
+/// when the first line is 0. A table is drawn over the text and hides the mark: `Screen`
+/// finds the link there by its words (`Words`).
 ///
 /// By color and a line under it, never with a character: one more cell can wrap the
 /// paragraph another way, under somebody who is only going along its links.
@@ -354,6 +371,15 @@ pub struct Spot {
     pub from: usize,
     pub to_line: usize,
     pub to: usize,
+}
+
+/// A link in a table by what it says: the plugin draws a table over the text, so where the
+/// link is written says nothing about where it shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Words {
+    pub text: String,
+    /// How many times the row says the same before it.
+    pub before: usize,
 }
 
 /// A row of the screen, as what of the file is on it: the bytes `from` to `to` of `line`,
@@ -509,9 +535,12 @@ impl Reader {
         }
     }
 
-    /// Mark `spot` as the link `enter` opens, or nothing.
-    pub fn mark(&mut self, spot: Option<Spot>) {
+    /// Mark `spot` as the link `enter` opens, or nothing. `words` is what to look for where
+    /// the link is in a table.
+    pub fn mark(&mut self, spot: Option<Spot>, words: Option<Words>) {
         if let Some(nvim) = &mut self.nvim {
+            nvim.screen.words = words;
+            nvim.screen.settle();
             let at = spot.map_or([0; 4], |s| [s.line, s.from, s.to_line, s.to]);
             nvim.lua(MARK, at.map(Value::from).to_vec());
         }
@@ -539,6 +568,28 @@ impl Reader {
         self.nvim.as_ref().is_some_and(out)
     }
 
+    /// Wait until the row is where the keys so far have sent it. False when it is still on
+    /// its way after `ARRIVING`: `place` is then about another row.
+    pub fn arrived(&mut self) -> bool {
+        let since = Instant::now();
+        while self.moving() {
+            let left = ARRIVING.saturating_sub(since.elapsed());
+            let Some(nvim) = self.nvim.as_mut().filter(|_| !left.is_zero()) else {
+                return false;
+            };
+            let Some(fd) = nvim.fd() else { return false };
+            let mut poll = libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: one `pollfd` that outlives the call, on a descriptor this owns.
+            unsafe { libc::poll(&mut poll, 1, left.as_millis() as libc::c_int + 1) };
+            nvim.pump();
+        }
+        true
+    }
+
     /// Do `act`, where there is something in view for it.
     pub fn act(&mut self, act: Act) {
         if let Some(nvim) = self.nvim.as_mut().filter(|n| n.offers.has(act)) {
@@ -547,6 +598,7 @@ impl Reader {
                 // Known before the answer is in, so that a move right after is not one in
                 // the empty window the picture is in.
                 nvim.offers.0 ^= Offers::FULL;
+                nvim.screen.full = nvim.offers.full();
             }
         }
     }
@@ -592,7 +644,8 @@ enum State {
 
 /// A running Neovim and what it has drawn.
 struct Nvim {
-    child: Child,
+    /// `None` in a test, which starts no program.
+    child: Option<Child>,
     stdin: ChildStdin,
     /// `None` once Neovim has closed it.
     stdout: Option<ChildStdout>,
@@ -612,6 +665,8 @@ struct Nvim {
     at: Option<Place>,
     /// Whether that row is shaded: from the first key the pane takes.
     shaded: bool,
+    /// The call that will answer the colors of it.
+    shading: Option<u64>,
     /// What can be done to what is in view, the call that is asking, and whether something
     /// was drawn since it was made. One at a time, for a playing video draws all the time.
     offers: Offers,
@@ -644,7 +699,7 @@ impl Nvim {
             libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
         }
         let mut nvim = Self {
-            child,
+            child: Some(child),
             stdin,
             stdout: Some(stdout),
             inbox: Vec::new(),
@@ -657,6 +712,7 @@ impl Nvim {
             placing: Vec::new(),
             at: None,
             shaded: false,
+            shading: None,
             offers: Offers::default(),
             asking: None,
             stale: false,
@@ -714,7 +770,12 @@ impl Nvim {
             return;
         }
         if std::mem::replace(&mut self.shaded, on) != on {
-            self.lua(SHADE, vec![u64::from(on).into()]);
+            let id = self.lua(SHADE, vec![u64::from(on).into()]);
+            self.shading = on.then_some(id);
+            if !on {
+                self.screen.colors = None;
+                self.screen.settle();
+            }
         }
         if on && self.at.is_none() && self.moving.is_none() && self.placing.is_empty() {
             let id = self.lua(MOVE, vec![0.into(), 0.into()]);
@@ -780,6 +841,15 @@ impl Nvim {
             Some(1) if id == self.asking => {
                 self.asking = None;
                 self.offers = Offers(m.get(3).and_then(Value::as_u64).unwrap_or(0));
+                self.screen.full = self.offers.full();
+                self.screen.settle();
+            }
+            Some(1) if id.is_some() && id == self.shading => {
+                self.shading = None;
+                let colors = m.get(3).and_then(Value::as_array);
+                let color = |i: usize| colors.and_then(|c| c.get(i)?.as_i64());
+                self.screen.colors = color(0).zip(color(1));
+                self.screen.settle();
             }
             Some(2) if m.len() == 3 => {
                 let args = m[2].as_array().map_or(&[][..], Vec::as_slice);
@@ -848,8 +918,10 @@ impl Nvim {
 
 impl Drop for Nvim {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -915,6 +987,14 @@ struct Cell {
     look: u64,
 }
 
+/// What a cell is part of, on the row the keys are on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Light {
+    None,
+    Row,
+    Link,
+}
+
 /// A picture on the screen, in cells.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Picture {
@@ -972,6 +1052,18 @@ struct Screen {
     place: Option<(usize, usize)>,
     /// The window the document is in: the first one told of.
     window: Option<Value>,
+    /// The row Neovim has its cursor on.
+    cursor: usize,
+    /// The colors of a shaded row and of a marked link, while the row is shaded. Neovim
+    /// shades it, and marks the link, except behind what the plugin draws over the text: a
+    /// table and wide code. There both are drawn here.
+    colors: Option<(i64, i64)>,
+    /// The marked link, when it is in a table.
+    words: Option<Words>,
+    /// Whether a picture has the whole pane, and the row is under it.
+    full: bool,
+    /// The row that is lit now, and the cells of it that are the marked link.
+    lit: Option<(usize, Range<usize>)>,
 }
 
 impl Screen {
@@ -992,6 +1084,11 @@ impl Screen {
             tail: Vec::new(),
             place: None,
             window: None,
+            cursor: 0,
+            colors: None,
+            words: None,
+            full: false,
+            lit: None,
         };
         s.resize(cols as usize, rows as usize);
         s
@@ -1047,6 +1144,7 @@ impl Screen {
                     let (top, of) = (u(2), u(6));
                     self.place = (of > 0).then_some((top + 1, of));
                 }
+                "grid_cursor_goto" => self.cursor = u(1),
                 "flush" => self.settle(),
                 "ui_send" => {
                     if let Some(bytes) = args.first().and_then(|v| match v {
@@ -1111,9 +1209,57 @@ impl Screen {
         }
     }
 
+    /// Light the row the cursor is on now, and put out the one it was on. Not the cells
+    /// under a picture: text there would take the picture off the screen.
+    fn light(&mut self) {
+        let on = self.colors.is_some() && !self.full && self.cursor < self.rows;
+        let now = on.then(|| (self.cursor, self.found(self.cursor)));
+        if now == self.lit {
+            return;
+        }
+        let was = std::mem::replace(&mut self.lit, now);
+        let rows = [was, self.lit.clone()].into_iter().flatten();
+        for row in rows.map(|(row, _)| row).filter(|row| *row < self.rows) {
+            let bare = |col: &usize| !self.pictures.iter().any(|p| p.covers(row, *col, col + 1));
+            let cells = (0..self.document()).filter(bare);
+            self.changed.extend(cells.map(|col| (row, col, col + 1)));
+        }
+    }
+
+    /// How many columns the document has: an empty window has the rest (`START`).
+    fn document(&self) -> usize {
+        match self.cols > crate::readme::READING + 1 {
+            true => crate::readme::READING,
+            false => self.cols,
+        }
+    }
+
+    /// The cells of `row` that say the marked link's words, or none.
+    fn found(&self, row: usize) -> Range<usize> {
+        let Some(words) = self.words.as_ref().filter(|w| !w.text.is_empty()) else {
+            return 0..0;
+        };
+        let cells = &self.cells[row * self.cols..][..self.document()];
+        let said: String = cells.iter().map(|c| &*c.text).collect();
+        let Some((from, _)) = said.match_indices(&words.text).nth(words.before) else {
+            return 0..0;
+        };
+        // The cell that byte is in, as the cells before it are long.
+        let cell = |byte: usize| {
+            let mut end = 0;
+            let ends = cells.iter().map(|c| {
+                end += c.text.len();
+                end
+            });
+            ends.take_while(|end| *end <= byte).count()
+        };
+        cell(from)..cell(from + words.text.len() - 1) + 1
+    }
+
     /// Turn the cells that changed into text to draw. It goes over whatever
     /// pictures were there, and they are gone, as they are on a terminal.
     fn settle(&mut self) {
+        self.light();
         let mut runs = std::mem::take(&mut self.changed);
         runs.sort_unstable();
         // One run where several touch: a scrolled row is usually then written.
@@ -1137,10 +1283,17 @@ impl Screen {
         let to = to.min(self.room).max(from);
         let mut text = String::new();
         let mut look = None;
-        for cell in &self.cells[row * self.cols + from..row * self.cols + to] {
-            if look != Some(cell.look) {
-                look = Some(cell.look);
-                text.push_str(&self.sgr(cell.look));
+        let lit = self.lit.as_ref().filter(|(on, _)| *on == row);
+        for col in from..to {
+            let cell = &self.cells[row * self.cols + col];
+            let light = match lit {
+                Some((_, link)) if link.contains(&col) => Light::Link,
+                Some(_) if col < self.document() => Light::Row,
+                _ => Light::None,
+            };
+            if look != Some((cell.look, light)) {
+                look = Some((cell.look, light));
+                text.push_str(&self.sgr(cell.look, light));
             }
             text.push_str(&cell.text);
         }
@@ -1152,7 +1305,7 @@ impl Screen {
         }
     }
 
-    fn sgr(&self, look: u64) -> String {
+    fn sgr(&self, look: u64, light: Light) -> String {
         let look = self.looks.get(&look);
         let get = |name: &str| {
             look.and_then(Value::as_map)
@@ -1171,15 +1324,19 @@ impl Screen {
             ("reverse", "7"),
             ("strikethrough", "9"),
         ] {
-            if is(name) {
+            if is(name) || light == Light::Link && matches!(name, "bold" | "underline") {
                 s.push(';');
                 s.push_str(code);
             }
         }
-        for (code, c) in [
-            (38, color("foreground", self.base.0)),
-            (48, color("background", self.base.1)),
-        ] {
+        let own = get("background").and_then(Value::as_i64);
+        let behind = match (light, self.colors) {
+            (Light::Link, Some((_, link))) if link >= 0 => link,
+            // A cell with a color of its own keeps it, as it does under 'cursorline'.
+            (Light::Row, Some((row, _))) if row >= 0 => own.unwrap_or(row),
+            _ => own.unwrap_or(self.base.1),
+        };
+        for (code, c) in [(38, color("foreground", self.base.0)), (48, behind)] {
             if c >= 0 {
                 let (r, g, b) = (c >> 16 & 255, c >> 8 & 255, c & 255);
                 s.push_str(&format!(";{code};2;{r};{g};{b}"));
@@ -1355,6 +1512,57 @@ fn covers(bytes: &[u8], cell: (u32, u32)) -> (u16, u16) {
     let (w, h) = px.unwrap_or((1, 1));
     let cells = |px: u32, cell: u32| px.div_ceil(cell.max(1)).clamp(1, 1000) as u16;
     (cells(w, cell.0), cells(h, cell.1))
+}
+
+/// A `Reader` with this in the place of its Neovim: it answers each move with the next of
+/// `rows`, after `late`, and everything else with nothing. A test starts no program.
+#[cfg(test)]
+pub(crate) fn stand_in(rows: Vec<Place>, late: Duration) -> Reader {
+    use std::os::{fd::OwnedFd, unix::net::UnixStream};
+    let pair = || UnixStream::pair().expect("two ends");
+    let ((stdin, mut asked), (stdout, mut answers)) = (pair(), pair());
+    stdout.set_nonblocking(true).expect("a flag");
+    std::thread::spawn(move || {
+        let mut rows = rows.into_iter();
+        while let Ok(call) = rmpv::decode::read_value(&mut asked) {
+            let script = call[3][0].as_str().unwrap_or_default().to_string();
+            let moved = script.starts_with(MOVE).then(|| rows.next()).flatten();
+            let answer = moved.map_or(Value::Nil, |at| {
+                std::thread::sleep(late);
+                Value::Array([at.line, at.from, at.to].map(Value::from).to_vec())
+            });
+            let answer = Value::Array(vec![1.into(), call[1].clone(), Value::Nil, answer]);
+            if rmpv::encode::write_value(&mut answers, &answer).is_err() {
+                return;
+            }
+        }
+    });
+    let nvim = Nvim {
+        child: None,
+        stdin: OwnedFd::from(stdin).into(),
+        stdout: Some(OwnedFd::from(stdout).into()),
+        inbox: Vec::new(),
+        calls: 0,
+        state: State::Ready(Instant::now()),
+        since: Instant::now(),
+        screen: Screen::new(40, 5, (8, 16)),
+        moves: Vec::new(),
+        moving: None,
+        placing: Vec::new(),
+        at: None,
+        shaded: false,
+        shading: None,
+        offers: Offers::default(),
+        asking: None,
+        stale: false,
+    };
+    Reader {
+        file: PathBuf::new(),
+        beside: None,
+        size: (40, 5),
+        which: Setup::Neither,
+        nvim: Some(nvim),
+    }
 }
 
 #[cfg(test)]
@@ -1601,6 +1809,95 @@ mod tests {
         assert_eq!(placed(None), None);
         // Half a page is ctrl-d and ctrl-u, by their numbers: no key is spelled to Neovim.
         assert!(MOVE.contains("'gj', 'gk', '\\4', '\\21', 'gg', 'G'"));
+    }
+
+    /// The row the keys are on, with what is drawn over the text on it as the plugin does:
+    /// in cells that have no color of their own behind them.
+    fn lit(text: &str, words: Option<Words>) -> Screen {
+        let mut s = screen();
+        line(&mut s, 1, 0, text);
+        s.colors = Some((0x11_22_33, 0x44_55_66));
+        s.words = words;
+        s.redraw(&event(
+            "grid_cursor_goto",
+            [1, 1, 0].map(Value::from).to_vec(),
+        ));
+        s.redraw(&event("flush", vec![]));
+        s
+    }
+
+    const ROW: &str = "\x1b[0;48;2;17;34;51m";
+    const LINK: &str = "\x1b[0;1;4;48;2;68;85;102m";
+
+    fn raw(paints: &[Paint], on: u16) -> Vec<String> {
+        let text = |p: &Paint| match p {
+            Paint::Text { row, text, .. } if *row == on => Some(text.clone()),
+            _ => None,
+        };
+        paints.iter().filter_map(text).collect()
+    }
+
+    /// A table and wide code are drawn over the shade, so it is drawn over them, and gone
+    /// when the keys are on another row or a picture has the pane.
+    #[test]
+    fn the_row_is_shaded_over_what_is_drawn_on_it() {
+        let mut s = lit("abcdefghij", None);
+        let first = raw(&s.paint(false), 1);
+        assert_eq!(first, [format!("{ROW}abcdefghij\x1b[0m")]);
+        let next = |s: &mut Screen, row: u64| {
+            s.redraw(&event(
+                "grid_cursor_goto",
+                vec![1.into(), row.into(), 0.into()],
+            ));
+            s.redraw(&event("flush", vec![]));
+            s.paint(false)
+        };
+        let paints = next(&mut s, 0);
+        assert_eq!(raw(&paints, 1), ["\x1b[0mabcdefghij\x1b[0m"]);
+        assert!(raw(&paints, 0)[0].starts_with(ROW));
+        s.full = true;
+        assert!(raw(&next(&mut s, 0), 0)[0].starts_with("\x1b[0m"));
+    }
+
+    /// The marked link of a table is found by what it says, and the same words before it
+    /// are not it. A wide character is two cells of the row.
+    #[test]
+    fn a_link_in_a_table_is_marked_by_its_words() {
+        let words = |text: &str, before| {
+            let text = text.into();
+            Some(Words { text, before })
+        };
+        let drawn = |s: &mut Screen| raw(&s.paint(false), 1).concat();
+        let mut s = lit("ab cd ab x", words("ab", 1));
+        let want = format!("{ROW}ab cd {LINK}ab{ROW} x\x1b[0m");
+        assert_eq!(drawn(&mut s), want);
+        // Not on this row, as when the plugin wrapped the cell: the row is shaded still.
+        let mut s = lit("ab cd ab x", words("ab", 2));
+        assert_eq!(drawn(&mut s), format!("{ROW}ab cd ab x\x1b[0m"));
+        let mut s = lit("é cd ef xy", words("cd", 0));
+        let want = format!("{ROW}é {LINK}cd{ROW} ef xy\x1b[0m");
+        assert_eq!(drawn(&mut s), want);
+    }
+
+    /// Text drawn where a picture is takes it off the screen, so the shade goes round it.
+    #[test]
+    fn the_shade_goes_round_a_picture() {
+        let mut s = lit("abcdefghij", None);
+        s.paint(false);
+        s.colors = None;
+        s.settle();
+        s.paint(false);
+        s.pictures.push(Picture {
+            row: 1,
+            col: 0,
+            cols: 4,
+            rows: 1,
+            parts: Vec::new(),
+        });
+        s.colors = Some((0x11_22_33, 0x44_55_66));
+        s.settle();
+        assert_eq!(raw(&s.paint(false), 1), [format!("{ROW}efghij\x1b[0m")]);
+        assert_eq!(s.pictures.len(), 1);
     }
 
     /// A README is a stranger's. However it is opened, it cannot be written,

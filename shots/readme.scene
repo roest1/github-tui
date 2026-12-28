@@ -1,5 +1,5 @@
 # The README with the window's width, beside its headings. `v` opens it, `-`
-# returns. A link is followed under Neovim's cursor, which no scene has.
+# returns. A link is followed where Neovim draws it, which no scene has.
 size 140 40
 run github
 wait Pair Extraordinaire

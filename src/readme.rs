@@ -244,18 +244,29 @@ impl ReadmePane {
         }
         self.said.clear();
         reader.shade(true);
+        if !matches!(action, Action::Open | Action::Close | Action::Activate) {
+            return None;
+        }
+        // Typed right after a `j`, this is about the row that goes to. Not acting on it at
+        // all is better than opening a link of the row before.
+        if !reader.arrived() {
+            return Some(Flow::Dirty);
+        }
+        self.look();
+        let reader = self.reader.as_mut()?;
         match action {
             Action::Open | Action::Close => {
                 let Some(nth) = beside(self.nth, self.links.len(), action == Action::Open) else {
                     // The shade is where the keys are, and they are going to the list.
                     reader.shade(false);
-                    reader.mark(None);
+                    reader.mark(None, None);
                     self.place = None;
                     return None;
                 };
                 if nth != self.nth {
                     self.nth = nth;
-                    reader.mark(self.links.get(nth).copied());
+                    let link = self.links.get(nth).copied();
+                    reader.mark(link, link.and_then(|l| self.map.words(l)));
                 }
                 Some(Flow::Dirty)
             }
@@ -452,6 +463,28 @@ impl ReadmePane {
             .and_then(Reader::canvas)
     }
 
+    /// Find the links of the row the keys are on, when it is another row than before, and
+    /// mark the first. Answers whether there is a change to show.
+    fn look(&mut self) -> bool {
+        let Some(reader) = &mut self.reader else {
+            return false;
+        };
+        let place = reader.place().filter(|_| reader.shaded());
+        if place == self.place {
+            return false;
+        }
+        self.place = place;
+        let links = place.map(|at| self.map.on(at)).unwrap_or_default();
+        let had = std::mem::replace(&mut self.links, links);
+        self.nth = 0;
+        if had.is_empty() && self.links.is_empty() {
+            return false;
+        }
+        let first = self.links.first().copied();
+        reader.mark(first, first.and_then(|l| self.map.words(l)));
+        true
+    }
+
     /// What the Neovim needs of the loop, if anything: a redraw when it has
     /// gone or become ready, or a look again soon while it starts.
     pub fn tick(&mut self) -> Option<Tick> {
@@ -476,17 +509,10 @@ impl ReadmePane {
             return Some(Tick::Wake(STARTING));
         }
         if self.on_canvas {
-            let place = reader.place().filter(|_| reader.shaded());
-            if place != self.place {
-                self.place = place;
-                let links = place.map(|at| self.map.on(at)).unwrap_or_default();
-                let had = std::mem::replace(&mut self.links, links);
-                self.nth = 0;
-                if !(had.is_empty() && self.links.is_empty()) {
-                    reader.mark(self.links.first().copied());
-                    return Some(Tick::Changed);
-                }
+            if self.look() {
+                return Some(Tick::Changed);
             }
+            let reader = self.reader.as_ref()?;
             if reader.offers() != self.offered {
                 return Some(Tick::Changed);
             }
@@ -569,6 +595,53 @@ mod tests {
         }
     }
 
+    /// Keys typed faster than Neovim answers are about the row it is going to: after `jj`
+    /// an `l` goes along the third line's links, where the first one's are the ones known.
+    #[test]
+    fn a_key_after_a_move_waits_for_its_row() {
+        let text = "[a](a.md) [b](b.md)\n\n[c](c.md) [d](d.md)\n";
+        let row = |line, to| Place { line, from: 0, to };
+        let pane = |late| {
+            let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
+            let mut pane = ReadmePane::new("sam-dev/lighthouse", None, fetch);
+            pane.map = Map::of("sam-dev/lighthouse", "README.md", text);
+            let rows = vec![row(1, 18), row(2, 0), row(3, 18)];
+            pane.reader = Some(crate::nvim::stand_in(rows, late));
+            pane.on_canvas = true;
+            pane
+        };
+        let goes = |pane: &ReadmePane| {
+            let link = pane.links.get(pane.nth).and_then(|l| pane.map.goes(*l));
+            link.cloned()
+        };
+        let to = |path: &str| {
+            let (path, anchor) = (path.into(), None);
+            Some(Goes::Doc { path, anchor })
+        };
+        let down = |pane: &mut ReadmePane| {
+            let reader = pane.reader.as_mut().and_then(Reader::canvas);
+            reader.expect("a canvas").scroll(Action::Down);
+        };
+
+        let late = std::time::Duration::from_millis(20);
+        let mut quick = pane(late);
+        quick.act(Action::Open);
+        assert!(quick.on_pane(Action::Open).is_some());
+        assert_eq!(goes(&quick), to("b.md"));
+        down(&mut quick);
+        // Told apart from the first, or the two are one move.
+        assert!(quick.on_pane(Action::Close).is_none(), "no link to go to");
+        down(&mut quick);
+        assert!(quick.on_pane(Action::Open).is_some());
+        assert_eq!(goes(&quick), to("d.md"));
+
+        // One that does not answer: the key does nothing, rather than open the wrong link.
+        let mut stuck = pane(std::time::Duration::from_secs(5));
+        stuck.act(Action::Open);
+        assert!(matches!(stuck.on_pane(Action::Activate), Some(Flow::Dirty)));
+        assert_eq!(goes(&stuck), None);
+    }
+
     /// `h` leaves from the first link and from a row without any, and `l` never does.
     #[test]
     fn h_and_l_go_along_the_links_of_a_row() {
@@ -603,7 +676,7 @@ mod tests {
         assert_eq!(said(web, 1, 1), "  enter browser https://example.com/ab");
     }
 
-    /// What `enter` does on a link, wherever the cursor found it: a document of the
+    /// What `enter` does on a link, whichever row it is on: a document of the
     /// repository opens in a screen of its own, which asks for it, and a heading that
     /// is not there is said.
     #[test]
