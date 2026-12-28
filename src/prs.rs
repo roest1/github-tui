@@ -1052,10 +1052,13 @@ impl Screen for PrMenu {
             self.reader.refresh();
         }
         let landed = self.made.fetch.landed(&mut self.epoch_seen);
-        if landed {
+        // What a command said stops being believed with no answer in, and the
+        // menu is then for a pull request that is not there.
+        let ticked = self.reader.ticked();
+        if landed || ticked {
             self.sync();
         }
-        if landed || matches!(menu, Tick::Changed) || self.reader.ticked() {
+        if landed || ticked || matches!(menu, Tick::Changed) {
             return Tick::Changed;
         }
         match (menu, self.reader.clock()) {
@@ -2420,6 +2423,38 @@ mod tests {
             _ => Got::Json(Arc::new(serde_json::Value::Null)),
         });
         assert!(matches!(menu.tick(), Tick::Changed));
+    }
+
+    /// A merge that went into a queue is a success to `gh`, and GitHub goes on
+    /// saying open. The menu was left with the rows of what the command said.
+    #[test]
+    fn a_menu_is_made_again_when_github_never_agreed() {
+        let mut p = screen();
+        let Flow::Push(mut menu) = p.on_action(Action::Activate, 1) else {
+            panic!("enter on a pull request opens its menu");
+        };
+        let pull = crate::pull::req("roest1/dotfiles", nums(&p)[0]);
+        // GitHub says open throughout.
+        let answer = |req: &Req| match req {
+            req if *req == pull => Got::Json(Arc::new(crate::pull::tests::wire(|_| {}))),
+            Req::Cmd { .. } => Got::Json(Arc::new(serde_json::from_str(RAW).unwrap())),
+            _ => Got::Json(Arc::new(serde_json::Value::Null)),
+        };
+        let offers =
+            |menu: &mut Box<dyn Screen>| menu.rows().iter().position(|r| r.label == "Close");
+
+        let row = offers(&mut menu).expect("an open pull request can be closed");
+        crate::gh::probe::land(|_, req, _| answer(req));
+        menu.tick();
+        menu.on_action(Action::Activate, row);
+        menu.on_action(Action::Key('y'), row);
+        crate::gh::probe::land(|_, req, _| answer(req));
+        menu.tick();
+        assert_eq!(offers(&mut menu), None, "gh said it is closed");
+
+        p.writes.news_is_old();
+        menu.tick();
+        assert!(offers(&mut menu).is_some(), "GitHub says it is open");
     }
 
     /// `gh` said it is closed, and the list GitHub gives can be from before.

@@ -592,8 +592,15 @@ impl Screen for Merge {
         if matches!(self.phase, Phase::Running(_)) {
             return Tick::Wake(SPINNER_EVERY);
         }
+        // What a command said stops being believed with no answer in: the rows
+        // change then, and the cursor and a pending `y` with them.
         if self.reader.ticked() {
-            return Tick::Changed;
+            self.sync();
+            return if std::mem::take(&mut self.moved) {
+                Tick::Retarget
+            } else {
+                Tick::Changed
+            };
         }
         match self.reader.clock() {
             Some(wait) => Tick::Wake(wait),
@@ -1316,8 +1323,14 @@ mod tests {
         writes.news_is_old();
         // The rows it lost come first, and are the first tick's.
         assert!(matches!(m.tick(), Tick::Retarget));
-        assert!(matches!(m.tick(), Tick::Changed));
+        // Then GitHub's word is back, and with it the rows: the cursor goes to one.
+        assert!(matches!(m.tick(), Tick::Retarget));
         assert!(m.pr().unwrap().is_open(), "GitHub's own word is kept out");
+        assert_eq!(
+            Some(m.on),
+            m.start(),
+            "the cursor is left on a row that is gone"
+        );
     }
 
     #[test]
