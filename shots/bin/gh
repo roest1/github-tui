@@ -296,11 +296,28 @@ lighthouse run --harbor portland
 - Sounds the horn every thirty seconds in fog
 - Reads tide tables from the [harbor API](https://example.com) and keeps a day of them on disk
 
+[Wiring](docs/wiring.md) says what goes where, and [the fuses](docs/wiring.md#fuses) what to do when it goes dark.
+New here? Begin with the [quick start](#quick-start).
+
 | Pin | Drives | Idle |
 | --- | --- | --- |
 | 4 | the lamp motor | low |
 | 7 | the horn relay | low |
 """
+
+# What the README links to, by path.
+DOCS = {"docs/wiring.md": """# Wiring
+
+The board takes 12 V. Read the [README](../README.md) first, and keep the [license](../LICENSE) with the board.
+
+## Lamp
+
+The motor is on pin 4. It draws two amps when it starts.
+
+## Fuses
+
+One of 3 A for the lamp, one of 5 A for the horn.
+"""}
 
 # A 404 that is the answer, so not a request this file is missing.
 ABSENT = object()
@@ -392,9 +409,9 @@ def profile_page():
     return f'<html><body><h2>Achievements</h2><div>{links}</div><div class="d-md-none">{links}</div></body></html>'
 
 
-def readme_of(text):
+def readme_of(text, path="README.md"):
     data = text.encode()
-    return {"type": "file", "name": "README.md", "path": "README.md", "encoding": "base64", "size": len(data),
+    return {"type": "file", "name": path.rsplit("/", 1)[-1], "path": path, "encoding": "base64", "size": len(data),
             "sha": hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest(),
             "content": base64.encodebytes(data).decode()}
 
@@ -520,6 +537,10 @@ def api(path):
         return log(int(m[1]))
     if tail == "readme":
         return readme()
+    if tail == "contents/README.md":
+        return readme()
+    if tail.startswith("contents/") and tail[9:] in DOCS:
+        return readme_of(DOCS[tail[9:]], tail[9:])
     if tail == "community/profile":
         return COMMUNITY
     if tail == "stats/contributors":
