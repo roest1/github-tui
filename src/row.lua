@@ -182,8 +182,11 @@ elseif which ~= 0 then
 end
 
 github_tui_row = at
--- Neovim shades the cursor's row, which is another one while a drawn row has the keys.
-vim.wo.cursorline = github_tui_lit == true and not at
+-- Neovim shades the cursor's row, which is another one while a drawn row has the keys. Only
+-- set when it changes: Neovim redraws the window for the same value too, some versions of the
+-- plugin then draw again, and every draw asks where the row is, without end.
+local lit = github_tui_lit == true and not at
+if vim.wo.cursorline ~= lit then vim.wo.cursorline = lit end
 if at then
   local run = drawn(at.after)
   return { at.after + 1, run.to - 1, placed(fn.winsaveview()) - 1, at.row, run.rows }
