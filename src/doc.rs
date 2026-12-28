@@ -1,12 +1,13 @@
 //! What does this document link to, and what is behind the link?
 //!
 //! A README is the way into a repository's other documents. Where Neovim draws
-//! one it has a cursor, and `enter` on a link under it goes where the link does
-//! (`readme::ReadmePane::on_pane`): a document of the repository opens in a
-//! screen like this one, and `-` comes back, as from any screen.
+//! one, a row of it is shaded and one link on that row is marked, and `enter`
+//! goes where the link does (`readme::ReadmePane::on_pane`): a document of the
+//! repository opens in a screen like this one, and `-` comes back, as from any
+//! screen.
 //!
-//! Which link the cursor is on is read from the text here (`Map::at`), by the
-//! byte Neovim says it is at. Neovim is never asked what a link says.
+//! Which links are on the row is read from the text here (`Map::on`), by the
+//! bytes Neovim says the row has. Neovim is never asked what a link says.
 //!
 //! The screen is the document beside its headings, since a screen with a pane
 //! has a list. Not its links, which it had first: a link is followed where it
@@ -25,7 +26,7 @@ use tui_core::{nav::Action, Canvas, Flow, FooterItem, Pane, Row, Screen, Tick};
 use crate::gh::{percent, Fetcher, Maybe};
 use crate::keys::{key, note, said};
 use crate::markdown::attr;
-use crate::nvim::Spot;
+use crate::nvim::{Place, Spot};
 use crate::paint::idx;
 use crate::readme::ReadmePane;
 
@@ -59,8 +60,9 @@ pub(crate) struct Heading {
 pub(crate) struct Map {
     /// The headings, in the order they are written.
     pub headings: Vec<Heading>,
-    /// Every place a link is written, in the order they start: its bytes in the
-    /// text, and where it goes.
+    /// Every place a link is written, in the order they start: the bytes of it that
+    /// show, and where it goes. Not its address: Neovim hides that and still wraps at
+    /// it, so a row can hold nothing else.
     written: Vec<(Range<usize>, Goes)>,
     /// The byte each line starts at.
     starts: Vec<usize>,
@@ -75,12 +77,16 @@ impl Map {
         map.starts = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(i, _)| i + 1))
             .collect();
-        // The links being read, each with where it starts. An `<a>` is one too.
-        let mut open: Vec<(String, usize)> = Vec::new();
+        // The links being read, each with the bytes of it that show, as far as they are
+        // read. An `<a>` is one too, and all between its tags shows.
+        let mut open: Vec<(String, Range<usize>)> = Vec::new();
         let mut heading: Option<(String, u8, usize)> = None;
-        let close = |map: &mut Self, (dest, from): (String, usize), to| {
-            if let Some(goes) = goes(repo, path, &dest) {
-                map.written.push((from..to, goes));
+        let close = |map: &mut Self, (dest, shown): (String, Range<usize>)| {
+            let words = text[shown.clone()].trim();
+            // `[](url)` shows nothing to go to.
+            if let Some(goes) = goes(repo, path, &dest).filter(|_| !words.is_empty()) {
+                let from = words.as_ptr() as usize - text.as_ptr() as usize;
+                map.written.push((from..from + words.len(), goes));
             }
         };
         let opts = Options::ENABLE_TABLES
@@ -88,6 +94,16 @@ impl Map {
             | Options::ENABLE_TASKLISTS
             | Options::ENABLE_GFM;
         for (event, range) in Parser::new_ext(text, opts).into_offset_iter() {
+            if let Event::Text(_) | Event::Code(_) | Event::Start(Tag::Image { .. }) = &event {
+                if let Some((_, shown)) = open.last_mut() {
+                    let from = if shown.start == shown.end {
+                        range.start
+                    } else {
+                        shown.start
+                    };
+                    *shown = from..range.end.max(shown.end);
+                }
+            }
             match event {
                 Event::Start(Tag::Link {
                     dest_url,
@@ -100,11 +116,11 @@ impl Map {
                         LinkType::Email => format!("mailto:{dest_url}"),
                         _ => dest_url.into_string(),
                     };
-                    open.push((dest, range.start));
+                    open.push((dest, range.start..range.start));
                 }
                 Event::End(TagEnd::Link) => {
                     if let Some(link) = open.pop() {
-                        close(&mut map, link, range.end);
+                        close(&mut map, link);
                     }
                 }
                 Event::Start(Tag::Heading { level, .. }) => {
@@ -137,10 +153,11 @@ impl Map {
                         }
                         let href = attr(tag, "href");
                         if tag.starts_with("a ") && !href.is_empty() {
-                            open.push((href.into(), from));
+                            let inside = from + end + 1;
+                            open.push((href.into(), inside..inside));
                         } else if tag == "/a" {
-                            if let Some(link) = open.pop() {
-                                close(&mut map, link, from + end + 1);
+                            if let Some((href, shown)) = open.pop() {
+                                close(&mut map, (href, shown.start..from));
                             }
                         }
                     }
@@ -173,28 +190,25 @@ impl Map {
         self.starts[line - 1] + col
     }
 
-    /// Where the link written at `at` goes, a line from 1 and a byte of it,
-    /// and where that writing of it is. The innermost, where one is inside
-    /// another.
-    pub fn at(&self, at: (usize, usize)) -> Option<(&Goes, Spot)> {
-        let byte = self.byte(at);
-        let on = self.written.iter().rfind(|(b, _)| b.contains(&byte));
-        on.map(|(b, goes)| (goes, self.spot(b.start, b.end)))
+    /// The links that show on a row, in the order they are read, and where each is.
+    ///
+    /// One that goes on in the next row is on both, or it could be lit on a row and out of
+    /// reach there.
+    pub fn on(&self, row: Place) -> Vec<Spot> {
+        let (from, to) = (
+            self.byte((row.line, row.from)),
+            self.byte((row.line, row.to)),
+        );
+        let on = |b: &&(Range<usize>, Goes)| b.0.start <= to && b.0.end > from;
+        let shown = self.written.iter().filter(on);
+        shown.map(|(b, _)| self.spot(b.start, b.end)).collect()
     }
 
-    /// The next link written after `at`, or the last one before it. `None`
-    /// past the last and before the first: the cursor does not go round.
-    pub fn beside(&self, at: (usize, usize), after: bool) -> Option<Spot> {
-        let byte = self.byte(at);
-        let found = match after {
-            true => self.written.iter().find(|(b, _)| b.start > byte),
-            false => self.written.iter().rfind(|(b, _)| b.end <= byte),
-        };
-        found.map(|(b, _)| self.spot(b.start, b.end))
-    }
-
-    pub fn has_links(&self) -> bool {
-        !self.written.is_empty()
+    /// Where the link at `spot`, one `on` answered, goes.
+    pub fn goes(&self, spot: Spot) -> Option<&Goes> {
+        let from = self.byte((spot.line, spot.from));
+        let at = self.written.iter().find(|(b, _)| b.start == from);
+        at.map(|(_, goes)| goes)
     }
 
     /// The anchor GitHub gives a heading: its words in lower case with hyphens
@@ -454,7 +468,7 @@ impl Screen for Doc {
         self.sel = sel;
         self.status.clear();
         if let Some(line) = self.heading(sel).map(|h| h.line) {
-            self.page.show(Spot::heading(line));
+            self.page.show(line);
         }
     }
 
@@ -519,7 +533,7 @@ impl Screen for Doc {
         match action {
             Action::Activate => match self.heading(sel).map(|h| h.line) {
                 Some(line) => {
-                    self.page.show(Spot::heading(line));
+                    self.page.show(line);
                     if !self.page.drawn_by_nvim() {
                         // Text is scrolled by tui-core, which takes no line.
                         self.status = "scroll to it: only a document Neovim draws can jump".into();
@@ -643,62 +657,50 @@ mod tests {
         assert_eq!(
             found,
             [
-                ("[![build](b.svg)](ci.md)", to("ci.md")),
-                ("[a **b** `c`][r]", to("ref.md")),
-                ("<a href=\"html.md\"><b>In HTML</b></a>", to("html.md")),
-                ("[x](ci.md)", to("ci.md")),
-                ("<https://example.com>", web("https://example.com").unwrap()),
+                ("![build](b.svg)", to("ci.md")),
+                ("a **b** `c`", to("ref.md")),
+                ("<b>In HTML</b>", to("html.md")),
+                ("x", to("ci.md")),
+                ("https://example.com", web("https://example.com").unwrap()),
             ]
         );
     }
 
-    /// The cursor is a line and a byte of it, and a link is wherever it is
-    /// written: twice, over two lines, and inside another.
+    /// What `h` and `l` go along is what shows on the row: a link that wraps is on both of
+    /// its rows, and a row that holds nothing of one but its hidden address has none.
     #[test]
-    fn the_link_under_the_cursor_is_found_by_its_bytes() {
+    fn the_links_of_a_row_are_the_ones_that_show_on_it() {
         let text = "# T\n\nSee [the\nwiring](docs/w.md) and [x](https://example.com).\n\n\
-                    Again: [wiring](docs/w.md).\r\n\u{e9} [![b](b.svg)](ci.md)\n";
+                    \u{e9} [![b](b.svg)](ci.md) [](gone.md)\n";
         let map = Map::of(REPO, "README.md", text);
-        let on = |at| map.at(at).map(|(goes, _)| goes.clone());
-        let wiring = doc("docs/w.md", None);
-        assert_eq!(on((3, 3)), None, "the space before it");
-        assert_eq!(on((3, 4)), wiring);
-        assert_eq!(on((4, 0)), wiring, "its second line");
-        assert_eq!(on((4, 17)), wiring, "its last byte");
-        assert_eq!(on((4, 18)), None, "one past its end");
-        assert_eq!(on((4, 23)), web("https://example.com"));
-        // Found again where it is written again.
-        let (again, spot) = map.at((6, 10)).unwrap();
-        assert_eq!((Some(again.clone()), spot.line, spot.from), (wiring, 6, 7));
-        // Bytes, as Neovim counts them: the accent is two.
-        assert_eq!(on((7, 2)), None);
-        assert_eq!(on((7, 3)), doc("ci.md", None));
+        let on = |line, from, to| -> Vec<Goes> {
+            let spots = map.on(Place { line, from, to });
+            let goes = spots.into_iter().filter_map(|s| map.goes(s)).cloned();
+            goes.collect()
+        };
+        let wiring = doc("docs/w.md", None).unwrap();
+        let example = web("https://example.com").unwrap();
+        assert_eq!(on(1, 0, 2), [], "a heading");
+        assert_eq!(on(3, 0, 3), [], "up to the bracket");
+        assert_eq!(on(3, 0, 7), std::slice::from_ref(&wiring));
+        assert_eq!(on(4, 0, 47), [wiring.clone(), example.clone()], "both");
+        assert_eq!(on(4, 0, 0), [wiring], "a row of one letter of it");
+        assert_eq!(on(4, 8, 17), [], "only its address");
+        assert_eq!(on(4, 24, 24), [example]);
+        // Bytes, as Neovim counts them: the accent is two. Nothing shows of the last one.
+        assert_eq!(on(6, 0, 40), [doc("ci.md", None).unwrap()]);
         // A line that is not there is the last one, not a panic.
-        assert_eq!(on((99, 0)), None);
+        assert_eq!(on(99, 0, 0), []);
 
-        let whole = map.at((4, 0)).unwrap().1;
+        let whole = map.on(Place {
+            line: 4,
+            from: 0,
+            to: 5,
+        })[0];
         assert_eq!(
             (whole.line, whole.from, whole.to_line, whole.to),
-            (3, 4, 4, 18)
+            (3, 5, 4, 6)
         );
-    }
-
-    /// `]` and `[`: from anywhere to the next link, and from a link to the
-    /// one beside it. Never round the end.
-    #[test]
-    fn the_next_link_is_by_where_it_is_written() {
-        let text = "[a](a.md) then [b](b.md)\nand [a](a.md)\n";
-        let map = Map::of(REPO, "README.md", text);
-        let go = |at, after| map.beside(at, after).map(|s| (s.line, s.from));
-        assert_eq!(go((1, 0), true), Some((1, 15)), "from on the first");
-        assert_eq!(go((1, 10), true), Some((1, 15)), "from between");
-        assert_eq!(go((1, 15), true), Some((2, 4)));
-        assert_eq!(go((2, 4), true), None);
-        assert_eq!(go((2, 4), false), Some((1, 15)));
-        assert_eq!(go((1, 20), false), Some((1, 0)), "from inside the second");
-        assert_eq!(go((1, 0), false), None);
-        assert!(map.has_links());
-        assert!(!Map::of(REPO, "README.md", "none").has_links());
     }
 
     #[test]

@@ -7,10 +7,10 @@
 //! the same thing, and otherwise GitHub's text with the clone's folder to find
 //! pictures in: one edit to a README would else take every picture out of it.
 //!
-//! Where Neovim draws it the pane has a cursor, shown from the first key the
-//! pane takes: `j` and `k` move it, `]` and `[` put it on the next link and the
-//! one before, and `enter` on a link goes where the link does. The line over
-//! the document says where that is before it is gone to.
+//! Where Neovim draws it the row the keys are on is shaded, from the first key
+//! the pane takes. `j` and `k` go to the next row and the one before, `l` and
+//! `h` along the links on it, and `enter` goes where the marked one does. The
+//! line over the document says where that is before it is gone to.
 //!
 //! The README is `/readme`, which finds it whatever it is called and wherever
 //! it is kept. It is asked for by the first pane that shows it, so a screen
@@ -26,7 +26,7 @@ use tui_core::{nav::Action, Canvas, Flow, Tick};
 
 use crate::doc::{Doc, Goes, Map};
 use crate::gh::{Fetcher, Got, Maybe, Req};
-use crate::nvim::{Act, Offers, Reader, Spot};
+use crate::nvim::{Act, Offers, Place, Reader, Spot};
 use crate::paint::{DIM, GRY, OFF, RED};
 
 /// The widest the README is set. A longer line is hard to read, and it is
@@ -147,15 +147,15 @@ pub struct ReadmePane {
     on_canvas: bool,
     /// What the line over it says can be done.
     offered: Offers,
-    /// Where to go in it once Neovim has it drawn.
-    spot: Option<Spot>,
+    /// The line to go to in it once Neovim has it drawn.
+    line: Option<usize>,
     /// What the document links to, and where.
     pub(crate) map: Map,
-    /// Where the cursor was when the link under it was last looked for.
-    cursor: Option<(usize, usize)>,
-    /// The link it is on, as the place it is written: what is marked, and
-    /// what `enter` follows.
-    on_link: Option<Spot>,
+    /// The row the keys were on when its links were last looked for.
+    place: Option<Place>,
+    /// The links on that row, and which of them is marked: `enter` opens it.
+    links: Vec<Spot>,
+    nth: usize,
     /// What the line over the document says about the last key.
     said: String,
 }
@@ -184,10 +184,11 @@ impl ReadmePane {
             reader_ready: false,
             on_canvas: false,
             offered: Offers::default(),
-            spot: None,
+            line: None,
             map: Map::default(),
-            cursor: None,
-            on_link: None,
+            place: None,
+            links: Vec::new(),
+            nth: 0,
             said: String::new(),
         }
     }
@@ -199,17 +200,17 @@ impl ReadmePane {
         }
     }
 
-    /// Bring `spot` into view, now or when Neovim is ready. Text stays where it
-    /// is: tui-core scrolls that, and takes no line from a screen.
-    pub fn show(&mut self, spot: Spot) {
-        self.spot = Some(spot);
+    /// Bring `line`, from 1, to the top, now or when Neovim is ready. Text stays
+    /// where it is: tui-core scrolls that, and takes no line from a screen.
+    pub fn show(&mut self, line: usize) {
+        self.line = Some(line);
         self.go();
     }
 
     fn go(&mut self) {
         if let Some(reader) = self.reader.as_mut().filter(|r| r.ready()) {
-            if let Some(spot) = self.spot.take() {
-                reader.show(spot);
+            if let Some(line) = self.line.take() {
+                reader.show(line);
             }
         }
     }
@@ -224,39 +225,42 @@ impl ReadmePane {
         let line = self.map.line_of(anchor);
         let line =
             line.ok_or_else(|| format!("no heading here is #{}", crate::logs::plain(anchor)))?;
-        self.show(Spot::heading(line));
+        self.show(line);
         Ok(())
     }
 
     /// A key pressed with the keys in the pane. `None` when it is not the
     /// document's: no Neovim is drawing it, or the key is another's.
     ///
-    /// `enter` follows the link the cursor is on, and is nobody's where it is
-    /// on none: tui-core then gives the pane the whole window, as before.
+    /// `l` and `h` go along the links of the row, and `h` from the first of them,
+    /// or from a row without one, is tui-core's, which goes back to the list.
+    /// `enter` opens the marked link, and is tui-core's too where there is none:
+    /// it then gives the pane the whole window.
     pub fn on_pane(&mut self, action: Action) -> Option<Flow> {
         let reader = self.reader.as_mut().filter(|_| self.on_canvas)?;
         // A picture has the whole pane, and the document is under it.
         if reader.offers().full() {
             return None;
         }
-        reader.point();
         self.said.clear();
+        reader.shade(true);
         match action {
-            Action::Key(key @ (']' | '[')) => {
-                let after = key == ']';
-                // Before any answer about the cursor, it is at the top of what is in view.
-                let from = reader.cursor().or(reader.top().map(|line| (line, 0)));
-                match from.and_then(|at| self.map.beside(at, after)) {
-                    Some(spot) => reader.show(spot),
-                    None if !self.map.has_links() => self.said = "no links in this document".into(),
-                    None if after => self.said = "no link after this one".into(),
-                    None => self.said = "no link before this one".into(),
+            Action::Open | Action::Close => {
+                let Some(nth) = beside(self.nth, self.links.len(), action == Action::Open) else {
+                    // The shade is where the keys are, and they are going to the list.
+                    reader.shade(false);
+                    reader.mark(None);
+                    self.place = None;
+                    return None;
+                };
+                if nth != self.nth {
+                    self.nth = nth;
+                    reader.mark(self.links.get(nth).copied());
                 }
                 Some(Flow::Dirty)
             }
             Action::Activate => {
-                let on = self.on_link?;
-                let (goes, _) = self.map.at((on.line, on.from))?;
+                let goes = self.map.goes(*self.links.get(self.nth)?)?;
                 Some(self.follow(goes.clone()))
             }
             _ => None,
@@ -278,22 +282,22 @@ impl ReadmePane {
         Flow::Dirty
     }
 
-    /// Do what `action` does to a picture or a wide block in view: `p`, `f`, `H` or `L`.
+    /// Do what `action` does to a picture or a wide block in view: `p`, `f`, `zh` or `zl`.
     /// Answers what to say, which is nothing when it was done, or `None` when the key is not
     /// this pane's: another one, or no Neovim to do it.
     pub fn act(&mut self, action: Action) -> Option<String> {
-        // `l` from the list is on its way into the pane: the cursor is shown there.
+        // `l` from the list is on its way into the pane: its row is shaded there.
         if action == Action::Open {
             if let Some(reader) = self.reader.as_mut().filter(|_| self.on_canvas) {
-                reader.point();
+                reader.shade(true);
             }
             return None;
         }
         let (act, none) = match action {
             Action::Key('p') => (Act::Play, "no video or GIF in view"),
             Action::Key('f') => (Act::Full, "no picture in view"),
-            Action::Key('H') => (Act::Left, "nothing in view goes on sideways"),
-            Action::Key('L') => (Act::Right, "nothing in view goes on sideways"),
+            Action::ScrollLeft => (Act::Left, "nothing in view goes on sideways"),
+            Action::ScrollRight => (Act::Right, "nothing in view goes on sideways"),
             _ => return None,
         };
         let reader = self.reader.as_mut().filter(|_| self.on_canvas)?;
@@ -320,7 +324,8 @@ impl ReadmePane {
             Maybe::Got(Some(r)) if r.is_markdown() => Map::of(&self.repo, &r.path, &r.text),
             _ => Map::default(),
         };
-        (self.cursor, self.on_link) = (None, None);
+        (self.place, self.nth) = (None, 0);
+        self.links.clear();
         self.said.clear();
         self.drawn = None;
         self.reader = None;
@@ -366,10 +371,11 @@ impl ReadmePane {
         self.on_canvas = self.reader.as_ref().is_some_and(Reader::ready);
         if self.on_canvas {
             self.offered = self.reader.as_ref().map(Reader::offers).unwrap_or_default();
-            let goes = self.on_link.and_then(|on| self.map.at((on.line, on.from)));
-            let goes = goes.map(|(goes, _)| goes);
+            let marked = self.links.get(self.nth).filter(|_| self.place.is_some());
+            let goes = marked.and_then(|spot| self.map.goes(*spot));
+            let goes = goes.map(|goes| (goes, self.nth + 1, self.links.len()));
             let said = match self.said.is_empty() {
-                true => hint(self.offered, goes, self.map.has_links()),
+                true => hint(self.offered, goes),
                 false => format!("  {}", crate::logs::plain(&self.said)),
             };
             lines[head].push_str(&said);
@@ -470,13 +476,14 @@ impl ReadmePane {
             return Some(Tick::Wake(STARTING));
         }
         if self.on_canvas {
-            let cursor = reader.cursor();
-            if cursor != self.cursor {
-                self.cursor = cursor;
-                let on = cursor.and_then(|at| self.map.at(at)).map(|(_, spot)| spot);
-                if on != self.on_link {
-                    self.on_link = on;
-                    reader.mark(on);
+            let place = reader.place().filter(|_| reader.shaded());
+            if place != self.place {
+                self.place = place;
+                let links = place.map(|at| self.map.on(at)).unwrap_or_default();
+                let had = std::mem::replace(&mut self.links, links);
+                self.nth = 0;
+                if !(had.is_empty() && self.links.is_empty()) {
+                    reader.mark(self.links.first().copied());
                     return Some(Tick::Changed);
                 }
             }
@@ -492,19 +499,30 @@ impl ReadmePane {
     }
 }
 
-/// What the keys do here, after the document's name: where `enter` goes when the cursor is
-/// on a link, then the keys there is something in view for. Here and not in the footer,
-/// which is tui-core's own while the pane has the focus.
+/// The link `l` goes to from the `nth` of a row's `of`, or `h` when not `on`. The last
+/// stays: `l` leads nowhere from a pane. `None` is `h` leaving it, from the first link or
+/// a row without one.
+fn beside(nth: usize, of: usize, on: bool) -> Option<usize> {
+    match on {
+        true => Some((nth + 1).min(of.saturating_sub(1))),
+        false => nth.checked_sub(1),
+    }
+}
+
+/// What the keys do here, after the document's name: where `enter` goes when a link is
+/// marked, which of the row's it is, then the keys there is something in view for. Here and
+/// not in the footer, which is tui-core's own while the pane has the focus.
 ///
 /// Where a link goes is said before it is gone to, and whole: it is a stranger's, and
 /// `enter` on one that leaves github.com opens a browser.
-fn hint(offers: Offers, goes: Option<&Goes>, has_links: bool) -> String {
+fn hint(offers: Offers, link: Option<(&Goes, usize, usize)>) -> String {
     let (full, sideways) = if offers.full() {
         ("back", "other pictures")
     } else {
         ("full screen", "sideways")
     };
-    let enter = goes.filter(|_| !offers.full()).map(|goes| match goes {
+    let link = link.filter(|_| !offers.full());
+    let enter = link.map(|(goes, ..)| match goes {
         Goes::Doc { path, anchor } => match anchor {
             Some(a) => format!("opens {path}#{a}"),
             None => format!("opens {path}"),
@@ -513,11 +531,12 @@ fn hint(offers: Offers, goes: Option<&Goes>, has_links: bool) -> String {
         Goes::Web(url) => format!("browser {url}"),
     });
     let enter = enter.map(|does| format!("  enter {DIM}{}{OFF}", crate::logs::plain(&does)));
-    let links = (has_links && !offers.full()).then(|| format!("  ] [ {DIM}links{OFF}"));
+    let several = link.filter(|(_, _, of)| *of > 1);
+    let links = several.map(|(_, nth, of)| format!("  h l {DIM}link {nth} of {of}{OFF}"));
     let acts = [
         (Act::Play, "p", "play/pause"),
         (Act::Full, "f", full),
-        (Act::Left, "H L", sideways),
+        (Act::Left, "zh zl", sideways),
     ]
     .into_iter()
     .filter(|(act, ..)| offers.has(*act))
@@ -534,34 +553,54 @@ mod tests {
     fn the_picture_keys_are_neovims_panes_only() {
         let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
         let mut pane = ReadmePane::new("sam-dev/lighthouse", None, fetch);
-        for key in ['p', 'f', 'H', 'L', 'x'] {
-            assert_eq!(pane.act(Action::Key(key)), None);
+        for action in [
+            Action::Key('p'),
+            Action::Key('f'),
+            Action::ScrollLeft,
+            Action::ScrollRight,
+            Action::Key('x'),
+        ] {
+            assert_eq!(pane.act(action), None);
         }
-        assert_eq!(hint(Offers::default(), None, false), "");
-        // And so are the cursor's: `enter` stays tui-core's, which widens the pane.
-        for action in [Action::Activate, Action::Key(']'), Action::Key('[')] {
+        assert_eq!(hint(Offers::default(), None), "");
+        // And so are the links': `enter` widens the pane and `h` leaves it, as in any.
+        for action in [Action::Activate, Action::Open, Action::Close] {
             assert!(pane.on_pane(action).is_none());
         }
+    }
+
+    /// `h` leaves from the first link and from a row without any, and `l` never does.
+    #[test]
+    fn h_and_l_go_along_the_links_of_a_row() {
+        assert_eq!(beside(0, 3, true), Some(1));
+        assert_eq!(beside(2, 3, true), Some(2), "the last stays");
+        assert_eq!(beside(0, 0, true), Some(0), "nowhere to go");
+        assert_eq!(beside(2, 3, false), Some(1));
+        assert_eq!(beside(0, 3, false), None);
+        assert_eq!(beside(0, 0, false), None);
     }
 
     /// Where `enter` goes is on the line over the document before it is pressed, all of
     /// it, and with nothing in it that could draw.
     #[test]
     fn the_line_over_the_document_says_where_enter_goes() {
-        let said = |goes: Goes| crate::paint::unstyled(&hint(Offers::default(), Some(&goes), true));
+        let said = |goes: Goes, nth, of| {
+            crate::paint::unstyled(&hint(Offers::default(), Some((&goes, nth, of))))
+        };
         let doc = Goes::Doc {
             path: "docs/wiring.md".into(),
             anchor: Some("fuses".into()),
         };
-        assert_eq!(said(doc), "  enter opens docs/wiring.md#fuses  ] [ links");
         assert_eq!(
-            said(Goes::Here("usage".into())),
-            "  enter goes to #usage  ] [ links"
+            said(doc, 2, 3),
+            "  enter opens docs/wiring.md#fuses  h l link 2 of 3"
         );
-        let web = said(Goes::Web("https://example.com/a\x1b[2Jb".into()));
-        assert_eq!(web, "  enter browser https://example.com/ab  ] [ links");
-        let none = crate::paint::unstyled(&hint(Offers::default(), None, true));
-        assert_eq!(none, "  ] [ links");
+        assert_eq!(
+            said(Goes::Here("usage".into()), 1, 1),
+            "  enter goes to #usage"
+        );
+        let web = Goes::Web("https://example.com/a\x1b[2Jb".into());
+        assert_eq!(said(web, 1, 1), "  enter browser https://example.com/ab");
     }
 
     /// What `enter` does on a link, wherever the cursor found it: a document of the
@@ -585,7 +624,13 @@ mod tests {
         fetch.seed(doc_req(repo, "docs/a.md"), file("docs/a.md", "# Wiring\n"));
         let mut pane = ReadmePane::new(repo, None, Arc::clone(&fetch));
         pane.sync(true);
-        let (goes, _) = pane.map.at((3, 1)).expect("a link on the third line");
+        let row = Place {
+            line: 3,
+            from: 0,
+            to: 14,
+        };
+        let link = pane.map.on(row)[0];
+        let goes = pane.map.goes(link).expect("a link on the third line");
         let Flow::Push(mut next) = pane.follow(goes.clone()) else {
             panic!("opened nothing");
         };
