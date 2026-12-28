@@ -179,11 +179,30 @@ fn var_escape(value: &str) -> String {
 /// Best-effort: no tty, or one that cannot be opened for writing, means no
 /// mark. There is nothing to report and nobody to report it to.
 fn write_tty(s: &str) {
+    // Tests run in somebody's terminal.
+    if cfg!(test) {
+        return;
+    }
     use std::io::Write;
     if let Ok(mut tty) = std::fs::OpenOptions::new().write(true).open("/dev/tty") {
         let _ = tty.write_all(s.as_bytes());
         let _ = tty.flush();
     }
+}
+
+/// Hand `text` to the terminal's clipboard. The terminal's and not the machine's, so it
+/// works over ssh.
+pub(crate) fn to_clipboard(text: &str) {
+    write_tty(&clipboard(text));
+}
+
+/// The sequence that does it (OSC 52). Without control characters: the text is a stranger's,
+/// and they would be typed into whatever it is pasted in.
+fn clipboard(text: &str) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let kept = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
+    let text: String = text.chars().filter(kept).collect();
+    format!("\x1b]52;c;{}\x07", STANDARD.encode(text))
 }
 
 pub use root::Root;
@@ -192,6 +211,12 @@ pub use runs::Actions;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_copied_can_type_nothing() {
+        // "a\n\tb"
+        assert_eq!(clipboard("a\n\x1b\r\tb\x03"), "\x1b]52;c;YQoJYg==\x07");
+    }
 
     /// The wire format, pinned. `wezterm/wezterm.lua` reads it, so a change
     /// here goes dark rather than failing: the config still loads, the tab

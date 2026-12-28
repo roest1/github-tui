@@ -26,7 +26,7 @@ use tui_core::{nav::Action, Canvas, Flow, FooterItem, Pane, Row, Screen, Tick};
 use crate::gh::{percent, Fetcher, Maybe};
 use crate::keys::{key, note, said};
 use crate::markdown::attr;
-use crate::nvim::{Place, Spot, Words};
+use crate::nvim::{self, Drawn, Place, Shown, Spot, Words};
 use crate::paint::idx;
 use crate::readme::ReadmePane;
 
@@ -55,6 +55,53 @@ pub(crate) struct Heading {
     pub anchor: String,
 }
 
+/// A cell of a table, as what of it shows.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Cell {
+    /// Without its spaces: the plugin breaks its lines at them.
+    says: String,
+    /// Which bytes of that are a link, and the byte of the text it starts at.
+    links: Vec<(Range<usize>, usize)>,
+}
+
+/// A row of a table while it is read.
+#[derive(Default)]
+struct Reading {
+    line: usize,
+    says: String,
+    cells: Vec<Cell>,
+    cell: Cell,
+    /// How long the row and the cell were when a link began.
+    link: (usize, usize),
+}
+
+impl Reading {
+    fn says(&mut self, text: &str) {
+        self.says.push_str(text);
+        let shows = text.chars().filter(|c| !c.is_whitespace());
+        self.cell.says.extend(shows);
+    }
+
+    fn link_begins(&mut self) {
+        self.link = (self.says.len(), self.cell.says.len());
+    }
+
+    /// The link that began is over. It starts at the byte `from` of the text.
+    fn link_ends(&mut self, from: usize) -> Option<Words> {
+        let (before, text) = self.says.split_at(self.link.0);
+        let text = text.trim().to_string();
+        let bytes = self.link.1..self.cell.says.len();
+        self.cell.links.push((bytes, from));
+        let before = before.matches(&text).count();
+        (!text.is_empty()).then_some(Words { text, before })
+    }
+
+    fn cell_ends(&mut self) {
+        self.says.push(' ');
+        self.cells.push(std::mem::take(&mut self.cell));
+    }
+}
+
 /// What a document says about getting around in it.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Map {
@@ -66,6 +113,10 @@ pub(crate) struct Map {
     written: Vec<(Range<usize>, Goes)>,
     /// What the links in tables say, by the byte each starts at.
     words: Vec<(usize, Words)>,
+    /// The rows of the tables, by the line each is on.
+    tables: Vec<(usize, Vec<Cell>)>,
+    /// The code blocks: the lines of each, fences and all, and what is in it.
+    blocks: Vec<(Range<usize>, String)>,
     /// The byte each line starts at.
     starts: Vec<usize>,
     /// Every anchor, and the line it is on, from 1.
@@ -82,27 +133,21 @@ impl Map {
         // The links being read, each with the bytes of it that show, as far as they are
         // read. An `<a>` is one too, and all between its tags shows.
         let mut open: Vec<(String, Range<usize>)> = Vec::new();
-        // What the table's row being read says so far, and up to where when a link began.
-        let mut row: Option<(String, usize)> = None;
+        let mut row: Option<Reading> = None;
+        let mut code: Option<(usize, String)> = None;
         let mut heading: Option<(String, u8, usize)> = None;
-        let close = |map: &mut Self,
-                     row: &Option<(String, usize)>,
-                     (dest, shown): (String, Range<usize>)| {
-            let words = text[shown.clone()].trim();
-            // `[](url)` shows nothing to go to.
-            if let Some(goes) = goes(repo, path, &dest).filter(|_| !words.is_empty()) {
-                let from = words.as_ptr() as usize - text.as_ptr() as usize;
-                map.written.push((from..from + words.len(), goes));
-                if let Some((said, began)) = row {
-                    let (before, text) = said.split_at(*began);
-                    let text = text.trim().to_string();
-                    if !text.is_empty() {
-                        let before = before.matches(&text).count();
-                        map.words.push((from, Words { text, before }));
+        let close =
+            |map: &mut Self, row: &mut Option<Reading>, (dest, shown): (String, Range<usize>)| {
+                let words = text[shown.clone()].trim();
+                // `[](url)` shows nothing to go to.
+                if let Some(goes) = goes(repo, path, &dest).filter(|_| !words.is_empty()) {
+                    let from = words.as_ptr() as usize - text.as_ptr() as usize;
+                    map.written.push((from..from + words.len(), goes));
+                    if let Some(words) = row.as_mut().and_then(|row| row.link_ends(from)) {
+                        map.words.push((from, words));
                     }
                 }
-            }
-        };
+            };
         let opts = Options::ENABLE_TABLES
             | Options::ENABLE_STRIKETHROUGH
             | Options::ENABLE_TASKLISTS
@@ -118,15 +163,36 @@ impl Map {
                     *shown = from..range.end.max(shown.end);
                 }
             }
-            if let (Event::Text(t) | Event::Code(t), Some((said, _))) = (&event, &mut row) {
-                said.push_str(t);
+            if let (Event::Text(t) | Event::Code(t), Some(row)) = (&event, &mut row) {
+                row.says(t);
+            }
+            if let (Event::Text(t), Some((_, says))) = (&event, &mut code) {
+                says.push_str(t);
             }
             match event {
-                Event::Start(Tag::TableHead | Tag::TableRow) => row = Some((String::new(), 0)),
-                Event::End(TagEnd::TableHead | TagEnd::TableRow) => row = None,
+                Event::Start(Tag::CodeBlock(_)) => {
+                    let line = map.spot(range.start, range.start).line;
+                    code = Some((line, String::new()));
+                }
+                Event::End(TagEnd::CodeBlock) => {
+                    if let Some((line, says)) = code.take() {
+                        let end = text[..range.end].trim_end().len();
+                        let last = map.spot(end, end).line;
+                        map.blocks.push((line..last + 1, says));
+                    }
+                }
+                Event::Start(Tag::TableHead | Tag::TableRow) => {
+                    row = Some(Reading {
+                        line: map.spot(range.start, range.start).line,
+                        ..Reading::default()
+                    });
+                }
+                Event::End(TagEnd::TableHead | TagEnd::TableRow) => {
+                    map.tables.extend(row.take().map(|r| (r.line, r.cells)));
+                }
                 Event::End(TagEnd::TableCell) => {
-                    if let Some((said, _)) = &mut row {
-                        said.push(' ');
+                    if let Some(row) = &mut row {
+                        row.cell_ends();
                     }
                 }
                 Event::Start(Tag::Link {
@@ -141,13 +207,13 @@ impl Map {
                         _ => dest_url.into_string(),
                     };
                     open.push((dest, range.start..range.start));
-                    if let Some((said, began)) = &mut row {
-                        *began = said.len();
+                    if let Some(row) = &mut row {
+                        row.link_begins();
                     }
                 }
                 Event::End(TagEnd::Link) => {
                     if let Some(link) = open.pop() {
-                        close(&mut map, &row, link);
+                        close(&mut map, &mut row, link);
                     }
                 }
                 Event::Start(Tag::Heading { level, .. }) => {
@@ -182,12 +248,12 @@ impl Map {
                         if tag.starts_with("a ") && !href.is_empty() {
                             let inside = from + end + 1;
                             open.push((href.into(), inside..inside));
-                            if let Some((said, began)) = &mut row {
-                                *began = said.len();
+                            if let Some(row) = &mut row {
+                                row.link_begins();
                             }
                         } else if tag == "/a" {
                             if let Some((href, shown)) = open.pop() {
-                                close(&mut map, &row, (href, shown.start..from));
+                                close(&mut map, &mut row, (href, shown.start..from));
                             }
                         }
                     }
@@ -234,8 +300,88 @@ impl Map {
         shown.map(|(b, _)| self.spot(b.start, b.end)).collect()
     }
 
+    /// The links on the row the keys are on, in the order they are read, and where each
+    /// shows when that is not where it is written.
+    pub fn shown(&self, at: &nvim::At) -> Vec<(Spot, Option<Shown>)> {
+        match at {
+            nvim::At::Drawn(drawn) => self.drawn(drawn).unwrap_or_default(),
+            nvim::At::Text(place) => {
+                let words = |spot| (spot, self.words(spot).map(Shown::Words));
+                self.on(*place).into_iter().map(words).collect()
+            }
+        }
+    }
+
+    /// The links on a drawn row of a table, or `None` when it cannot be told.
+    ///
+    /// The plugin sets each cell in lines of its own, so what a row says is the next stretch
+    /// of every cell of a table's row, and it is read off from the first one drawn. When a
+    /// row says something else, nothing on it is known to be a link: a wrong one could be
+    /// opened.
+    fn drawn(&self, at: &Drawn) -> Option<Vec<(Spot, Option<Shown>)>> {
+        let hidden = |(line, _): &&(usize, Vec<Cell>)| (at.first..=at.last).contains(line);
+        let mut tables = self.tables.iter().filter(hidden);
+        let (mut cells, mut read): (&[Cell], Vec<usize>) = (&[], Vec::new());
+        let mut links: Vec<(usize, Range<usize>)> = Vec::new();
+        for row in at.rows.get(..=at.nth)? {
+            links.clear();
+            if row.contains(['─', '━', '═']) {
+                continue;
+            }
+            if cells
+                .iter()
+                .zip(&read)
+                .all(|(c, read)| *read == c.says.len())
+            {
+                cells = &tables.next()?.1;
+                read = vec![0; cells.len()];
+            }
+            // What is before the first border and after the last is no cell.
+            let edges: Vec<usize> = row.match_indices('│').map(|(at, _)| at).collect();
+            if edges.len() != cells.len() + 1 {
+                return None;
+            }
+            for ((cell, read), edge) in cells.iter().zip(&mut read).zip(edges.windows(2)) {
+                let from = edge[0] + '│'.len_utf8();
+                for (i, c) in row[from..edge[1]].char_indices() {
+                    if !cell.says[*read..].starts_with(c) {
+                        // An icon, or the space round it, is the plugin's own.
+                        if c.is_alphanumeric() {
+                            return None;
+                        }
+                        continue;
+                    }
+                    let link = cell.links.iter().find(|(bytes, _)| bytes.contains(read));
+                    if let Some((_, link)) = link {
+                        let (on, end) = (from + i, from + i + c.len_utf8());
+                        match links.last_mut().filter(|(last, _)| last == link) {
+                            Some((_, bytes)) => bytes.end = end,
+                            None => links.push((*link, on..end)),
+                        }
+                    }
+                    *read += c.len_utf8();
+                }
+            }
+        }
+        let spot = |(from, shown): (usize, Range<usize>)| {
+            let (bytes, _) = self.written.iter().find(|(b, _)| b.start == from)?;
+            Some((self.spot(bytes.start, bytes.end), Some(Shown::Bytes(shown))))
+        };
+        Some(links.into_iter().filter_map(spot).collect())
+    }
+
+    /// The code block a row is in, as GitHub's copy button has it. Without the last line
+    /// break, which would run the command where it is pasted.
+    pub fn code(&self, at: &nvim::At) -> Option<&str> {
+        let nvim::At::Text(Place { line, .. }) = at else {
+            return None;
+        };
+        let at = self.blocks.iter().find(|(lines, _)| lines.contains(line));
+        at.map(|(_, says)| says.trim_end_matches('\n'))
+    }
+
     /// What the link at `spot` says, when it is in a table.
-    pub fn words(&self, spot: Spot) -> Option<Words> {
+    fn words(&self, spot: Spot) -> Option<Words> {
         let from = self.byte((spot.line, spot.from));
         let at = self.words.iter().find(|(b, _)| *b == from);
         at.map(|(_, words)| words.clone())
@@ -757,6 +903,69 @@ mod tests {
         assert_eq!(map.line_of("setup-2"), None);
     }
 
+    /// A wide table's rows are drawn where it has no lines. Each is the next stretch of the
+    /// cells, and a link that goes on in the next row is on both.
+    #[test]
+    fn a_link_on_a_drawn_row_is_found_by_reading_the_cells_along() {
+        let text = "| Key | Does |\n| - | - |\n\
+                    | `a` | see the [wiring of the board](b.md) first |\n\
+                    | `b` | [fuses](c.md), then [fuses](d.md) |\n";
+        let map = Map::of("sam-dev/lighthouse", "README.md", text);
+        let rows = [
+            "│  a  │ \u{f0c1} see the wiring │",
+            "│     │ of the board     │",
+            "│     │ first            │",
+            "├─────┼──────────────────┤",
+            "│  b  │ fuses, then      │",
+            "│     │ fuses            │",
+        ];
+        let on = |rows: &[&str], nth: usize| {
+            let at = nvim::At::Drawn(Drawn {
+                first: 3,
+                last: 4,
+                row: 0,
+                rows: rows.iter().map(|row| row.to_string()).collect(),
+                nth,
+            });
+            let links = map.shown(&at).into_iter().map(|(spot, shown)| {
+                let Some(Shown::Bytes(bytes)) = shown else {
+                    panic!("not where it is on the row");
+                };
+                let Some(Goes::Doc { path, .. }) = map.goes(spot) else {
+                    panic!("goes nowhere");
+                };
+                (path.clone(), rows[nth][bytes].to_string())
+            });
+            links.collect::<Vec<_>>()
+        };
+        let link = |path: &str, says: &str| vec![(path.to_string(), says.to_string())];
+        assert_eq!(on(&rows, 0), link("b.md", "wiring"));
+        assert_eq!(on(&rows, 1), link("b.md", "of the board"));
+        assert_eq!(on(&rows, 2), []);
+        assert_eq!(on(&rows, 4), link("c.md", "fuses"));
+        assert_eq!(on(&rows, 5), link("d.md", "fuses"));
+        // Not what the table says, as when a link is drawn as its source.
+        assert_eq!(on(&["│ a │ see other wiring │"], 0), []);
+    }
+
+    /// `yy` copies what GitHub's button does, from any row of the block.
+    #[test]
+    fn a_code_block_is_copied_whole() {
+        let text = "a\n\n```bash\nmake\n\nmake install\n```\n\n- b\n\n  ```\n  c\n  ```\n\nd\n";
+        let map = Map::of("sam-dev/lighthouse", "README.md", text);
+        let on = |line| {
+            let (from, to) = (0, 0);
+            map.code(&nvim::At::Text(Place { line, from, to }))
+        };
+        for line in 3..=7 {
+            assert_eq!(on(line), Some("make\n\nmake install"), "line {line}");
+        }
+        assert_eq!(on(12), Some("c"), "not the list's own spaces");
+        for line in [1, 2, 8, 9, 14, 15] {
+            assert_eq!(on(line), None, "line {line}");
+        }
+    }
+
     /// A table's links are known by what they say, since where they are written is not
     /// where they show, and by how often the row says the same before.
     #[test]
@@ -776,6 +985,7 @@ mod tests {
             Some(Words { text, before })
         };
         assert_eq!(words(5), [said("wiring b", 0), said("fuses", 0)]);
+        assert_eq!(map.tables.len(), 2, "the head is a row too");
         let twice = "| A |\n| - |\n| wiring [wiring](b.md) |\n";
         let map = Map::of("sam-dev/lighthouse", "README.md", twice);
         let (line, from, to) = (3, 0, 24);

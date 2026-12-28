@@ -32,17 +32,18 @@
 //!
 //! It is a stranger's text, opened read-only with modelines off. No key is
 //! ever sent. What the pane's keys can do is a fixed list of commands: six ways to move the
-//! cursor (`MOVE`), "put it here" (`SHOW`), "mark this" (`MARK`) and four things done to a
+//! cursor (`MOVE`), "put it here" (`TO_LINE`), "mark this" (`MARK`) and four things done to a
 //! picture or a wide block (`Act`). They take numbers and no text, so nothing typed at the
 //! pane can reach Neovim's command line or change the file.
 //!
 //! ## The row the keys are on
 //!
-//! It is the row Neovim has its cursor on, shaded once the pane has taken a key, and no
-//! cursor is drawn: this is text to read. Every command that moves it answers which bytes
-//! of which line are on the row now, and that is all this reads back: which links are
-//! there, and where they lead, is worked out from the text this program has (`doc::Map`),
-//! never asked of Neovim.
+//! It is a row of the screen, shaded once the pane has taken a key, and no cursor is drawn:
+//! this is text to read. On a line it is the row Neovim's cursor is on. On a table too wide
+//! for the window it is one the plugin drew where no line is, and `row.lua` keeps count.
+//! Every command that moves it answers which bytes of which line are on the row now, or
+//! what the drawn rows say. Which links are there, and where they lead, is worked out from
+//! the text this program has (`doc::Map`), never asked of Neovim.
 //!
 //! Neovim shades the row and marks the link on it, and what the plugin draws over the text
 //! hides both. So on a table and on wide code `Screen` does it again, over what was drawn.
@@ -167,44 +168,14 @@ else
 end
 "#;
 
-/// Which row the cursor is on, for the end of a command that may have moved it: its line,
-/// from 1, and the bytes of that line the row starts with and ends on.
-const WHERE: &str = r#"
-local view = vim.fn.winsaveview()
-vim.cmd 'normal! g0'
-local from = vim.api.nvim_win_get_cursor(0)[2]
-vim.cmd 'normal! g$'
-local at = vim.api.nvim_win_get_cursor(0)
-vim.fn.winrestview(view)
-return { at[1], from, at[2] }
-"#;
-
-/// Move the cursor, and answer which row it is on.
+/// Move the row the keys are on, or put a line at the top as a heading goes there in a
+/// browser, and answer which row it is now. Both arguments are numbers: the file says which.
 ///
-/// Which motion is a number and so is how many: 1 and 2 are a row of the screen down and
-/// up, 3 and 4 half a page, 5 the first line and 6 the last. Any other moves nothing, which
-/// is how the row is asked for. A row of the screen and not a line of the file: a
-/// paragraph is often one line, and the links in it could not be reached.
-const MOVE: &str = r#"
-local which, times = ...
-local keys = ({ 'gj', 'gk', '\4', '\21', 'gg', 'G' })[which]
-if keys then
-  if which <= 2 then keys = math.max(1, times) .. keys end
-  pcall(vim.cmd.normal, { keys, bang = true })
-end
-"#;
-
-/// Put a line at the top, as a heading goes to it in a browser, and answer the row.
-const SHOW: &str = r#"
-local line = ...
--- A picture on the whole pane is a window over the document.
-if vim.api.nvim_win_get_config(0).relative ~= '' then
-  require('scaled_markdown.core.image.picture_fullscreen').close()
-  vim.o.cmdheight = 0
-end
-vim.api.nvim_win_set_cursor(0, { math.min(line, vim.api.nvim_buf_line_count(0)), 0 })
-vim.cmd 'normal! zt'
-"#;
+/// A row of the screen and not a line of the file: a paragraph is often one line, and the
+/// links in it could not be reached; and a wide table is drawn where it has no lines at all.
+const MOVE: &str = include_str!("row.lua");
+/// What `MOVE` is told to put a line at the top.
+const TO_LINE: u64 = 7;
 
 /// Shade the row the cursor is on, or with 0 none. Answers the colors a shaded row and a
 /// marked link have, -1 for none, since what the plugin draws over the text hides both and
@@ -218,7 +189,9 @@ local on = ...
 -- into its brackets and back.
 vim.wo.concealcursor = 'nvic'
 vim.wo.cursorlineopt = 'screenline'
-vim.wo.cursorline = on == 1
+-- A drawn row is no line, so Neovim cannot shade it (row.lua).
+github_tui_lit = on == 1
+vim.wo.cursorline = github_tui_lit and not github_tui_row
 -- A theme can give a window colors of its own, and 'cursorline' is drawn in those.
 local function behind(group, space)
   return vim.api.nvim_get_hl(space, { name = group, link = false }).bg
@@ -391,6 +364,35 @@ pub struct Place {
     pub to: usize,
 }
 
+/// A row of the screen the plugin drew in the place of lines it hides, as it does with the
+/// rows of a table that are too wide for the window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Drawn {
+    /// The lines hidden there, from the first to the last of them, from 1.
+    pub first: usize,
+    pub last: usize,
+    /// Its row of the window, from 0.
+    pub row: usize,
+    /// What each of the rows drawn there says, and which of them this is, from 0.
+    pub rows: Vec<String>,
+    pub nth: usize,
+}
+
+/// The row the keys are on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum At {
+    Text(Place),
+    Drawn(Drawn),
+}
+
+/// Where on the shaded row the marked link is, when Neovim's own mark is hidden there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Shown {
+    Words(Words),
+    /// These bytes of what the row says.
+    Bytes(Range<usize>),
+}
+
 /// The command line that opens `file` in Neovim, for a pane or a terminal.
 fn argv(which: Setup, file: &Path) -> Option<Vec<String>> {
     let mut argv: Vec<String> = match which {
@@ -530,16 +532,16 @@ impl Reader {
     /// before that the plugin has yet to say how tall each line is.
     pub fn show(&mut self, line: usize) {
         if let Some(nvim) = &mut self.nvim {
-            let id = nvim.lua(SHOW, vec![line.into()]);
+            let id = nvim.lua(MOVE, vec![TO_LINE.into(), line.into()]);
             nvim.placing.push(id);
         }
     }
 
-    /// Mark `spot` as the link `enter` opens, or nothing. `words` is what to look for where
-    /// the link is in a table.
-    pub fn mark(&mut self, spot: Option<Spot>, words: Option<Words>) {
+    /// Mark `spot` as the link `enter` opens, or nothing. `shown` is where it shows when the
+    /// link is in a table.
+    pub fn mark(&mut self, spot: Option<Spot>, shown: Option<Shown>) {
         if let Some(nvim) = &mut self.nvim {
-            nvim.screen.words = words;
+            nvim.screen.shown = shown;
             nvim.screen.settle();
             let at = spot.map_or([0; 4], |s| [s.line, s.from, s.to_line, s.to]);
             nvim.lua(MARK, at.map(Value::from).to_vec());
@@ -558,8 +560,8 @@ impl Reader {
     }
 
     /// The row the keys are on. `None` until a command that moves it has answered.
-    pub fn place(&self) -> Option<Place> {
-        self.nvim.as_ref().and_then(|n| n.at)
+    pub fn place(&self) -> Option<&At> {
+        self.nvim.as_ref().and_then(|n| n.at.as_ref())
     }
 
     /// Whether the row is on its way somewhere, and `place` about to change.
@@ -662,7 +664,7 @@ struct Nvim {
     /// The other calls that will answer where the cursor is.
     placing: Vec<u64>,
     /// The row it is on.
-    at: Option<Place>,
+    at: Option<At>,
     /// Whether that row is shaded: from the first key the pane takes.
     shaded: bool,
     /// The call that will answer the colors of it.
@@ -755,11 +757,6 @@ impl Nvim {
     /// Run one of this file's own scripts. The only way anything is run in Neovim, and it
     /// takes no text that was not written here.
     fn lua(&mut self, script: &'static str, args: Vec<Value>) -> u64 {
-        // The two that move the cursor end by saying where it is.
-        let script = match script {
-            MOVE | SHOW => format!("{script}{WHERE}"),
-            other => other.to_string(),
-        };
         self.call("nvim_exec_lua", vec![script.into(), Value::Array(args)])
     }
 
@@ -819,6 +816,13 @@ impl Nvim {
         if self.stale && self.asking.is_none() && matches!(self.state, State::Ready(_)) {
             self.stale = false;
             self.asking = Some(self.act(0));
+            // Neovim says where its cursor is whenever something moves it. A drawn row has
+            // none, and a picture that arrives above it moves it as much.
+            let drawn = self.shaded && matches!(self.at, Some(At::Drawn(_)));
+            if drawn && self.moving.is_none() && self.placing.is_empty() {
+                let id = self.lua(MOVE, vec![0.into(), 0.into()]);
+                self.placing.push(id);
+            }
         }
     }
 
@@ -836,7 +840,14 @@ impl Nvim {
                     self.moving = None;
                 }
                 self.placing.retain(|p| Some(*p) != id);
-                self.at = placed(m.get(3)).or(self.at);
+                if let Some(at) = placed(m.get(3)) {
+                    self.screen.drawn = match &at {
+                        At::Drawn(drawn) => Some(drawn.row),
+                        At::Text(_) => None,
+                    };
+                    self.at = Some(at);
+                    self.screen.settle();
+                }
             }
             Some(1) if id == self.asking => {
                 self.asking = None;
@@ -953,13 +964,24 @@ impl Canvas for Nvim {
     }
 }
 
-/// The row the cursor is on, from the answer of a command that says. `None` for an answer
-/// without one, as an error is: it is then on the row it was.
-fn placed(answer: Option<&Value>) -> Option<Place> {
+/// The row the keys are on, from the answer of `MOVE`. `None` for an answer without one, as
+/// an error is: it is then the row it was.
+fn placed(answer: Option<&Value>) -> Option<At> {
     let at = answer?.as_array()?;
     let n = |i: usize| at.get(i).and_then(Value::as_u64).map(|n| n as usize);
     let (line, from, to) = (n(0).filter(|line| *line > 0)?, n(1)?, n(2)?);
-    Some(Place { line, from, to })
+    let Some(rows) = at.get(4).and_then(Value::as_array) else {
+        return Some(At::Text(Place { line, from, to }));
+    };
+    let says = |row: &Value| row.as_str().unwrap_or_default().to_string();
+    let nth = n(3)?.checked_sub(1).filter(|nth| *nth < rows.len())?;
+    Some(At::Drawn(Drawn {
+        first: line,
+        last: from,
+        row: to,
+        rows: rows.iter().map(says).collect(),
+        nth,
+    }))
 }
 
 /// Whether a batch of events changes what is on the screen. Not every one does, and asking
@@ -1059,7 +1081,9 @@ struct Screen {
     /// table and wide code. There both are drawn here.
     colors: Option<(i64, i64)>,
     /// The marked link, when it is in a table.
-    words: Option<Words>,
+    shown: Option<Shown>,
+    /// The row the keys are on when it is a drawn one, and Neovim's cursor is elsewhere.
+    drawn: Option<usize>,
     /// Whether a picture has the whole pane, and the row is under it.
     full: bool,
     /// The row that is lit now, and the cells of it that are the marked link.
@@ -1086,7 +1110,8 @@ impl Screen {
             window: None,
             cursor: 0,
             colors: None,
-            words: None,
+            shown: None,
+            drawn: None,
             full: false,
             lit: None,
         };
@@ -1209,11 +1234,12 @@ impl Screen {
         }
     }
 
-    /// Light the row the cursor is on now, and put out the one it was on. Not the cells
+    /// Light the row the keys are on now, and put out the one they were on. Not the cells
     /// under a picture: text there would take the picture off the screen.
     fn light(&mut self) {
-        let on = self.colors.is_some() && !self.full && self.cursor < self.rows;
-        let now = on.then(|| (self.cursor, self.found(self.cursor)));
+        let row = self.drawn.unwrap_or(self.cursor);
+        let on = self.colors.is_some() && !self.full && row < self.rows;
+        let now = on.then(|| (row, self.found(row)));
         if now == self.lit {
             return;
         }
@@ -1234,16 +1260,21 @@ impl Screen {
         }
     }
 
-    /// The cells of `row` that say the marked link's words, or none.
+    /// The cells of `row` that are the marked link, or none.
     fn found(&self, row: usize) -> Range<usize> {
-        let Some(words) = self.words.as_ref().filter(|w| !w.text.is_empty()) else {
-            return 0..0;
-        };
         let cells = &self.cells[row * self.cols..][..self.document()];
-        let said: String = cells.iter().map(|c| &*c.text).collect();
-        let Some((from, _)) = said.match_indices(&words.text).nth(words.before) else {
-            return 0..0;
+        let bytes = match &self.shown {
+            None => 0..0,
+            Some(Shown::Bytes(bytes)) => bytes.clone(),
+            Some(Shown::Words(words)) => {
+                let said: String = cells.iter().map(|c| &*c.text).collect();
+                let at = said.match_indices(&words.text).nth(words.before);
+                at.map_or(0..0, |(from, _)| from..from + words.text.len())
+            }
         };
+        if bytes.is_empty() {
+            return 0..0;
+        }
         // The cell that byte is in, as the cells before it are long.
         let cell = |byte: usize| {
             let mut end = 0;
@@ -1253,7 +1284,7 @@ impl Screen {
             });
             ends.take_while(|end| *end <= byte).count()
         };
-        cell(from)..cell(from + words.text.len() - 1) + 1
+        cell(bytes.start)..cell(bytes.end - 1) + 1
     }
 
     /// Turn the cells that changed into text to draw. It goes over whatever
@@ -1797,7 +1828,20 @@ mod tests {
     fn where_the_cursor_is_comes_back_with_the_move() {
         let there = Value::Array(vec![12.into(), 90.into(), 171.into()]);
         let (line, from, to) = (12, 90, 171);
-        assert_eq!(placed(Some(&there)), Some(Place { line, from, to }));
+        let text = At::Text(Place { line, from, to });
+        assert_eq!(placed(Some(&there)), Some(text));
+        let rows = Value::Array(vec!["one".into(), "two".into()]);
+        let drawn = |nth: u64| {
+            let mut at = [27, 35, 4, nth].map(Value::from).to_vec();
+            at.push(rows.clone());
+            Value::Array(at)
+        };
+        let Some(At::Drawn(at)) = placed(Some(&drawn(2))) else {
+            panic!("no drawn row");
+        };
+        assert_eq!((at.first, at.last, at.row, at.nth), (27, 35, 4, 1));
+        assert_eq!(at.rows, ["one", "two"]);
+        assert_eq!(placed(Some(&drawn(3))), None);
         for none in [
             Value::Nil,
             Value::Array(vec![]),
@@ -1807,17 +1851,15 @@ mod tests {
             assert_eq!(placed(Some(&none)), None);
         }
         assert_eq!(placed(None), None);
-        // Half a page is ctrl-d and ctrl-u, by their numbers: no key is spelled to Neovim.
-        assert!(MOVE.contains("'gj', 'gk', '\\4', '\\21', 'gg', 'G'"));
     }
 
     /// The row the keys are on, with what is drawn over the text on it as the plugin does:
     /// in cells that have no color of their own behind them.
-    fn lit(text: &str, words: Option<Words>) -> Screen {
+    fn lit(text: &str, shown: Option<Shown>) -> Screen {
         let mut s = screen();
         line(&mut s, 1, 0, text);
         s.colors = Some((0x11_22_33, 0x44_55_66));
-        s.words = words;
+        s.shown = shown;
         s.redraw(&event(
             "grid_cursor_goto",
             [1, 1, 0].map(Value::from).to_vec(),
@@ -1855,8 +1897,13 @@ mod tests {
         let paints = next(&mut s, 0);
         assert_eq!(raw(&paints, 1), ["\x1b[0mabcdefghij\x1b[0m"]);
         assert!(raw(&paints, 0)[0].starts_with(ROW));
+        // A drawn row is shaded wherever Neovim has its cursor meanwhile.
+        s.drawn = Some(1);
+        let paints = next(&mut s, 2);
+        assert_eq!(raw(&paints, 1), [format!("{ROW}abcdefghij\x1b[0m")]);
+        assert!(raw(&paints, 2).is_empty());
         s.full = true;
-        assert!(raw(&next(&mut s, 0), 0)[0].starts_with("\x1b[0m"));
+        assert!(raw(&next(&mut s, 0), 1)[0].starts_with("\x1b[0m"));
     }
 
     /// The marked link of a table is found by what it says, and the same words before it
@@ -1865,7 +1912,7 @@ mod tests {
     fn a_link_in_a_table_is_marked_by_its_words() {
         let words = |text: &str, before| {
             let text = text.into();
-            Some(Words { text, before })
+            Some(Shown::Words(Words { text, before }))
         };
         let drawn = |s: &mut Screen| raw(&s.paint(false), 1).concat();
         let mut s = lit("ab cd ab x", words("ab", 1));
@@ -1876,6 +1923,9 @@ mod tests {
         assert_eq!(drawn(&mut s), format!("{ROW}ab cd ab x\x1b[0m"));
         let mut s = lit("é cd ef xy", words("cd", 0));
         let want = format!("{ROW}é {LINK}cd{ROW} ef xy\x1b[0m");
+        assert_eq!(drawn(&mut s), want);
+        // On a drawn row it is known where: the é is two bytes.
+        let mut s = lit("é cd ef xy", Some(Shown::Bytes(3..5)));
         assert_eq!(drawn(&mut s), want);
     }
 

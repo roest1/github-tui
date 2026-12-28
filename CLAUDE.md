@@ -13,7 +13,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   description and topics, editable; license; the counts once; languages as
   linguist's bar; contributors, with the avatar in the pane), `markdown` (a README
   as pane lines), `nvim` (a README as Neovim draws it, with `nvim.lua`, the settings of
-  the one that is ours), `branches` (the full-width branch table), `prs` (pull
+  the one that is ours, and `row.lua`, which row the keys are on), `branches` (the full-width branch table), `prs` (pull
   requests: filters in a sidebar, the list beside it), `filters` (what a filtered list has
   whatever it lists: the sidebar's dropdowns, the ticks, the row that counts them, and the
   loop a bulk action runs; the screen says which controls there are and which one asks
@@ -161,7 +161,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   settings changed, never a plugin added to them.
 
   *No key reaches it.* What the pane's keys do is a fixed list of scripts that take numbers:
-  six ways to move the row (`nvim::MOVE`), "put it here" (`nvim::SHOW`), "shade it"
+  six ways to move the row (`nvim::MOVE`), "put it here" (`nvim::TO_LINE`), "shade it"
   (`nvim::SHADE`), "mark this" (`nvim::MARK`), and `nvim::Act`, which is `p` play or pause,
   `f` a picture on the whole pane and back, `zh` and `zl` sideways. A README is a stranger's:
   `-R`, modelines off, and nothing typed at the pane can get to a command line. Forwarding the plugin's own keys
@@ -218,6 +218,14 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   line, and a link in its third row could not be reached. `cursorlineopt=screenline` is the
   same for the shade, or all of the paragraph lights up.
 
+  *The row is ours, not the cursor's* (`row.lua`). A table row too wide for the window is a
+  hidden line, and what shows is drawn over the next line that is not hidden. `gj` stopped on
+  each hidden line with nothing moving, then jumped past the whole table (measured on a
+  README with nine such rows: about 20 dead presses, then 27 rows at once). So on a drawn row
+  the script keeps count and `Screen` does the shading. It also scrolls by itself, a row at a
+  time: Neovim scrolls to a cursor past drawn rows by too much. scaled_markdown.nvim#41 fixed
+  `CTRL-E` and the wheel there, and no key of the cursor's.
+
   *A key waits for the row it is about* (`Reader::arrived`). Neovim answers a move a moment
   later, and `jl` typed fast went along the links of the row before. If the answer is late,
   the key does nothing rather than open a link nobody saw marked.
@@ -225,8 +233,10 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   *Neovim shades and marks, and `Screen` does both again where the plugin draws over the
   text*: a table and wide code hid them. Where a link in a table is written says nothing
   about where it shows, so it is found on the row by its words, and by how often the row
-  says them before it (`nvim::Words`). A cell the plugin wrapped may have its link on another
-  row: then nothing is marked, and the line over the document still says where `enter` goes.
+  says them before it (`nvim::Words`). On a drawn row the cells are read along from the first
+  row drawn there (`Map::drawn`), and one that says something else has no links: a guess could
+  open the wrong one. The plugin `src/nvim.lua` pins draws a table's links as their source, so
+  there a wide table has none.
   The color of the shade is asked of the window, since a theme can give one its own.
 
   *The mark takes no cell.* Brackets round a link can wrap the paragraph another way, under
@@ -243,8 +253,13 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   the crawl opens itself (`LINKED` in `crawl.rs`), or the document GitHub will not hand
   over would be drawn by no test and its request held to no schema.
 
-  *Only numbers go either way.* A move is a number and a count, and its answer is the line
-  the row is on and the bytes of it that show. Which links are there is read from the text
+  *`yy` copies the code block the row is in*, as GitHub's button does, and with no line break
+  at the end, which would run it where it is pasted. It is two `y`s to this pane and no
+  prefix in tui-core, where one `y` answers a confirm.
+
+  *Only numbers go to Neovim.* A move is a number and a count. Its answer is the line the row
+  is on and the bytes of it that show, or what the drawn rows say, which is only held against
+  the text. Which links are there is read from the text
   this program has (`doc::Map::on`), so Neovim is never asked what a link says or where it
   leads.
 

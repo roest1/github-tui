@@ -26,7 +26,7 @@ use tui_core::{nav::Action, Canvas, Flow, Tick};
 
 use crate::doc::{Doc, Goes, Map};
 use crate::gh::{Fetcher, Got, Maybe, Req};
-use crate::nvim::{Act, Offers, Place, Reader, Spot};
+use crate::nvim::{Act, At, Offers, Reader, Shown, Spot};
 use crate::paint::{DIM, GRY, OFF, RED};
 
 /// The widest the README is set. A longer line is hard to read, and it is
@@ -152,10 +152,13 @@ pub struct ReadmePane {
     /// What the document links to, and where.
     pub(crate) map: Map,
     /// The row the keys were on when its links were last looked for.
-    place: Option<Place>,
-    /// The links on that row, and which of them is marked: `enter` opens it.
-    links: Vec<Spot>,
+    place: Option<At>,
+    /// The links on that row, where each shows when that is not where it is written, and
+    /// which of them is marked: `enter` opens it.
+    links: Vec<(Spot, Option<Shown>)>,
     nth: usize,
+    /// Whether the last key was a `y`: another copies the code block.
+    yanking: bool,
     /// What the line over the document says about the last key.
     said: String,
 }
@@ -189,6 +192,7 @@ impl ReadmePane {
             place: None,
             links: Vec::new(),
             nth: 0,
+            yanking: false,
             said: String::new(),
         }
     }
@@ -244,7 +248,11 @@ impl ReadmePane {
         }
         self.said.clear();
         reader.shade(true);
-        if !matches!(action, Action::Open | Action::Close | Action::Activate) {
+        if !matches!(
+            action,
+            Action::Open | Action::Close | Action::Activate | Action::Key('y')
+        ) {
+            self.yanking = false;
             return None;
         }
         // Typed right after a `j`, this is about the row that goes to. Not acting on it at
@@ -253,6 +261,7 @@ impl ReadmePane {
             return Some(Flow::Dirty);
         }
         self.look();
+        let yanked = std::mem::take(&mut self.yanking);
         let reader = self.reader.as_mut()?;
         match action {
             Action::Open | Action::Close => {
@@ -265,17 +274,35 @@ impl ReadmePane {
                 };
                 if nth != self.nth {
                     self.nth = nth;
-                    let link = self.links.get(nth).copied();
-                    reader.mark(link, link.and_then(|l| self.map.words(l)));
+                    let (spot, shown) = self.links.get(nth).cloned().unzip();
+                    reader.mark(spot, shown.flatten());
                 }
                 Some(Flow::Dirty)
             }
             Action::Activate => {
-                let goes = self.map.goes(*self.links.get(self.nth)?)?;
+                let goes = self.map.goes(self.links.get(self.nth)?.0)?;
                 Some(self.follow(goes.clone()))
+            }
+            Action::Key('y') => {
+                self.yanking = !yanked;
+                if yanked {
+                    self.said = match self.code() {
+                        Some(code) => {
+                            crate::to_clipboard(code);
+                            "copied the code block".into()
+                        }
+                        None => "no code block on this row".into(),
+                    };
+                }
+                Some(Flow::Dirty)
             }
             _ => None,
         }
+    }
+
+    /// The code block the row is in.
+    fn code(&self) -> Option<&str> {
+        self.place.as_ref().and_then(|at| self.map.code(at))
     }
 
     /// Go where a link does: another document of the repository in a screen of
@@ -383,10 +410,10 @@ impl ReadmePane {
         if self.on_canvas {
             self.offered = self.reader.as_ref().map(Reader::offers).unwrap_or_default();
             let marked = self.links.get(self.nth).filter(|_| self.place.is_some());
-            let goes = marked.and_then(|spot| self.map.goes(*spot));
+            let goes = marked.and_then(|(spot, _)| self.map.goes(*spot));
             let goes = goes.map(|goes| (goes, self.nth + 1, self.links.len()));
             let said = match self.said.is_empty() {
-                true => hint(self.offered, goes),
+                true => hint(self.offered, goes, self.code().is_some()),
                 false => format!("  {}", crate::logs::plain(&self.said)),
             };
             lines[head].push_str(&said);
@@ -470,18 +497,25 @@ impl ReadmePane {
             return false;
         };
         let place = reader.place().filter(|_| reader.shaded());
-        if place == self.place {
+        if place == self.place.as_ref() {
             return false;
         }
-        self.place = place;
-        let links = place.map(|at| self.map.on(at)).unwrap_or_default();
-        let had = std::mem::replace(&mut self.links, links);
-        self.nth = 0;
+        let place = place.cloned();
+        let links = place.as_ref().map(|at| self.map.shown(at));
+        let had = std::mem::replace(&mut self.links, links.unwrap_or_default());
+        let coded = self.code().is_some();
+        // A row just come to has no `y` pressed on it yet.
+        (self.place, self.nth, self.yanking) = (place, 0, false);
+        // What was said is about the row before, and `yy copy` about this one.
+        let said = !std::mem::take(&mut self.said).is_empty();
+        let changed = said || coded != self.code().is_some();
         if had.is_empty() && self.links.is_empty() {
-            return false;
+            return changed;
         }
-        let first = self.links.first().copied();
-        reader.mark(first, first.and_then(|l| self.map.words(l)));
+        let (spot, shown) = self.links.first().cloned().unzip();
+        if let Some(reader) = &mut self.reader {
+            reader.mark(spot, shown.flatten());
+        }
         true
     }
 
@@ -541,7 +575,7 @@ fn beside(nth: usize, of: usize, on: bool) -> Option<usize> {
 ///
 /// Where a link goes is said before it is gone to, and whole: it is a stranger's, and
 /// `enter` on one that leaves github.com opens a browser.
-fn hint(offers: Offers, link: Option<(&Goes, usize, usize)>) -> String {
+fn hint(offers: Offers, link: Option<(&Goes, usize, usize)>, code: bool) -> String {
     let (full, sideways) = if offers.full() {
         ("back", "other pictures")
     } else {
@@ -567,12 +601,15 @@ fn hint(offers: Offers, link: Option<(&Goes, usize, usize)>) -> String {
     .into_iter()
     .filter(|(act, ..)| offers.has(*act))
     .map(|(_, key, does)| format!("  {key} {DIM}{does}{OFF}"));
-    enter.into_iter().chain(links).chain(acts).collect()
+    let copy = (code && !offers.full()).then(|| format!("  yy {DIM}copy{OFF}"));
+    let row = enter.into_iter().chain(links).chain(copy);
+    row.chain(acts).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nvim::Place;
 
     /// Text has no picture to act on, so the keys are left for whoever else has a use.
     #[test]
@@ -588,7 +625,7 @@ mod tests {
         ] {
             assert_eq!(pane.act(action), None);
         }
-        assert_eq!(hint(Offers::default(), None), "");
+        assert_eq!(hint(Offers::default(), None, false), "");
         // And so are the links': `enter` widens the pane and `h` leaves it, as in any.
         for action in [Action::Activate, Action::Open, Action::Close] {
             assert!(pane.on_pane(action).is_none());
@@ -611,7 +648,8 @@ mod tests {
             pane
         };
         let goes = |pane: &ReadmePane| {
-            let link = pane.links.get(pane.nth).and_then(|l| pane.map.goes(*l));
+            let link = pane.links.get(pane.nth);
+            let link = link.and_then(|(spot, _)| pane.map.goes(*spot));
             link.cloned()
         };
         let to = |path: &str| {
@@ -642,6 +680,37 @@ mod tests {
         assert_eq!(goes(&stuck), None);
     }
 
+    /// Two `y`s on a row of a code block copy it, and the pane says so until the next key.
+    #[test]
+    fn yy_copies_the_code_block_the_row_is_in() {
+        let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
+        let mut pane = ReadmePane::new("sam-dev/lighthouse", None, fetch);
+        pane.map = Map::of("sam-dev/lighthouse", "README.md", "a\n\n```\nb\n```\n");
+        let row = |line| Place {
+            line,
+            from: 0,
+            to: 0,
+        };
+        let rows = vec![row(1), row(4)];
+        pane.reader = Some(crate::nvim::stand_in(rows, std::time::Duration::ZERO));
+        pane.on_canvas = true;
+        let y = |pane: &mut ReadmePane| {
+            assert!(matches!(pane.on_pane(Action::Key('y')), Some(Flow::Dirty)));
+            pane.said.clone()
+        };
+        assert_eq!(y(&mut pane), "");
+        assert_eq!(y(&mut pane), "no code block on this row");
+        assert_eq!(y(&mut pane), "", "a third is a first");
+        let reader = pane.reader.as_mut().and_then(Reader::canvas);
+        reader.expect("a canvas").scroll(Action::Down);
+        assert_eq!(y(&mut pane), "", "on another row it is a first too");
+        assert_eq!(y(&mut pane), "copied the code block");
+        assert_eq!(
+            hint(Offers::default(), None, true),
+            format!("  yy {DIM}copy{OFF}")
+        );
+    }
+
     /// `h` leaves from the first link and from a row without any, and `l` never does.
     #[test]
     fn h_and_l_go_along_the_links_of_a_row() {
@@ -658,7 +727,7 @@ mod tests {
     #[test]
     fn the_line_over_the_document_says_where_enter_goes() {
         let said = |goes: Goes, nth, of| {
-            crate::paint::unstyled(&hint(Offers::default(), Some((&goes, nth, of))))
+            crate::paint::unstyled(&hint(Offers::default(), Some((&goes, nth, of)), false))
         };
         let doc = Goes::Doc {
             path: "docs/wiring.md".into(),
