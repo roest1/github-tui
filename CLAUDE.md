@@ -20,7 +20,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   GitHub again), `secrets`, `envs`
   (environments, and the reviewer picker), `rules` (the rulesets that apply to a
   branch, read-only), `menu` (a row's actions — the design's three-dots), `merge` (merging
-  one pull request), `pull` (one pull request as GitHub has it: the read both that
+  one pull request), `start` (starting a workflow by hand: the list of them, and a form
+  made from the file's inputs), `pull` (one pull request as GitHub has it: the read both that
   screen and the pull request's menu draw), `pr_form` (writing or editing one), `drafts` (what was typed and not sent yet),
   `lost` (a command that failed after its screen was closed), `viewer` (a diff or a log,
   full width), `delta` (a diff in two columns), `charts` (About's donut and sparklines),
@@ -140,6 +141,24 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   GitHub may answer JPEG. Avatars come through `gh api`, which sends the token to the API
   host only, and `about` asks `avatars.githubusercontent.com` and nothing
   else, because the URL arrives in a response.
+
+- **A workflow's form is read from its file, at the branch it would run on** (`start`).
+  GitHub has no request for the inputs. That file is the version that runs, and it is read
+  only when the workflow is opened, so the list cannot say which can be started: that would
+  be a request for each row. What has to stay true:
+
+  *Every value on show is in the command, defaults too*, so the `y` is for exactly what runs,
+  though a default changes in the file meanwhile. An emptied input shows its default again,
+  because GitHub uses the default for one sent empty.
+
+  *Inputs go as `-f`, never `-F`*, which takes a value beginning with `@` as a file to read
+  and sends what it holds.
+
+  *A number is checked here*, because GitHub starts a run with any text in one. The rest it
+  refuses itself, and its words are shown.
+
+  *The menu's row is `Act::open_later`.* `Act::open` builds the screen ahead, and every
+  branch menu would ask for the workflows.
 
 - **A repository opens with the keys on its tab strip.** Somebody opens one for any of its
   tabs, and from a row of About each of the others was a `k` away first. `Host` answers

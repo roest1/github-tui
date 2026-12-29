@@ -68,6 +68,13 @@ struct ApiBranch {
 #[derive(Debug, Clone, Deserialize)]
 struct RepoInfo {
     default_branch: Option<String>,
+    permissions: Option<Permissions>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Permissions {
+    #[serde(default)]
+    push: bool,
 }
 
 /// Which repository a ref lives in. The id, because it is the one thing about
@@ -341,6 +348,8 @@ pub struct Branches {
     /// The pull request list came back a full page long, so there may be more.
     prs_cut: bool,
     checks: HashMap<String, Verdict>,
+    /// GitHub said that whoever is signed in may not push here.
+    read_only: bool,
     epoch_seen: u64,
     unknown: Unknown,
     status: String,
@@ -402,6 +411,7 @@ impl Branches {
             prs: HashMap::new(),
             prs_cut: false,
             checks: HashMap::new(),
+            read_only: false,
             epoch_seen: 0,
             unknown: Unknown::default(),
             status: String::new(),
@@ -595,6 +605,7 @@ impl Branches {
                 if self.local.default.is_none() {
                     self.local.default = info.default_branch;
                 }
+                self.read_only = info.permissions.is_some_and(|p| !p.push);
                 self.unknown.default = None;
             }
             Ok(None) => {}
@@ -1110,6 +1121,26 @@ impl Branches {
                 .note(&["Needs admin on the repo; gh says so if you have not."]),
             );
         }
+        // GitHub starts one only for somebody who may push. Not known is offered: gh
+        // says so if it is refused.
+        if !self.read_only {
+            items.push(Item::new(
+                "Start a workflow\u{2026}",
+                "gh workflow run",
+                Act::open_later({
+                    let (repo, name) = (repo.clone(), name.clone());
+                    let (fetch, writes) = (Arc::clone(&self.fetch), self.writes.clone());
+                    move || {
+                        Box::new(crate::start::Workflows::open(
+                            &repo,
+                            &name,
+                            Arc::clone(&fetch),
+                            writes.clone(),
+                        ))
+                    }
+                }),
+            ));
+        }
         items.push(Item::new(
             "Open in browser",
             format!("github.com/{repo}/tree/{name}"),
@@ -1472,6 +1503,7 @@ mod tests {
             prs: HashMap::new(),
             prs_cut: false,
             checks: HashMap::new(),
+            read_only: false,
             epoch_seen: 0,
             unknown: Unknown::default(),
             status: String::new(),
@@ -2341,5 +2373,38 @@ mod tests {
         assert!(b.footer().contains("git fetch failed"), "{}", b.footer());
         b.focus(0);
         assert!(!b.footer().contains("git fetch failed"));
+    }
+
+    /// The list of workflows is asked for by the screen, and the screen is built
+    /// when its row is chosen: every branch menu would ask for it otherwise.
+    #[test]
+    fn a_branch_menu_asks_for_no_workflows_until_the_row_is_chosen() {
+        let mut b = screen();
+        let z = b.branches.iter().find(|x| x.name == "chore/z").cloned();
+        let mut menu = b.menu_for(&z.expect("chore/z"));
+        let asked = || {
+            let asked = std::cell::Cell::new(false);
+            crate::gh::probe::land(|_, req, _| {
+                if let Req::Json { path } = req {
+                    asked.set(asked.get() || path.contains("/actions/workflows"));
+                }
+                Got::Failed("no".into())
+            });
+            asked.get()
+        };
+        assert!(!asked(), "asked by a menu only looked at");
+        let row = menu
+            .rows()
+            .iter()
+            .position(|r| r.label.starts_with("Start a"));
+        let opened = menu.on_action(Action::Activate, row.expect("the row"));
+        assert!(matches!(opened, Flow::Push(_)));
+        assert!(asked());
+
+        // GitHub starts one only for somebody who may push.
+        b.read_only = true;
+        let br = b.branches[0].clone();
+        let labels = b.menu_for(&br).rows().into_iter().map(|r| r.label);
+        assert!(!labels.into_iter().any(|l| l.starts_with("Start a")));
     }
 }

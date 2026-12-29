@@ -822,6 +822,7 @@ const CONFIRMED: &[&str] = &[
     "gh secret delete --env",
     "gh secret set",
     "gh secret set --env",
+    "gh workflow run --ref",
     "git push --delete",
     "git switch",
 ];

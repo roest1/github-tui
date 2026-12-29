@@ -31,6 +31,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 pulldown-cmark = { version = "0.13", default-features = false }
 # The README arrives as base64. The version tui-core already brings.
 base64 = "0.23"
+# A workflow's file, for the inputs it can be started with: GitHub has no request for them.
+yaml-rust2 = { version = "0.13", default-features = false }
 # What `nvim --embed` speaks. Values, not typed messages: a screen event is a
 # name and whatever that name is followed by.
 rmpv = "1.3"

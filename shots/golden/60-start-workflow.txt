@@ -1,0 +1,40 @@
+start deploy · main
+ [ version ]   v2.4.0            │deploy
+   harbor     portland           │deploy.yml on main
+   target     staging            │────────────────────────────────────────────────────────────────────────
+   boards     2                  │version
+   [✓] dry_run                   │The tag to put on the lamp boards
+                                 │
+   Start                   start │takes     text, required
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+                                 │
+  enter change, or start · o browser            │  $ gh workflow run deploy.yml --repo sam-dev/lighthouse --ref main -f version=v2.4.0 -f
+  r refresh · / filter · y copy · < collapse    │    harbor=portland -f target=staging -f boards=2 -f dry_run=true
+  - back · ctrl-c quit                          │
