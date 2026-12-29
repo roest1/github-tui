@@ -862,8 +862,17 @@ impl Screen for Account {
         Pane { image, lines }
     }
 
+    fn on_pane(&mut self, action: Action, _sel: usize) -> Flow {
+        let flow = self.readme.as_mut().and_then(|r| r.on_pane(action));
+        flow.unwrap_or(Flow::Continue)
+    }
+
     fn on_action(&mut self, action: Action, sel: usize) -> Flow {
         self.status.clear();
+        if let Some(said) = self.readme.as_mut().and_then(|r| r.act(action)) {
+            self.status = said;
+            return Flow::Dirty;
+        }
         match action {
             Action::Key('v') => {
                 let Some(r) = &self.readme else {
