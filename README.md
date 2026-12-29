@@ -19,7 +19,7 @@
 | --- | --- |
 | ![Pull requests: sidebar filters and bulk actions](docs/media/pull-requests.png) | ![Account: profile, links and achievements beside the profile README](docs/media/account.png) |
 
-Built on [roest1/tui-core](https://github.com/roest1/tui-core). [roest1/dotfiles](https://github.com/roest1/dotfiles) pins it as a submodule at `tui/github` and installs it with `make install tui`.
+Built on [roest1/tui-core](https://github.com/roest1/tui-core).
 
 ## Install
 
@@ -28,6 +28,14 @@ Needs a Rust toolchain, `git`, and the [GitHub CLI](https://cli.github.com/) sig
 ```bash
 cargo install --locked --git https://github.com/roest1/github-tui
 ```
+
+It is also a plugin to [roest1/dotfiles](https://github.com/roest1/dotfiles). On each machine that has those, add this line to `~/.config/dotfiles/plugins`:
+
+```
+github-tui  https://github.com/roest1/github-tui.git
+```
+
+Then `make install` there, now and for every update. It builds the default branch as GitHub has it, whatever is checked out in the clone. To work on it, add the path of your clone at the end of the line.
 
 ## Develop
 

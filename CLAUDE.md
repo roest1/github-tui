@@ -1,8 +1,8 @@
 # CLAUDE.md — github-tui
 
 `github`: your repos, then everything about one, as a terminal UI. Built on
-[roest1/tui-core](https://github.com/roest1/tui-core) and pinned in
-[roest1/dotfiles](https://github.com/roest1/dotfiles) as a submodule at `tui/github`. Split out
+[roest1/tui-core](https://github.com/roest1/tui-core), and installed by
+[roest1/dotfiles](https://github.com/roest1/dotfiles) as a plugin (`deps.conf`, `app/deps.sh`). Split out
 of dotfiles on 2026-11-23 with its history. The entries below moved from dotfiles'
 `tui/CLAUDE.md` as they were; trim them here. The port's history and the parity table are in
 [`docs/decisions/`](docs/decisions/).
@@ -69,6 +69,9 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   machine because the clock is `SHOTS_NOW` (`time::now`) and a path under home is drawn as
   `~` (`index::shown`); a screen that prints anything else that varies breaks that.
 
+- `deps.conf`, `app/deps.sh` — what makes this a dotfiles plugin. A merge to `main` reaches
+  every machine at its next `make install`, with no pin and no other repo's CI in between:
+  this repo's CI is the only gate. It builds `origin`'s default branch, never the checkout.
 - `docs/roadmap.md` — what gets built next, in order, each item with its requests, its
   writes and its scenes, and the checks every item has to pass. `suggest build` works from it.
 
