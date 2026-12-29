@@ -6,7 +6,7 @@ keys ggkl
 wait public
 keys jj<cr>/lighthouse<cr><cr>
 wait Keeps the light on
-keys ggkl
+keys l
 wait fix/beam-drift
 keys jjj<cr>
 wait Delete remote branch

@@ -229,6 +229,9 @@ impl Screen for Told {
     fn initial_side_sel(&self) -> Option<usize> {
         self.inner.initial_side_sel()
     }
+    fn opens_on_tabs(&self) -> bool {
+        self.inner.opens_on_tabs()
+    }
     fn name(&self) -> &'static str {
         self.inner.name()
     }

@@ -141,6 +141,13 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   host only, and `about` asks `avatars.githubusercontent.com` and nothing
   else, because the URL arrives in a response.
 
+- **A repository opens with the keys on its tab strip.** Somebody opens one for any of its
+  tabs, and from a row of About each of the others was a `k` away first. `Host` answers
+  `opens_on_tabs`, and a screen around another hands it on (`RepoHost`, `Told`), or the keys
+  are in the list again with nothing failing but the scenes. The cost is that the footer names
+  the strip's keys on the first frame and not About's, which work there all the same. The
+  user level still opens in its list: that is where the clones are.
+
 - **About is the README beside the facts, and the pane never repeats a row.**
   Riley's pick on the design board (2026-12-11), over a list whose pane said
   the selected row again and was otherwise empty. So everything the list has is in

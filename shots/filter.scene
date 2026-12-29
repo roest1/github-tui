@@ -10,7 +10,7 @@ shot 44-filter-repos
 
 keys <cr><cr>
 wait Keeps the light on
-keys ggkll
+keys ll
 wait Keep the beam level
 keys j/
 shot 45-filter-names

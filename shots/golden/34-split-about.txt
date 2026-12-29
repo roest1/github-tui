@@ -1,6 +1,6 @@
  sam-dev/lighthouse  [ 📓 About ]   Branches…   ⚙️ Settings
 ────────────────────────────────────────────────────────────
- [ Keeps the light on: beam, horn and tide ]
+   Keeps the light on: beam, horn and tide
    control for small harbors
 
    🌎 public   📜 MIT   🌿 main · 2h ago
@@ -35,6 +35,6 @@
 
 
 
-  l opens what is beside this
-  enter edit · v README · o browser · r refresh
-  hjkl navigate · / filter · - back · ctrl-c quit
+
+  hjkl navigate · enter open · / filter · - back
+  ctrl-c quit
