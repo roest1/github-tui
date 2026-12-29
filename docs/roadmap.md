@@ -73,21 +73,81 @@ those keys, and the goldens show the strip lit on the first frame.
 conflicted pull request in the stand-in with `Checkout to resolve`. It is in
 `sam-dev/tide-clock`, so that no list of lighthouse's changed for it.
 
-## 3. The merge screen and the pane read again while checks run
+## 3. The merge screen and the pane read again while checks run (done)
 
-**What.** `pull::Reader` asks again every 15 seconds while a check on the pull request is
-unfinished, and stops when none is: the clock Actions has for its list, armed from what
-arrived. It asks again only for GitHub's `UNKNOWN` today, so a screen opened while checks
-run says "running" until `r`. A missing review is not waited on this way: nothing says
-when it will come, and a clock that cannot stop is a request for as long as the screen is
-open. `r` asks.
+**What.** `pull::Reader` keeps an open pull request as it is on GitHub, checks running or
+not. How often, and why, is in `CLAUDE.md` ("An open pull request is kept as it is on
+GitHub") and beside the constants in `src/pull.rs`.
 
-This is what "Watch checks" (`gh pr checks --watch`) was for. That item is dropped: it
-hands the terminal to gh to show what the pane shows.
+This was to be one clock of 15 seconds that stopped with the last check. It is two, and
+neither stops: running checks are asked for over REST, where an answer that has not changed
+is free, and a review that arrives now shows without `r`.
 
-**Requests.** The one the screen makes, again, at most once in 15 seconds for a screen.
+"Watch checks" (`gh pr checks --watch`) is dropped: it hands the terminal to gh to show what
+the pane shows.
+
+## 22. Starting a workflow
+
+**Why.** A workflow with `workflow_dispatch` is started by hand, often to deploy a branch,
+and that takes the browser or a command whose file name and inputs have to be remembered.
+
+**What.** `Start a workflow…` is a row in a branch's menu, where the viewer may push. It
+opens the repository's workflows, and one of them opens a form:
+
+- The branch, which is the one the menu was opened on.
+- One row for each input the workflow file declares, with its description, its default and
+  whether it is required. A `choice` is picked from its options, a `boolean` is a tick, an
+  `environment` is picked from the repository's, and the rest are typed.
+- `Start`, which is not armed while a required input is empty, and says which.
+
+A workflow that is disabled, or whose file on that branch has no `workflow_dispatch`, says
+so and opens nothing. A file that cannot be read as YAML says that, never "no inputs".
+
+*The inputs are read from the file at that branch*, since that is the version that runs.
+`on` has to be found whether the YAML reader gives it as a word or, as YAML 1.1 does, as
+`true`.
+
+*Inputs go as `-f`, never `-F`*: `-F` takes a value that begins with `@` as a file to read.
+
+**Requests.** `actions/workflows?per_page=100` when the list opens, and
+`contents/<path>?ref=<branch>` when a workflow is opened. The environments only when an
+input is one. None when a repository or a menu opens.
+**Writes.** One new line in `CONFIRMED`:
+`gh workflow run FILE --repo R --ref BRANCH -f name=value …`. The `y` is under the whole
+command, values and all.
+**The stand-in** gets a workflow with an input of each type, one without
+`workflow_dispatch`, and one that is disabled.
+**Scene.** In `deep.scene`, the list and the form.
+**Tests.** Each input type, both readings of `on`, a value beginning with `@`, and a
+required input left empty.
+**Measure first**, in a repository made to be thrown away: what gh prints and how it exits
+with no terminal when it works, and when GitHub refuses a missing input.
+
+## 23. A branch says which pull request it was merged by
+
+**Why.** Branches shows a pull request only while it is open. github.com shows the merged
+one too, and that is what says a branch is finished with and can be deleted.
+
+**What.** A branch without an open pull request has the number of the one that was merged
+or closed, in the same column, and the badge says which. Its menu and `p` go to that pull
+request.
+
+*An open pull request wins*, then the newest of the others.
+
+*Only where the pull request's head commit is the branch's tip.* A branch that went on after
+its merge, or a new one given an old name, has commits that were never merged, and
+"merged" beside it would say it is safe to delete.
+
+*A fork's branch of the same name is not this one* (`same_repo`), as for the open ones.
+
+**Requests.** One, `pulls?state=closed&sort=updated&direction=desc&per_page=100`, when
+Branches first asks, sent with its `ETag` like the rest of `KEPT`. Not `state=all` in place of
+the open request: past a page, that would drop an open pull request nobody has touched. A
+full page is said, as it is for the open ones.
 **Writes.** None.
-**Scene.** None new: the clock is tested with `Fetcher::seed`, as Actions' is.
+**The stand-in** gets a branch that was merged, one closed unmerged, and one with a commit
+after its merge.
+**Scene.** `02-branches` shows the first two.
 
 ## 4. The merge screen's writes, run once against GitHub
 
@@ -564,7 +624,7 @@ and a private one only on Enterprise Cloud
 ## Not specified yet
 
 Each needs its requests, writes and scenes written here, as above, before it is built. A
-build that reaches one of these stops and says so. Items 13 and 20 are specified, above.
+build that reaches one of these stops and says so. Items 13, 20, 22 and 23 are specified, above.
 
 10. **Merge settings.** In a repository's Settings tab: the allowed methods, auto-merge,
     delete branch on merge, and "always suggest updating pull request branches", which
@@ -597,7 +657,7 @@ build that reaches one of these stops and says so. Items 13 and 20 are specified
 
 After those, in no order yet: Insights (traffic first; About has the contributors' charts),
 a repository's releases and tags, commit history, opening a repository that is not cloned,
-starting a workflow, rerunning one job, and Actions variables.
+rerunning one job, and Actions variables.
 
 ## Done
 
