@@ -1,8 +1,8 @@
 # CLAUDE.md — github-tui
 
 `github`: your repos, then everything about one, as a terminal UI. Built on
-[roest1/tui-core](https://github.com/roest1/tui-core) and pinned in
-[roest1/dotfiles](https://github.com/roest1/dotfiles) as a submodule at `tui/github`. Split out
+[roest1/tui-core](https://github.com/roest1/tui-core), and installed by
+[roest1/dotfiles](https://github.com/roest1/dotfiles) as a plugin (`deps.conf`, `app/deps.sh`). Split out
 of dotfiles on 2026-11-23 with its history. The entries below moved from dotfiles'
 `tui/CLAUDE.md` as they were; trim them here. The port's history and the parity table are in
 [`docs/decisions/`](docs/decisions/).
@@ -13,7 +13,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   description and topics, editable; license; the counts once; languages as
   linguist's bar; contributors, with the avatar in the pane), `markdown` (a README
   as pane lines), `nvim` (a README as Neovim draws it, with `nvim.lua`, the settings of
-  the one that is ours), `branches` (the full-width branch table), `prs` (pull
+  the one that is ours, and `row.lua`, which row the keys are on), `branches` (the full-width branch table), `prs` (pull
   requests: filters in a sidebar, the list beside it), `filters` (what a filtered list has
   whatever it lists: the sidebar's dropdowns, the ticks, the row that counts them, and the
   loop a bulk action runs; the screen says which controls there are and which one asks
@@ -22,10 +22,11 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   branch, read-only), `menu` (a row's actions — the design's three-dots), `merge` (merging
   one pull request), `pull` (one pull request as GitHub has it: the read both that
   screen and the pull request's menu draw), `pr_form` (writing or editing one), `drafts` (what was typed and not sent yet),
-  `lost` (a command that failed after its screen was closed), `viewer` (a diff, a log or a README,
+  `lost` (a command that failed after its screen was closed), `viewer` (a diff or a log,
   full width), `delta` (a diff in two columns), `charts` (About's donut and sparklines),
   `user` (the user level — the root, and its Account and Keys tabs), `readme` (a
-  README in a pane, About's and the profile's), `orgs`
+  README in a pane, About's and the profile's, or another document, and the row the keys are on),
+  `doc` (a document as a screen, beside its headings, and where each link in one goes), `orgs`
   (the org list and one org's three tabs), `index` (every clone under
   `~/github`, read from disk), `root` (the repo tree — the user level's Repos
   tab), `news` (what a command made true, before GitHub is read again), `runs` (the Actions screen), `steps` (one run as a tree), `gh` (the
@@ -69,6 +70,9 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   machine because the clock is `SHOTS_NOW` (`time::now`) and a path under home is drawn as
   `~` (`index::shown`); a screen that prints anything else that varies breaks that.
 
+- `deps.conf`, `app/deps.sh` — what makes this a dotfiles plugin. A merge to `main` reaches
+  every machine at its next `make install`, with no pin and no other repo's CI in between:
+  this repo's CI is the only gate. It builds `origin`'s default branch, never the checkout.
 - `docs/roadmap.md` — what gets built next, in order, each item with its requests, its
   writes and its scenes, and the checks every item has to pass. `suggest build` works from it.
 
@@ -117,11 +121,12 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   failing, and refusing. A write has to come out of `y` pressed straight after
   the key that asked; another key or a cursor move has to withdraw it; `l`
   runs and closes nothing; every command names its repository; and a refused
-  screen has to look different from a waiting one and say why. Six lists in
+  screen has to look different from a waiting one and say why. Seven lists in
   that file are decisions, each with its reason beside it: `ONE_KEY` (what may
   run unasked), `OPENS_ELSEWHERE` (what `o` may open off github.com),
   `CONFIRMED` (every kind of write the crawl saw confirmed, so the rule cannot
-  pass by reaching none), `ASKS_NOTHING`, `FOLDS_ITS_OWN` and `NOT_REACHED`. A
+  pass by reaching none), `ASKS_NOTHING`, `FOLDS_ITS_OWN`, `NOT_REACHED` and
+  `LINKED` (a document only a link opens, which the crawl opens itself). A
   new screen needs nothing added; a new write shows up as a diff to
   `CONFIRMED`. Rules 1, 5, 6 and 7 are still each screen's own tests.
 
@@ -159,8 +164,26 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   `src/nvim.lua`, which fetches the plugin at one commit into its own folder. Never their
   settings changed, never a plugin added to them.
 
-  *No key reaches it.* Six scrolls, as commands. A README is a stranger's: `-R`, modelines
-  off, and nothing typed at the pane can get to a command line.
+  *No key reaches it.* What the pane's keys do is a fixed list of scripts that take numbers:
+  six ways to move the row (`nvim::MOVE`), "put it here" (`nvim::TO_LINE`), "shade it"
+  (`nvim::SHADE`), "mark this" (`nvim::MARK`), and `nvim::Act`, which is `p` play or pause,
+  `f` a picture on the whole pane and back, `zh` and `zl` sideways. A README is a stranger's:
+  `-R`, modelines off, and nothing typed at the pane can get to a command line. Forwarding the plugin's own keys
+  would open one. `Nvim::lua` is the one place a script is run, and
+  `no_key_is_ever_forwarded` holds it to that.
+
+  *`Act` goes to what is in view*, not to the shaded row: the plugin's own keys go by the
+  cursor's line, and `p` and `f` are pressed from the list as well, where no row is shaded.
+  `zh` and `zl` move every wide block in view, not the first: at the end of a document the
+  second could never be scrolled to be the first. From a picture on the whole pane they go to
+  the other pictures. `nvim::ACT` calls the plugin's inner modules, which it may move: then
+  nothing is on offer and the document is still drawn. So try the keys in a terminal before
+  the commit in `src/nvim.lua` moves.
+
+  *The keys are named on the pane's first line, and only those with something in view.* Not in
+  the footer, which is tui-core's own while the pane has the focus. Neovim is asked again
+  after it draws, and never after a batch that drew nothing: the answer to one of those is
+  another, without end.
 
   *The terminal is not handed over.* A plugin writes to a terminal it thinks is all its
   own. `Screen::sent` takes the pictures out, answers its questions from tui-core's
@@ -173,9 +196,98 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   *Pictures are remembered here.* The plugin sends one once. After a clear the pane has to
   draw it again itself, so `Screen` keeps each until text goes over it.
 
-  The clone's own file is opened when it says exactly what GitHub's does, because a
-  picture beside it can be drawn only from there. A picture on the web is not drawn. In
-  kitty the plugin draws headings and not pictures (its `:checkhealth` says so).
+  The clone's own file is opened when it says exactly what GitHub's does. Otherwise it is a
+  copy of GitHub's text, given a name in the clone's folder (`beside`): pictures are found
+  from there, and with the copy's own folder one edited line took them all away. A picture on the web is not drawn.
+
+- **A link is followed where it is read, and each document is a screen.** Where Neovim
+  draws a document, the row the keys are on is shaded and its first link is marked. `j` and
+  `k` go a row down and up, `l` and `h` along the links of the row, and `enter` goes where
+  the marked one does. That is so in About, in Account and in `doc`, since the three share
+  `readme::ReadmePane`. A link to a markdown file of the repository opens that file as a
+  screen (`doc`), so `-` goes back through them. Without Neovim a document is text, and a
+  link in it is not followed. Rejected: a list of the links beside the document, which was
+  no way to follow one; and a cursor on a character, with `]` and `[` to the next link and
+  the one before, which Riley tried and turned down (2026-12-28), because a block cursor
+  says the text can be edited. Not the mouse: tui-core leaves it to the terminal (its
+  `term.rs` says what taking it cost). Not the plugin's own `<CR>`, which follows a link
+  too: that is a key sent to Neovim. What has to stay true:
+
+  *`j` never steps through links.* A row of six badges would take six presses to leave.
+
+  *`h` leaves the pane from the first link, and from a row without one.* `l` on the last
+  link does nothing. `enter` on a row without a link is tui-core's, and widens the pane.
+
+  *`j` is a row of the screen, not a line of the file* (`gj`). A paragraph is often one
+  line, and a link in its third row could not be reached. `cursorlineopt=screenline` is the
+  same for the shade, or all of the paragraph lights up.
+
+  *The row is ours, not the cursor's* (`row.lua`). A table row too wide for the window is a
+  hidden line, and what shows is drawn over the next line that is not hidden. `gj` stopped on
+  each hidden line with nothing moving, then jumped past the whole table (measured on a
+  README with nine such rows: about 20 dead presses, then 27 rows at once). So on a drawn row
+  the script keeps count and `Screen` does the shading. It also scrolls by itself, a row at a
+  time: Neovim scrolls to a cursor past drawn rows by too much. scaled_markdown.nvim#41 fixed
+  `CTRL-E` and the wheel there, and no key of the cursor's.
+
+  *A key waits for the row it is about* (`Reader::arrived`). Neovim answers a move a moment
+  later, and `jl` typed fast went along the links of the row before. If the answer is late,
+  the key does nothing rather than open a link nobody saw marked.
+
+  *Neovim shades and marks, and `Screen` does both again where the plugin draws over the
+  text*: a table and wide code hid them. Where a link in a table is written says nothing
+  about where it shows, so it is found on the row by its words, and by how often the row
+  says them before it (`nvim::Words`). On a drawn row the cells are read along from the first
+  row drawn there (`Map::drawn`), and one that says something else has no links: a guess could
+  open the wrong one. A scaled_markdown.nvim of the user's from before 2026-12-22 draws a
+  table's links as their source, so there a wide table has none.
+  The color of the shade is asked of the window, since a theme can give one its own.
+
+  *The mark takes no cell.* Brackets round a link can wrap the paragraph another way, under
+  somebody who is only going along its links.
+
+  *Text is held to 90 columns* (`readme::READING`), as the plugin holds tables and code, by
+  an empty window on the right. Not by a narrower Neovim: a picture on the whole pane needs
+  all of it.
+
+  *`doc` is the document beside its headings.* A screen with a pane has a list (tui-core's
+  `Split`), and a document's own is its outline: a row is a heading, moving to one brings
+  it into view, and `o` opens it on github.com. `v` opens the README that way, which is
+  also how a scene and the crawl get to `doc` with no Neovim. A document only a link opens
+  the crawl opens itself (`LINKED` in `crawl.rs`), or the document GitHub will not hand
+  over would be drawn by no test and its request held to no schema.
+
+  *`yy` copies the code block the row is in*, as GitHub's button does, and with no line break
+  at the end, which would run it where it is pasted. It is two `y`s to this pane and no
+  prefix in tui-core, where one `y` answers a confirm.
+
+  *The copy icon is on the box's border, and only on the block the row is in.* The code's own
+  rows are full, and an icon on every box would say that `yy` goes to any of them. `Screen` finds
+  the corner in what is drawn, `╮` with border before it, so a plugin that draws its box another
+  way shows no icon and copies all the same. So does a block whose top has scrolled away.
+
+  *Only numbers go to Neovim.* A move is a number and a count. Its answer is the line the row
+  is on and the bytes of it that show, or what the drawn rows say, which is only held against
+  the text. Which links are there is read from the text
+  this program has (`doc::Map::on`), so Neovim is never asked what a link says or where it
+  leads.
+
+  *What `enter` will do is on the pane's first line before it is pressed*, the address
+  whole. A link is a stranger's, and one that leaves github.com opens a browser.
+
+  *The row is shaded from the first key the pane takes, until the pane is left.* tui-core
+  does not tell a screen when the pane gets the keys. `l` from the list arrives as
+  `Action::Open` on its way there, which is when `ReadmePane::act` shades it.
+
+  *A link is a stranger's.* `doc::goes` is the one place that says where it leads. A path
+  out of the repository is no link, and neither is any scheme but http and https.
+
+  *The other documents are read from GitHub, like the README*, `contents/<path>` on the
+  default branch, and the clone's own file is opened only when it says the same. So a clone
+  that is behind shows what github.com does.
+
+  *A heading can be gone to only where Neovim draws.* tui-core scrolls a pane of text and
+  takes no line from a screen, so there the footer says so.
 
 - **`delta` draws a diff in two columns, and the viewer keeps the keys.** Like `gdiff` in
   dotfiles, but not handed the terminal: `j`, `/`, `n` and `r` are the viewer's. What has
@@ -462,7 +574,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   *The menu is made again when the pull request changed under it* (`PrMenu::sync`):
   `Mark ready` stayed on offer for one just marked ready.
 
-- **An open pull request is kept as it is on GitHub, and the corner says how old it is.**
+- **An open pull request is kept as it is on GitHub, and the corner says when that fails.**
   Nobody should press `r` there, so the footer does not name it; the key still works.
   `pull::Reader` has two clocks (`sync::Clock`), and their constants say why each is as it
   is. What has to stay true:
@@ -483,8 +595,11 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   not a check, nothing came for the last suite of the run measured, and it is one
   subscription for each pull request.
 
-  *The corner is words* (`sync::corner`): `3s`, `40s` in yellow when late, `offline` in red.
-  It is the age of the older of the two answers.
+  *The corner is words* (`sync::corner`): `offline`, `limited` or `failing`, in red, and
+  nothing while asking works. An old page that looks like a new one is what it is there for.
+  `sync::AGES` puts the age beside it on every screen that has a `status` (`3s`, `40s` in
+  yellow when late). It is off, Riley's pick (2026-12-29): what matters is that the page is
+  up to date, not that it counts. So a new screen still hands its `status` over.
 
 - **The pull request list keeps itself up to date too**, with `gh pr list` and one
   `sync::Clock`. What has to stay true, since nobody pressed a key:
@@ -496,8 +611,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   *One query, not a light one beside it.* It costs 2 points for one pull request or fifty,
   and a query for the check states alone took as long (measured 2026-12-26).
 
-  *A screen around another hands `status` on*, or the corner is empty: `RepoHost`, `Told`,
-  `PrMenu`.
+  *A screen around another hands `status` on*, or it never says that asking fails:
+  `RepoHost`, `Told`, `PrMenu`.
 
 - **What a command did shows when `gh` says it worked, not when GitHub is read again.**
   A merged pull request was still open for a moment after the merge, which looks like a key
