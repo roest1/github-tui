@@ -5,8 +5,8 @@
 ![github-tui walkthrough: account, repo list, about, branches, pull requests and a failing workflow run](docs/media/demo.gif)
 
 - **The repo list reads the disk, not the API**, so it opens instantly and works offline. Set `GITHUB_DIR` if your clones live elsewhere.
-- **Enter on a repo opens its tabs:** about, branches, pull requests, workflow runs, and settings with its secrets and environments. A failing run opens with the failing step's log in the pane. Pull requests, branches and runs keep themselves up to date, and the top right corner says how old what you see is.
-- **About has the README beside the facts**, drawn close to how github.com shows it: headings in their sizes, and pictures from the clone. That takes Neovim 0.12 or later and a terminal with sixel or kitty graphics, such as WezTerm. Your own Neovim is used if it has [scaled_markdown.nvim](https://github.com/ETieppo/scaled_markdown.nvim). If not, the plugin is downloaded once, to a folder of its own, and your settings are left alone. Without Neovim the README is plain text. `v` opens it full screen.
+- **Enter on a repo opens its tabs:** about, branches, pull requests, workflow runs, and settings with its secrets and environments. A failing run opens with the failing step's log in the pane. Pull requests, branches and runs keep themselves up to date: the top right corner has a word when that fails.
+- **About has the README beside the facts**, drawn close to how github.com shows it: headings in their sizes, and pictures from the clone. That takes Neovim 0.12 or later and a terminal with sixel or kitty graphics, such as WezTerm. Your own Neovim is used if it has [scaled_markdown.nvim](https://github.com/ETieppo/scaled_markdown.nvim). If not, the plugin is downloaded once, to a folder of its own, and your settings are left alone. Without Neovim the README is plain text. `p` plays or pauses a video or GIF, `f` gives a picture the whole pane, and `zh` `zl` scroll wide code, formulas and diagrams sideways; the line over the README names the ones there is something in view for. A scaled_markdown.nvim from before 2026-12-24 wraps wide code instead. `l` puts the keys in the README and shades the row they are on: `j` `k` go a row down and up, `l` `h` along the links on it, and `enter` opens the marked one, which is another document of the repository, a heading, or the browser. `yy` copies the code block the row is in, whose box shows a copy icon. `-` comes back. The line over the README says where a link goes before you open it. `v` opens the README beside its headings, as a linked document opens. Without Neovim a link is not followed.
 - **A pull request's diff opens in two columns**, old beside new with syntax colors, if you have [delta](https://github.com/dandavison/delta) and a wide enough window. Your own delta settings are used. `s` switches to one column, which is what you get without delta.
 - **Account is your GitHub profile:** name, bio, links and achievements beside your profile README, then what your token may do.
 - **`hjkl` everywhere**, `/` to filter any list, and `enter` on a row for its actions. The repositories, branches, pull requests and workflow runs take GitHub's own search words there: `author:@me label:bug,docs -is:draft`, with `tab` to fill them in. `<` puts the left column away and `>` brings it back; `enter` in the pane beside it gives that the whole window.
@@ -19,7 +19,7 @@
 | --- | --- |
 | ![Pull requests: sidebar filters and bulk actions](docs/media/pull-requests.png) | ![Account: profile, links and achievements beside the profile README](docs/media/account.png) |
 
-Built on [roest1/tui-core](https://github.com/roest1/tui-core). [roest1/dotfiles](https://github.com/roest1/dotfiles) pins it as a submodule at `tui/github` and installs it with `make install tui`.
+Built on [roest1/tui-core](https://github.com/roest1/tui-core).
 
 ## Install
 
@@ -28,6 +28,14 @@ Needs a Rust toolchain, `git`, and the [GitHub CLI](https://cli.github.com/) sig
 ```bash
 cargo install --locked --git https://github.com/roest1/github-tui
 ```
+
+It is also a plugin to [roest1/dotfiles](https://github.com/roest1/dotfiles). On each machine that has those, add this line to `~/.config/dotfiles/plugins`:
+
+```
+github-tui  https://github.com/roest1/github-tui.git
+```
+
+Then `make install` there, now and for every update. It builds the default branch as GitHub has it, whatever is checked out in the clone. To work on it, add the path of your clone at the end of the line.
 
 ## Develop
 

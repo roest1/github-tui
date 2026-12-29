@@ -1,4 +1,4 @@
- sam-dev/lighthouse  …  [  Actions ]       ⚙️ Settings   0s
+ sam-dev/lighthouse  …  [  Actions ]            ⚙️ Settings
 ────────────────────────────────────────────────────────────
      Read tide tables from the harbor API     3m ·…  ⏳ run
    ● Keep the beam level when the wind shifts         ✅ ok

@@ -939,7 +939,8 @@ impl Reader {
     }
 
     /// Ask for what is due, and say how long a screen with nothing else to wait
-    /// for should sleep: a second at most, for the age in the corner.
+    /// for should sleep: a second at most, for the time of a check
+    /// that is running and an age in the corner.
     pub fn clock(&mut self) -> Option<Duration> {
         if !self.opened {
             return None;
@@ -1288,6 +1289,7 @@ pub(crate) mod tests {
     use crate::gh::Got;
     use crate::paint::unstyled;
     use serde_json::{json, Value};
+    use tui_core::width::width;
 
     /// An answer as GitHub sends one, for a pull request that is ready.
     /// `change` gets the `pullRequest` object to make it anything else.
@@ -1679,9 +1681,10 @@ pub(crate) mod tests {
     fn a_poll_that_fails_leaves_the_pull_request_and_says_so() {
         let fetch = Arc::new(Fetcher::new("sam-dev/lighthouse"));
         let mut r = reader(&fetch);
-        assert_eq!(r.status(120), "", "an age before there is anything");
+        assert_eq!(r.status(120), "", "a word before there is anything");
         arrive(&mut r, wire(|_| {}));
-        assert!(unstyled(&r.status(120)).ends_with("s ago"));
+        let fine = crate::sync::corner(0, OPEN_EVERY, None, 120);
+        assert_eq!(width(&r.status(120)), width(&fine));
         for _ in 0..2 {
             r.whole.hurry();
             r.clock();

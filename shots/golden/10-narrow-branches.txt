@@ -1,4 +1,4 @@
- sam-dev/lighthouse  📓 About  [  Branches ]…                  ⚙️ Settings   0s
+ sam-dev/lighthouse  📓 About  [  Branches ]   Pull Requests…      ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────
  [ ○ [default] ⭐🔒 main ]   Merge pull req…    1d                 ✅ ok
 

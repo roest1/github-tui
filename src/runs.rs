@@ -1270,9 +1270,9 @@ mod tests {
         let list = Got::Runs(Arc::new(s.runs.clone()));
         s.fetch.arrive(&s.list_req(), list);
         s.tick();
-        assert_eq!(s.status(80), " 0s");
+        assert_eq!(s.status(80), sync::corner(0, s.every(), None, 80));
         s.fetch.backdate(&s.list_req(), 30);
-        assert_eq!(s.status(120), "30s ago");
+        assert_eq!(s.status(120), sync::corner(30, s.every(), None, 120));
     }
 
     /// A confirm must not survive the keystroke after it. `y` is the only key

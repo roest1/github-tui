@@ -1,4 +1,4 @@
- sam-dev/lighthouse  …  [  Branches ]…     ⚙️ Settings   0s
+ sam-dev/lighthouse  📓 About  [  Branches ]…   ⚙️ Settings
 ────────────────────────────────────────────────────────────
  [ ○ [default] ⭐🔒 main ]   Merge …    1d     ✅ ok
 

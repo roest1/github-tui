@@ -1,4 +1,4 @@
- sam-dev/lighthouse  [ 📓 About ]…          ⚙️ Settings   0s
+ sam-dev/lighthouse  [ 📓 About ]   Branches…   ⚙️ Settings
 ────────────────────────────────────────────────────────────
  [ Keeps the light on: beam, horn and tide ]
    control for small harbors

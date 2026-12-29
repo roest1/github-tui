@@ -1,9 +1,8 @@
-//! How old is what is on the screen, and is it still being asked for?
+//! When is what is on the screen asked for again, and does asking still work?
 //!
-//! A number that goes up and falls back is what shows that a screen is alive;
-//! `r` was pressed because nothing did. So the corner has the age of the oldest
-//! answer on show, in tui-core's `Screen::status`, and a word where asking
-//! fails.
+//! The corner, tui-core's `Screen::status`, has a word where asking fails:
+//! without it an old page looks like a new one. It can have the age of the
+//! oldest answer on show as well (`AGES`).
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -27,6 +26,11 @@ const LONGEST: Duration = Duration::from_secs(10);
 /// How many reads in a row fail before the corner says so. One is a blip: the
 /// next is seconds away.
 const MISSED: u32 = 2;
+
+/// Does the corner of every screen say how old the page is (`3s ago`)? Off: a page
+/// that keeps itself up to date says so by being right, and a count beside it is
+/// one more thing that moves. `true` is all it takes to have it everywhere.
+const AGES: bool = false;
 
 /// One request asked again and again, by a screen that says how often.
 #[derive(Default)]
@@ -162,19 +166,24 @@ fn oldest(fetch: &Fetcher, reqs: &[Req]) -> Option<i64> {
 }
 
 /// What such a screen answers from `tick` with nothing new to draw: `tick`, but
-/// awake when its age reads differently. Each second at first, then each minute.
+/// awake when its age reads differently, if it says one (`AGES`).
 pub fn aging(fetch: &Fetcher, reqs: &[Req], tick: Tick) -> Tick {
-    let Some(age) = oldest(fetch, reqs) else {
+    let Some(age) = oldest(fetch, reqs).filter(|_| AGES) else {
         return tick;
     };
-    let next = match age {
-        ..60 => second(),
-        _ => Duration::from_secs(60 - age as u64 % 60),
-    };
+    let next = older(age);
     match tick {
         Tick::Idle => Tick::Wake(next),
         Tick::Wake(d) => Tick::Wake(d.min(next)),
         tick => tick,
+    }
+}
+
+/// How long an age reads the same: each second at first, then each minute.
+fn older(age: i64) -> Duration {
+    match age {
+        ..60 => second(),
+        _ => Duration::from_secs(60 - age as u64 % 60),
     }
 }
 
@@ -217,8 +226,19 @@ fn short(secs: i64) -> String {
 /// The corner of a window `cols` wide, for an answer `age` seconds old that is
 /// asked for `every` so often. `trouble` is why asking keeps failing.
 ///
-/// The words say it all, and a color only stresses them: see `Screen::status`.
+/// Empty while asking works, unless `AGES`.
 pub fn corner(age: i64, every: Duration, trouble: Option<&str>, cols: u16) -> String {
+    match trouble {
+        _ if AGES => aged(age, every, trouble, cols),
+        Some(why) => format!("{RED}{}{OFF}", word(why)),
+        None => String::new(),
+    }
+}
+
+/// `corner` with the age in it.
+///
+/// The words say it all, and a color only stresses them: see `Screen::status`.
+fn aged(age: i64, every: Duration, trouble: Option<&str>, cols: u16) -> String {
     let wide = cols >= 100;
     if let Some(why) = trouble {
         let word = word(why);
@@ -247,8 +267,8 @@ mod tests {
     const FIVE: Duration = Duration::from_secs(5);
 
     #[test]
-    fn the_corner_says_it_without_its_color() {
-        let say = |age, trouble, cols| unstyled(&corner(age, FIVE, trouble, cols));
+    fn an_age_says_it_without_its_color() {
+        let say = |age, trouble, cols| unstyled(&aged(age, FIVE, trouble, cols));
         assert_eq!(say(3, None, 100), " 3s ago");
         assert_eq!(say(3, None, 99), " 3s");
         assert_eq!(say(40, None, 99), "40s");
@@ -274,12 +294,21 @@ mod tests {
         );
     }
 
+    /// An old page that looks like a new one is the one thing the corner must
+    /// not allow, with ages or without.
+    #[test]
+    fn the_corner_speaks_up_when_asking_fails() {
+        let why = Some("error connecting to api.github.com");
+        assert!(unstyled(&corner(120, FIVE, why, 80)).starts_with(OFFLINE));
+        assert_eq!(corner(3, FIVE, None, 80).is_empty(), !AGES);
+    }
+
     #[test]
     fn it_is_yellow_only_once_it_is_late() {
-        assert!(!corner(15, FIVE, None, 80).contains(YEL));
-        assert!(corner(16, FIVE, None, 80).contains(YEL));
+        assert!(!aged(15, FIVE, None, 80).contains(YEL));
+        assert!(aged(16, FIVE, None, 80).contains(YEL));
         let minute = Duration::from_secs(60);
-        assert!(!corner(100, minute, None, 80).contains(YEL));
+        assert!(!aged(100, minute, None, 80).contains(YEL));
     }
 
     #[test]
@@ -287,26 +316,26 @@ mod tests {
         let fetch = Fetcher::new("sam-dev/lighthouse");
         let req = |path: &str| Req::Json { path: path.into() };
         let (a, b) = (req("a"), req("b"));
-        assert_eq!(age(&fetch, &[a.clone(), b.clone()], 80), "");
+        assert_eq!(oldest(&fetch, &[a.clone(), b.clone()]), None);
         assert!(matches!(
             aging(&fetch, std::slice::from_ref(&a), Tick::Idle),
             Tick::Idle
         ));
         fetch.arrive(&a, Got::Json(Default::default()));
         // What has not come yet has no age: the screen says that it waits.
-        assert_eq!(age(&fetch, &[a.clone(), b.clone()], 80), " 0s");
+        assert_eq!(oldest(&fetch, &[a.clone(), b.clone()]), Some(0));
         fetch.backdate(&a, 7 * 60 + 50);
         fetch.arrive(&b, Got::Json(Default::default()));
         let both = [a, b];
+        let old = oldest(&fetch, &both).unwrap();
         assert_eq!(
-            age(&fetch, &both, 80),
+            aged(old, Duration::MAX, None, 80),
             " 7m",
             "and no color: it is not late"
         );
-        assert!(matches!(
-            aging(&fetch, &both, Tick::Idle),
-            Tick::Wake(d) if d <= Duration::from_secs(10)
-        ));
+        assert!(older(old) <= Duration::from_secs(10));
+        let woken = matches!(aging(&fetch, &both, Tick::Idle), Tick::Wake(_));
+        assert_eq!(woken, AGES, "awake for nothing, or asleep under an age");
         let soon = Duration::from_millis(5);
         assert!(matches!(
             aging(&fetch, &both, Tick::Wake(soon)),
@@ -319,7 +348,7 @@ mod tests {
     #[test]
     fn it_is_as_wide_at_any_age() {
         for age in [0, 9, 10, 59, 60, 3599, 3600, 86_399, 86_400, 900_000_000] {
-            assert_eq!(width(&corner(age, FIVE, None, 80)), 3, "{age}");
+            assert_eq!(width(&aged(age, FIVE, None, 80)), 3, "{age}");
         }
     }
 

@@ -787,7 +787,7 @@ mod tests {
         s.fetch.arrive(&list(), still.clone());
         s.fetch.arrive(&s.jobs_req(), parsed(JOBS));
         assert!(matches!(s.tick(), Tick::Changed));
-        assert_eq!(s.status(80), " 0s");
+        assert_eq!(s.status(80), sync::corner(0, LIVE_EVERY, None, 80));
 
         // Every job is done, and only the list says whether the run is over.
         turn(&mut s);

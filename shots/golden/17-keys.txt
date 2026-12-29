@@ -1,4 +1,4 @@
-keys                                                                                                                                 0s ago
+keys
  [ ▾ 🔑 ssh keys ]   1                    │🔑 ssh keys
      workbench     ssh-ed25519 …0harbor1  │GET /user/keys
                                           │────────────────────────────────────────────────────────────────────────

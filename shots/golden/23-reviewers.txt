@@ -1,4 +1,4 @@
-required reviewers · production                                                                                                      0s ago
+required reviewers · production
  [ ▣ require 1 reviewer ]   apply │production
      □ jo-park     collaborator   │who has to approve a deploy
      □ mika-ito     collaborator  │────────────────────────────────────────────────────────────────────────

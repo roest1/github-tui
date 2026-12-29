@@ -1,4 +1,4 @@
- sam-dev/lighthouse  ……                     ⚙️ Settings   0s
+ sam-dev/lighthouse  …  [  Pull Requests ]…     ⚙️ Settings
 ────────────────────────────────────────────────────────────
    ▸ □ 0 of 5 ticked     space ticks one · a ticks all
  [ □ #214 Keep the beam level when the win… ]✅ approved ✅

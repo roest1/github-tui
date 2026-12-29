@@ -1,4 +1,4 @@
-sam-dev/lighthouse · rules on main                                                                                                   0s ago
+sam-dev/lighthouse · rules on main
  [ ▾ 🛡 main ]   1 can bypass                    4 │main
      deletion                                     │sam-dev/lighthouse · id 77
      non fast forward                             │enforcement  active

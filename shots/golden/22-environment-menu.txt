@@ -1,4 +1,4 @@
-environment · production                                                                                                             0s ago
+environment · production
  [ Set wait timer ]   gh api -X PUT                 │Set wait timer
    Stop the author approving their own deploy       │production
    Required reviewers     1 now                     │────────────────────────────────────────────────────────────────────────

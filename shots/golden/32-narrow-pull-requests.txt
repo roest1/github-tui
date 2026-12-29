@@ -1,4 +1,4 @@
- sam-dev/lighthouse  …   Branches  [  Pull Requests ]…        ⚙️ Settings   0s
+ sam-dev/lighthouse  📓 About   Branches  [  Pull Requests ]…      ⚙️ Settings
 ────────────────────────────────────────────────────────────────────────────────
    ▸ □ 0 of 5 ticked     space ticks one · a ticks all
  [ □ #214 Keep the beam level when the wind shifts ]   sam-dev…  ✅ approved ✅
