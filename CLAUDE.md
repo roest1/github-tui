@@ -311,7 +311,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
   *The other documents are read from GitHub, like the README*, `contents/<path>` on the
   default branch, and the clone's own file is opened only when it says the same. So a clone
-  that is behind shows what github.com does.
+  that is behind shows what github.com does. Rejected: showing the clone's unpushed edits,
+  since the app shows what is on GitHub.
 
   *A heading can be gone to only where Neovim draws.* tui-core scrolls a pane of text and
   takes no line from a screen, so there the footer says so.

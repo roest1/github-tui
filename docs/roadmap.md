@@ -666,6 +666,12 @@ build that reaches one of these stops and says so. Items 13, 20, 22 and 23 are s
     (its headings), because no screen opens with its pane on the whole window. And text,
     where there is no Neovim, has no row to be on, so no link in it is followed: tui-core's
     pane stops (roest1/tui-core#47) are that row, once `markdown` says which line a link is on.
+24. **Click a link in the README pane** (roest1/github-tui#25). The keys follow one; the
+    mouse does not. It needs tui-core's mouse (roest1/tui-core#24), where whether it is
+    always on is still to be decided.
+25. **Who starred and forked** (roest1/github-tui#32). Both lists, their requests and what
+    to watch for are in the issue. To decide: where the lists on About open, and whether the
+    list across repositories is a tab or part of Account.
 
 After those, in no order yet: Insights (traffic first; About has the contributors' charts),
 a repository's releases and tags, commit history, opening a repository that is not cloned,
@@ -673,6 +679,19 @@ rerunning one job, and Actions variables.
 
 Low priority: copying a branch's name. github.com has a button for it beside each branch, and
 Branches has nothing.
+
+## Left over
+
+Small work that adds no feature. It is not numbered, so it does not change what gets built
+next.
+
+- **The README's pictures.** `docs/media` is from 2026-12-21, and screens have changed since.
+- **Two tests that depend on the clock.** `a_request_in_flight_is_not_an_idle_screen` and
+  `a_confirmed_rerun_is_sent_and_not_waited_for` (`src/runs.rs`) expect to be woken after
+  `IN_FLIGHT`. In the last tenth of a second `sync::second()` is shorter and wins: started
+  there, each failed 10 times in 10 (2026-12-29).
+- **How often a screen reads GitHub.** The intervals are starting values, to be tuned by
+  measuring.
 
 ## Done
 
