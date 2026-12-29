@@ -3,14 +3,19 @@
 -- and its heading sizes, with no icon that needs a Nerd Font.
 --
 -- The version is a commit that has been looked at: this is a program fetched
--- and run on somebody else's machine. It is a merge on ETieppo's master, which
--- holds everything this file sets (link_color among it).
+-- and run on somebody else's machine. It is on ETieppo's master, and
+-- has everything this file sets.
+local name, commit = 'scaled_markdown.nvim', '4f10cbf2384c5f47599339c2e0b0e96a3619eb85'
 vim.pack.add({
-  {
-    src = 'https://github.com/ETieppo/scaled_markdown.nvim',
-    version = '17e46a9b3e732efd5cee5f4b0ca0ce17633a0455',
-  },
-}, { confirm = false })
+  { src = 'https://github.com/ETieppo/' .. name, version = commit },
+}, { confirm = false, load = function() end })
+-- `add` leaves a plugin that is already on the disk at the commit it has, so somebody who had
+-- the one before would keep it. Before it is loaded, or the old code would run beside the new.
+-- Without a network the old one is what there is, and it draws too.
+if vim.pack.get({ name }, { info = false })[1].rev ~= commit then
+  pcall(vim.pack.update, { name }, { force = true })
+end
+vim.cmd.packadd(name)
 
 local gh = vim.o.background == 'light'
     and {
@@ -69,7 +74,8 @@ require('scaled_markdown').setup {
     },
     link = { icon = '', fg = gh.accent, autolink = { icon = '' } },
     link_reference = { icon = '' },
-    inline_code = { delimiter_replacement = '' },
+    -- Its padding is for a background, and behind the terminal's own there is none to see.
+    inline_code = { delimiter_replacement = '', padding = '' },
     image = { icon = '▣ ' },
     thematic_break = { character = '━', fg = gh.border },
   },

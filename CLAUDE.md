@@ -238,8 +238,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   about where it shows, so it is found on the row by its words, and by how often the row
   says them before it (`nvim::Words`). On a drawn row the cells are read along from the first
   row drawn there (`Map::drawn`), and one that says something else has no links: a guess could
-  open the wrong one. The plugin `src/nvim.lua` pins draws a table's links as their source, so
-  there a wide table has none.
+  open the wrong one. A scaled_markdown.nvim of the user's from before 2026-12-22 draws a
+  table's links as their source, so there a wide table has none.
   The color of the shade is asked of the window, since a theme can give one its own.
 
   *The mark takes no cell.* Brackets round a link can wrap the paragraph another way, under
