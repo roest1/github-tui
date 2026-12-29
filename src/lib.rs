@@ -48,6 +48,7 @@ pub mod nvim;
 pub mod orgs;
 pub mod paint;
 pub mod pr_form;
+pub mod prefs;
 pub mod prs;
 pub mod pull;
 pub mod readme;

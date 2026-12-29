@@ -780,6 +780,7 @@ mod tests {
     /// being live: a run watched to its finish was polled for good.
     #[test]
     fn a_run_watched_to_its_finish_stops_being_polled() {
+        crate::prefs::hold_ages(true);
         let mut s = live();
         turn(&mut s);
         assert!(s.fetch.flying(&s.jobs_req()) && s.fetch.flying(&list()));
@@ -787,7 +788,7 @@ mod tests {
         s.fetch.arrive(&list(), still.clone());
         s.fetch.arrive(&s.jobs_req(), parsed(JOBS));
         assert!(matches!(s.tick(), Tick::Changed));
-        assert_eq!(s.status(80), sync::corner(0, LIVE_EVERY, None, 80));
+        assert_eq!(s.status(80), " 0s");
 
         // Every job is done, and only the list says whether the run is over.
         turn(&mut s);

@@ -35,7 +35,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   that says what a status MEANS), `render` (the pane bodies), `logs` (step
   slicing, log colouring, and scrubbing what a log may send a terminal), `keys` (which
   words in a footer are keys), `sync` (how often a screen asks
-  again, and what it says when that fails), `time`
+  again, and what it says when that fails), `prefs` (this program's own settings, kept in
+  `~/.config/github-tui/settings.json`), `time`
   (ISO 8601 without a date crate), `paint` (the palette), `crawl` (test only: every key on every
   row of every screen, see the eight rules below), plus the lib/bin pair.
 - `shots/` — what tui-core's `shots/run` takes pictures of. `*.scene` are the screens,
@@ -597,9 +598,10 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
   *The corner is words* (`sync::corner`): `offline`, `limited` or `failing`, in red, and
   nothing while asking works. An old page that looks like a new one is what it is there for.
-  `sync::AGES` puts the age beside it on every screen that has a `status` (`3s`, `40s` in
-  yellow when late). It is off, Riley's pick (2026-12-29): what matters is that the page is
-  up to date, not that it counts. So a new screen still hands its `status` over.
+  `page age` in the user's Settings tab (`prefs::ages`) puts the age beside it on every
+  screen that has a `status` (`3s`, `40s` in yellow when late). It is off until turned on,
+  Riley's pick (2026-12-29): what matters is that the page is up to date, not that it counts.
+  So a new screen still hands its `status` over.
 
 - **The pull request list keeps itself up to date too**, with `gh pr list` and one
   `sync::Clock`. What has to stay true, since nobody pressed a key:
@@ -947,9 +949,9 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   stood still.
 
 - **A screen that does not keep itself up to date can say how old it is** (`sync::age`), and
-  wakes only when that reads differently (`sync::aging`). Both do nothing while `sync::AGES`
-  is off, so these screens name `r refresh` in the footer. They are settings, rules, orgs, the account, keys,
-  About, a diff. Environments and secrets ask once a minute. What cannot change has no age: a
+  wakes only when that reads differently (`sync::aging`). Both do nothing while
+  `prefs::ages` is off, so these screens name `r refresh` in the footer. They are settings,
+  rules, orgs, the account, keys, About, a diff. Environments and secrets ask once a minute. What cannot change has no age: a
   finished run, a finished job's log. Nor has what is read from disk, the repository list.
 
 - **A toggle that cannot come back is not a toggle.** The Actions screen is

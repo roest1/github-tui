@@ -1289,7 +1289,6 @@ pub(crate) mod tests {
     use crate::gh::Got;
     use crate::paint::unstyled;
     use serde_json::{json, Value};
-    use tui_core::width::width;
 
     /// An answer as GitHub sends one, for a pull request that is ready.
     /// `change` gets the `pullRequest` object to make it anything else.
@@ -1683,8 +1682,9 @@ pub(crate) mod tests {
         let mut r = reader(&fetch);
         assert_eq!(r.status(120), "", "a word before there is anything");
         arrive(&mut r, wire(|_| {}));
-        let fine = crate::sync::corner(0, OPEN_EVERY, None, 120);
-        assert_eq!(width(&r.status(120)), width(&fine));
+        assert_eq!(r.status(120), "");
+        crate::prefs::hold_ages(true);
+        assert!(unstyled(&r.status(120)).ends_with("s ago"));
         for _ in 0..2 {
             r.whole.hurry();
             r.clock();

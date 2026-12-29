@@ -1,0 +1,40 @@
+ 👤 sam-dev  📂 Repos  🏢 Orgs                                                                                               [ ⚙️ Settings ]
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   🔑 Keys     SSH & GPG keys          │Page age  off
+   token scopes     6 granted          │────────────────────────────────────────────────────────────────────────
+   not available here     tokens, 2FA  │How long ago a page was read from GitHub, in the
+ [ page age ]   off                    │top right corner of every screen: 3s ago.
+                                       │
+                                       │It only changes what is shown. Pages keep themselves
+                                       │up to date the same way, and the corner says when
+                                       │that fails, on or off.
+                                       │
+                                       │enter turns it on
+                                       │saved in ~/.config/github-tui/settings.json
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+  enter turn on · r refresh · hjkl navigate · / filter · < collapse · ctrl-c quit

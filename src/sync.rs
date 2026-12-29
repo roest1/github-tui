@@ -2,7 +2,7 @@
 //!
 //! The corner, tui-core's `Screen::status`, has a word where asking fails:
 //! without it an old page looks like a new one. It can have the age of the
-//! oldest answer on show as well (`AGES`).
+//! oldest answer on show as well (`prefs::ages`).
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -10,6 +10,7 @@ use tui_core::Tick;
 
 use crate::gh::{Fetcher, Req, IN_FLIGHT};
 use crate::paint::{OFF, RED, YEL};
+use crate::prefs;
 
 /// The longest wait between two tries of a read that keeps failing.
 const SLOWEST: Duration = Duration::from_secs(60);
@@ -26,11 +27,6 @@ const LONGEST: Duration = Duration::from_secs(10);
 /// How many reads in a row fail before the corner says so. One is a blip: the
 /// next is seconds away.
 const MISSED: u32 = 2;
-
-/// Does the corner of every screen say how old the page is (`3s ago`)? Off: a page
-/// that keeps itself up to date says so by being right, and a count beside it is
-/// one more thing that moves. `true` is all it takes to have it everywhere.
-const AGES: bool = false;
 
 /// One request asked again and again, by a screen that says how often.
 #[derive(Default)]
@@ -166,9 +162,9 @@ fn oldest(fetch: &Fetcher, reqs: &[Req]) -> Option<i64> {
 }
 
 /// What such a screen answers from `tick` with nothing new to draw: `tick`, but
-/// awake when its age reads differently, if it says one (`AGES`).
+/// awake when its age reads differently, if it says one (`prefs::ages`).
 pub fn aging(fetch: &Fetcher, reqs: &[Req], tick: Tick) -> Tick {
-    let Some(age) = oldest(fetch, reqs).filter(|_| AGES) else {
+    let Some(age) = oldest(fetch, reqs).filter(|_| prefs::ages()) else {
         return tick;
     };
     let next = older(age);
@@ -226,10 +222,10 @@ fn short(secs: i64) -> String {
 /// The corner of a window `cols` wide, for an answer `age` seconds old that is
 /// asked for `every` so often. `trouble` is why asking keeps failing.
 ///
-/// Empty while asking works, unless `AGES`.
+/// Empty while asking works, unless `prefs::ages`.
 pub fn corner(age: i64, every: Duration, trouble: Option<&str>, cols: u16) -> String {
     match trouble {
-        _ if AGES => aged(age, every, trouble, cols),
+        _ if prefs::ages() => aged(age, every, trouble, cols),
         Some(why) => format!("{RED}{}{OFF}", word(why)),
         None => String::new(),
     }
@@ -299,8 +295,11 @@ mod tests {
     #[test]
     fn the_corner_speaks_up_when_asking_fails() {
         let why = Some("error connecting to api.github.com");
-        assert!(unstyled(&corner(120, FIVE, why, 80)).starts_with(OFFLINE));
-        assert_eq!(corner(3, FIVE, None, 80).is_empty(), !AGES);
+        assert_eq!(unstyled(&corner(120, FIVE, why, 120)), OFFLINE);
+        assert_eq!(corner(3, FIVE, None, 120), "");
+        prefs::hold_ages(true);
+        assert_eq!(unstyled(&corner(120, FIVE, why, 120)), "offline  2m");
+        assert_eq!(corner(3, FIVE, None, 120), " 3s ago");
     }
 
     #[test]
@@ -334,8 +333,10 @@ mod tests {
             "and no color: it is not late"
         );
         assert!(older(old) <= Duration::from_secs(10));
-        let woken = matches!(aging(&fetch, &both, Tick::Idle), Tick::Wake(_));
-        assert_eq!(woken, AGES, "awake for nothing, or asleep under an age");
+        let woken = || matches!(aging(&fetch, &both, Tick::Idle), Tick::Wake(_));
+        assert!(!woken(), "awake with no age to draw");
+        prefs::hold_ages(true);
+        assert!(woken(), "asleep under an age");
         let soon = Duration::from_millis(5);
         assert!(matches!(
             aging(&fetch, &both, Tick::Wake(soon)),

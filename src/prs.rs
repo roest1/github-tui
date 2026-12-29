@@ -2341,8 +2341,9 @@ mod tests {
         // And the same list again is nothing to draw.
         p.fetch.poll(p.req());
         assert!(matches!(arrive(&mut p, &[(71, "roest1")]), Tick::Wake(_)));
-        let fine = crate::sync::corner(0, p.every(), None, 120);
-        assert_eq!(p.status(120).len(), fine.len());
+        assert_eq!(p.status(120), "");
+        crate::prefs::hold_ages(true);
+        assert!(crate::paint::unstyled(&p.status(120)).ends_with("s ago"));
     }
 
     #[test]

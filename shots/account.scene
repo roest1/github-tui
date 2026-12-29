@@ -15,7 +15,17 @@ keys jj
 wait What this token may do
 shot 16-token-scopes
 
-keys k<cr>
+keys jj
+wait enter turn on
+shot 57-page-age-off
+keys <cr>
+wait 0s ago
+shot 58-page-age-on
+# The other scenes share this home, and theirs is the default.
+keys <cr>
+wait enter turn on
+
+keys kkk<cr>
 wait signing keys
 shot 17-keys
 
