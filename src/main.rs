@@ -30,7 +30,7 @@ fn main() -> std::io::Result<()> {
             println!();
             println!("Enter on a repo opens it as five tabs: about, branches, pull");
             println!("requests, workflow runs and settings (secrets and environments).");
-            println!("It opens on about. The runs");
+            println!("It opens on about, with the keys on the tabs. The runs");
             println!("open with the failing step's log already in the pane; a run");
             println!("still going refreshes itself until it stops, and completed");
             println!("runs are cached, so last week's failure opens instantly in a");

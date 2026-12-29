@@ -146,6 +146,9 @@ impl Screen for RepoHost {
     fn initial_side_sel(&self) -> Option<usize> {
         self.host.initial_side_sel()
     }
+    fn opens_on_tabs(&self) -> bool {
+        self.host.opens_on_tabs()
+    }
     fn name(&self) -> &'static str {
         self.host.name()
     }
@@ -503,6 +506,9 @@ pub(crate) fn open_repo_screen(repo: &Repo, me: &str) -> Option<Box<dyn Screen>>
         ],
     )
     .opening_on(TAB_ABOUT)
+    // Somebody opens a repository for any of its tabs. From a row of About, each
+    // of the others was a `k` away first.
+    .opening_on_strip()
     .pin_last();
     Some(Box::new(crate::lost::Told::new(RepoHost {
         host,

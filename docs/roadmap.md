@@ -34,19 +34,17 @@ them without checking its license and saying so in the pull request.
 
 Out of scope: staging, committing and rebasing. That is lazygit's job.
 
-## 1. A repository opens on its tab strip
+## 1. A repository opens on its tab strip (done)
 
-**What.** Opening a repository puts the keys on the tab strip, with About selected, where
-today they start on About's first row, the description. From the strip `l` goes along
-Branches, Pull Requests, Actions and Settings, and `j` goes down into About. Starting on a
-row meant `k` first, every time, to reach any other tab.
+**What.** Opening a repository puts the keys on the tab strip, with About selected. From
+there `l` goes along Branches, Pull Requests, Actions and Settings, and `j` goes down into
+About. Starting on a row of About meant `k` first, every time, to reach any other tab.
 
-If tui-core has no way for a screen to say it starts on the strip, that is a change there,
-which this scope allows.
+A screen says it starts there with `Screen::opens_on_tabs`, which tui-core got for this.
 
 **Requests.** None added. **Writes.** None.
-**Scene.** Every scene that opens a repository presses `ggk` to reach the strip. They lose
-those keys, and the goldens show the strip lit on the first frame.
+**Scene.** The first tab after a repository is opened takes no `ggk`, and the three shots of
+About show no row with the keys.
 
 ## 2. The merge screen sends nothing GitHub will refuse (done)
 

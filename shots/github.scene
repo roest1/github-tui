@@ -1,5 +1,5 @@
-# The repo list, then every tab of one repo. `ggk` climbs to the tab strip and
-# `j` drops back into the list.
+# The repo list, then every tab of one repo, which opens with the keys on the tab
+# strip. `ggk` climbs back to it and `j` drops into the list.
 size 140 40
 run github
 wait Pair Extraordinaire
@@ -13,7 +13,7 @@ wait Keeps the light on
 shot 03-about
 
 # The README with the window to itself, and back.
-keys l<cr>
+keys jl<cr>
 wait line 1 of
 shot 31-readme-full-width
 keys h
