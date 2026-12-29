@@ -6,9 +6,9 @@ branch · fix/beam-drift
    Diff PR #214     view diff in github-tui         │
    Rename branch     gh api -X POST .../rename      │
    Set as default branch     gh repo edit --defaul… │
+   Start a workflow…     gh workflow run            │
    Open in browser     github.com/sam-dev/lighthou… │
    Delete remote branch     git push origin --d…  ! │
-                                                    │
                                                     │
                                                     │
                                                     │

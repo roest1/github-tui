@@ -51,3 +51,7 @@ api -i repos/sam-dev/lighthouse/environments?per_page=100
 secret list --repo sam-dev/lighthouse --env production --json name,updatedAt
 secret list --repo sam-dev/lighthouse --env staging --json name,updatedAt
 # 23-reviewers
+# 59-workflows
+api -i repos/sam-dev/lighthouse/actions/workflows?per_page=100
+# 60-start-workflow
+api -i repos/sam-dev/lighthouse/contents/.github/workflows/deploy.yml?ref=main
