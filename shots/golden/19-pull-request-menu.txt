@@ -1,4 +1,4 @@
-pull request · #213  Read tide tables from the harbor API                                                                            0s ago
+pull request · #213  Read tide tables from the harbor API
  [ Checkout locally ]   gh pr checkout              │#213 Read tide tables from the harbor API
    Diff     view diff in github-tui                 │mika-ito · 15h · +612 −88 in 3 files
    Changed files     view changed files in github-… │────────────────────────────────────────────────────────────────────────

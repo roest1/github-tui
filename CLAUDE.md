@@ -574,7 +574,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   *The menu is made again when the pull request changed under it* (`PrMenu::sync`):
   `Mark ready` stayed on offer for one just marked ready.
 
-- **An open pull request is kept as it is on GitHub, and the corner says how old it is.**
+- **An open pull request is kept as it is on GitHub, and the corner says when that fails.**
   Nobody should press `r` there, so the footer does not name it; the key still works.
   `pull::Reader` has two clocks (`sync::Clock`), and their constants say why each is as it
   is. What has to stay true:
@@ -595,8 +595,11 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   not a check, nothing came for the last suite of the run measured, and it is one
   subscription for each pull request.
 
-  *The corner is words* (`sync::corner`): `3s`, `40s` in yellow when late, `offline` in red.
-  It is the age of the older of the two answers.
+  *The corner is words* (`sync::corner`): `offline`, `limited` or `failing`, in red, and
+  nothing while asking works. An old page that looks like a new one is what it is there for.
+  `sync::AGES` puts the age beside it on every screen that has a `status` (`3s`, `40s` in
+  yellow when late). It is off, Riley's pick (2026-12-29): what matters is that the page is
+  up to date, not that it counts. So a new screen still hands its `status` over.
 
 - **The merge screen sends no merge GitHub has said it will refuse.** `enter` armed
   `gh pr merge` on a draft and on a conflict, and the `y` bought a refusal. `Standing::plain`

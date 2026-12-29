@@ -1,4 +1,4 @@
-pull request · #203  Bump serde from 1.0.219 to 1.0.228                                                                              0s ago
+pull request · #203  Bump serde from 1.0.219 to 1.0.228
  [ Checkout locally ]   gh pr checkout              │#203 Bump serde from 1.0.219 to 1.0.228
    Diff     view diff in github-tui                 │dependabot · 2w · +6 −6 in 3 files
    Changed files     view changed files in github-… │────────────────────────────────────────────────────────────────────────
