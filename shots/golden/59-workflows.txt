@@ -1,0 +1,40 @@
+start a workflow · main
+ [ deploy ]   deploy.yml             │deploy
+   ci     ci.yml                     │.github/workflows/deploy.yml
+   nightly     nightly.yml  disabled │
+                                     │enter reads its file on this branch, for what it can be started with.
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+                                     │
+  enter open · o browser · r refresh · / filter · < collapse · - back · ctrl-c quit

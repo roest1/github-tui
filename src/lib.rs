@@ -59,6 +59,7 @@ pub mod runs;
 pub mod scopes;
 pub mod secrets;
 pub mod settings;
+pub mod start;
 pub mod steps;
 pub mod sync;
 pub mod time;
@@ -292,6 +293,8 @@ mod tests {
         ("UserSettings", "16-token-scopes"),
         ("Keys", "17-keys"),
         ("Rules", "18-rules"),
+        ("Workflows", "59-workflows"),
+        ("Start", "60-start-workflow"),
         ("Steps", "21-steps"),
         ("EnvMenu", "22-environment-menu"),
         ("Reviewers", "23-reviewers"),

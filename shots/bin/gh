@@ -330,6 +330,73 @@ The motor is on pin 4. It draws two amps when it starts.
 One of 3 A for the lamp, one of 5 A for the horn.
 """}
 
+# By file: name, state, contents. One with an input of each type, one that takes no start by
+# hand, and one that is disabled.
+WORKFLOWS = {
+    "deploy.yml": ("deploy", "active", """name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The tag to put on the lamp boards
+        required: true
+      harbor:
+        type: choice
+        options: [portland, bath, rockland]
+        default: portland
+      target:
+        type: environment
+        default: staging
+      boards:
+        description: How many boards at once
+        type: number
+        default: 2
+      dry_run:
+        description: Say what would be done and do none of it
+        type: boolean
+        default: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo deploy
+"""),
+    "ci.yml": ("ci", "active", """name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo test --locked
+"""),
+    "nightly.yml": ("nightly", "disabled_inactivity", """name: nightly
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo test --locked
+"""),
+}
+
+
+def workflows():
+    """With one GitHub runs by itself, which is under a path that is no file."""
+    listed = [(name, f".github/workflows/{file}", state) for file, (name, state, _) in WORKFLOWS.items()]
+    listed.append(("CodeQL", "dynamic/github-code-scanning/codeql", "active"))
+    return {"total_count": len(listed), "workflows": [
+        {"id": 700 + i, "name": name, "path": path, "state": state}
+        for i, (name, path, state) in enumerate(listed)]}
+
+
 # A 404 that is the answer, so not a request this file is missing.
 ABSENT = object()
 
@@ -460,6 +527,8 @@ def bare(tail):
     """Any repository but the one this file is about: it exists, and has nothing in it."""
     if tail.startswith("actions/runs?"):
         return {"total_count": 0, "workflow_runs": []}
+    if tail.startswith("actions/workflows?"):
+        return {"total_count": 0, "workflows": []}
     if tail.startswith("environments"):
         return {"total_count": 0, "environments": []}
     if tail.startswith("branches?"):
@@ -542,6 +611,11 @@ def api(path):
                  "base": {"ref": "main", "repo": HOME}} for p in prs()]
     if tail.startswith("actions/runs?"):
         return runs(tail)
+    if tail.startswith("actions/workflows?"):
+        return workflows()
+    if m := re.match(r"contents/\.github/workflows/([^/?]+)\?ref=", tail):
+        found = WORKFLOWS.get(m[1])
+        return readme_of(found[2], f".github/workflows/{m[1]}") if found else None
     if m := re.match(r"commits/([0-9a-f]+)/check-runs", tail):
         return check_runs(m[1])
     if m := re.match(r"actions/runs/(\d+)/jobs", tail):

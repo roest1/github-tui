@@ -18,6 +18,7 @@ api -i repos/BurntSushi/ripgrep
 api -i repos/BurntSushi/ripgrep/actions/runs?per_page=100
 api -i repos/BurntSushi/ripgrep/actions/runs?per_page=40
 api -i repos/BurntSushi/ripgrep/actions/runs?per_page=40&branch=main
+api -i repos/BurntSushi/ripgrep/actions/workflows?per_page=100
 api -i repos/BurntSushi/ripgrep/branches?per_page=100
 api -i repos/BurntSushi/ripgrep/community/profile
 api -i repos/BurntSushi/ripgrep/contributors?per_page=100
@@ -29,6 +30,7 @@ api -i repos/harborworks/buoys
 api -i repos/harborworks/buoys/actions/runs?per_page=100
 api -i repos/harborworks/buoys/actions/runs?per_page=40
 api -i repos/harborworks/buoys/actions/runs?per_page=40&branch=main
+api -i repos/harborworks/buoys/actions/workflows?per_page=100
 api -i repos/harborworks/buoys/branches?per_page=100
 api -i repos/harborworks/buoys/community/profile
 api -i repos/harborworks/buoys/contributors?per_page=100
@@ -40,6 +42,7 @@ api -i repos/harborworks/charts
 api -i repos/harborworks/charts/actions/runs?per_page=100
 api -i repos/harborworks/charts/actions/runs?per_page=40
 api -i repos/harborworks/charts/actions/runs?per_page=40&branch=main
+api -i repos/harborworks/charts/actions/workflows?per_page=100
 api -i repos/harborworks/charts/branches?per_page=100
 api -i repos/harborworks/charts/community/profile
 api -i repos/harborworks/charts/contributors?per_page=100
@@ -51,6 +54,7 @@ api -i repos/sam-dev/dotfiles
 api -i repos/sam-dev/dotfiles/actions/runs?per_page=100
 api -i repos/sam-dev/dotfiles/actions/runs?per_page=40
 api -i repos/sam-dev/dotfiles/actions/runs?per_page=40&branch=main
+api -i repos/sam-dev/dotfiles/actions/workflows?per_page=100
 api -i repos/sam-dev/dotfiles/branches?per_page=100
 api -i repos/sam-dev/dotfiles/community/profile
 api -i repos/sam-dev/dotfiles/contributors?per_page=100
@@ -62,6 +66,7 @@ api -i repos/sam-dev/ledger
 api -i repos/sam-dev/ledger/actions/runs?per_page=100
 api -i repos/sam-dev/ledger/actions/runs?per_page=40
 api -i repos/sam-dev/ledger/actions/runs?per_page=40&branch=main
+api -i repos/sam-dev/ledger/actions/workflows?per_page=100
 api -i repos/sam-dev/ledger/branches?per_page=100
 api -i repos/sam-dev/ledger/community/profile
 api -i repos/sam-dev/ledger/contributors?per_page=100
@@ -85,10 +90,23 @@ api -i repos/sam-dev/lighthouse/actions/runs?per_page=40&branch=feat%2Ftide-tabl
 api -i repos/sam-dev/lighthouse/actions/runs?per_page=40&branch=fix%2Fbeam-drift
 api -i repos/sam-dev/lighthouse/actions/runs?per_page=40&branch=fix%2Ffog-horn
 api -i repos/sam-dev/lighthouse/actions/runs?per_page=40&head_sha=SHA
+api -i repos/sam-dev/lighthouse/actions/workflows?per_page=100
 api -i repos/sam-dev/lighthouse/branches?per_page=100
 api -i repos/sam-dev/lighthouse/collaborators?per_page=100
 api -i repos/sam-dev/lighthouse/commits/SHA/check-runs?per_page=100
 api -i repos/sam-dev/lighthouse/community/profile
+api -i repos/sam-dev/lighthouse/contents/.github/workflows/ci.yml?ref=deps%2Fserde
+api -i repos/sam-dev/lighthouse/contents/.github/workflows/ci.yml?ref=feat%2Fkeeper-dashboard
+api -i repos/sam-dev/lighthouse/contents/.github/workflows/ci.yml?ref=feat%2Ftide-tables
+api -i repos/sam-dev/lighthouse/contents/.github/workflows/ci.yml?ref=fix%2Fbeam-drift
+api -i repos/sam-dev/lighthouse/contents/.github/workflows/ci.yml?ref=fix%2Ffog-horn
+api -i repos/sam-dev/lighthouse/contents/.github/workflows/ci.yml?ref=main
+api -i repos/sam-dev/lighthouse/contents/.github/workflows/deploy.yml?ref=deps%2Fserde
+api -i repos/sam-dev/lighthouse/contents/.github/workflows/deploy.yml?ref=feat%2Fkeeper-dashboard
+api -i repos/sam-dev/lighthouse/contents/.github/workflows/deploy.yml?ref=feat%2Ftide-tables
+api -i repos/sam-dev/lighthouse/contents/.github/workflows/deploy.yml?ref=fix%2Fbeam-drift
+api -i repos/sam-dev/lighthouse/contents/.github/workflows/deploy.yml?ref=fix%2Ffog-horn
+api -i repos/sam-dev/lighthouse/contents/.github/workflows/deploy.yml?ref=main
 api -i repos/sam-dev/lighthouse/contents/docs/wiring.md
 api -i repos/sam-dev/lighthouse/contributors?per_page=100
 api -i repos/sam-dev/lighthouse/deployments?environment=production&per_page=5
@@ -115,6 +133,7 @@ api -i repos/sam-dev/tide-clock/actions/runs?per_page=40
 api -i repos/sam-dev/tide-clock/actions/runs?per_page=40&branch=fix%2Ftide-minutes
 api -i repos/sam-dev/tide-clock/actions/runs?per_page=40&branch=main
 api -i repos/sam-dev/tide-clock/actions/runs?per_page=40&head_sha=SHA
+api -i repos/sam-dev/tide-clock/actions/workflows?per_page=100
 api -i repos/sam-dev/tide-clock/branches?per_page=100
 api -i repos/sam-dev/tide-clock/community/profile
 api -i repos/sam-dev/tide-clock/contributors?per_page=100

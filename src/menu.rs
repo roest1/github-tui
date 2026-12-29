@@ -260,6 +260,15 @@ impl Act {
             make: Box::new(make),
         })
     }
+
+    /// `open`, for a screen few people open from this menu: it asks GitHub for
+    /// something of its own, and a menu only looked at should not.
+    pub fn open_later(make: impl Fn() -> Box<dyn Screen> + 'static) -> Self {
+        Act::Open(Opens {
+            ready: None,
+            make: Box::new(make),
+        })
+    }
 }
 
 pub struct Item {

@@ -65,3 +65,23 @@ shot 22-environment-menu
 keys jj<cr>
 wait require 1 reviewer
 shot 23-reviewers
+
+# Back to the branches, to the menu of `main`, the workflows, and into the one with inputs.
+# The required input is filled in, so the command under the form is one that would start.
+# Last, because the form reads the environments, which the shots above are to ask for.
+keys ----
+wait public
+keys <cr>
+wait Keeps the light on
+keys l
+wait fix/beam-drift
+keys j<cr>
+wait Start a workflow
+keys /Start a workflow<cr><cr>
+wait deploy.yml
+shot 59-workflows
+keys <cr>
+wait (required)
+keys <cr>v2.4.0<cr>
+wait version=v2.4.0
+shot 60-start-workflow

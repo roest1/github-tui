@@ -84,7 +84,7 @@ is free, and a review that arrives now shows without `r`.
 "Watch checks" (`gh pr checks --watch`) is dropped: it hands the terminal to gh to show what
 the pane shows.
 
-## 22. Starting a workflow
+## 22. Starting a workflow (done)
 
 **Why.** A workflow with `workflow_dispatch` is started by hand, often to deploy a branch,
 and that takes the browser or a command whose file name and inputs have to be remembered.
@@ -98,8 +98,9 @@ opens the repository's workflows, and one of them opens a form:
   `environment` is picked from the repository's, and the rest are typed.
 - `Start`, which is not armed while a required input is empty, and says which.
 
-A workflow that is disabled, or whose file on that branch has no `workflow_dispatch`, says
-so and opens nothing. A file that cannot be read as YAML says that, never "no inputs".
+A disabled workflow is listed, says why, and opens nothing. One whose file on that branch has
+no `workflow_dispatch` opens a form that says so and has no `Start`: its file is not read
+until it is opened. A file that cannot be read as YAML says that, never "no inputs".
 
 *The inputs are read from the file at that branch*, since that is the version that runs.
 `on` has to be found whether the YAML reader gives it as a word or, as YAML 1.1 does, as
@@ -118,8 +119,21 @@ command, values and all.
 **Scene.** In `deep.scene`, the list and the form.
 **Tests.** Each input type, both readings of `on`, a value beginning with `@`, and a
 required input left empty.
-**Measure first**, in a repository made to be thrown away: what gh prints and how it exits
-with no terminal when it works, and when GitHub refuses a missing input.
+**Measured on 2026-12-29** in a private repository made for this, with gh 2.106.1 and no
+terminal:
+
+- A start that works prints the address of its run on stdout, alone, and exits 0.
+- One that GitHub refuses exits 1, with one line on stderr that names the input or the reason
+  (`Required input 'version' not provided`). It refuses a required input that is missing or
+  empty, a `choice` or `boolean` outside its values, an `environment` the repository does not
+  have, an input the file does not declare, and a branch that is not there.
+- **It takes any text for a `number`** (`many` was started with), so the form is what checks.
+- `-f version=@at.txt` arrives as typed. `-F` sent what the file held.
+- A disabled workflow, and a branch whose file is missing or has no `workflow_dispatch`, are
+  refused too. The last two get the same words, so the form reads the file to tell them apart.
+- An input left out gets the file's default, and so does one sent empty: a default cannot be
+  cleared.
+- A YAML 1.1 reader (Python's) does give `on` as `true`.
 
 ## 23. A branch says which pull request it was merged by
 
