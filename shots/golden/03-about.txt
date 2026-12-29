@@ -21,13 +21,13 @@
         dependabot[bot]      57 commits   bot │• Sounds the horn every thirty seconds in fog
         ana-reyes            12 commits       │• Reads tide tables from the harbor API and keeps a day of them on disk
                                               │
+                                              │Wiring says what goes where, and the fuses what to do when it goes dark. New here? Begin
+                                              │with the quick start.
+                                              │
                                               │Pin │ Drives         │ Idle
                                               │────┼────────────────┼─────
                                               │4   │ the lamp motor │ low
                                               │7   │ the horn relay │ low
-                                              │
-                                              │
-                                              │
                                               │
                                               │
                                               │

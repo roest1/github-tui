@@ -1,4 +1,4 @@
-pull request · #211  Fog horn: one blast every thirty seconds, not every three                                                       0s ago
+pull request · #211  Fog horn: one blast every thirty seconds, not every three
  [ Checkout locally ]   gh pr checkout              │#211 Fog horn: one blast every thirty seconds, not every three
    Diff     view diff in github-tui                 │jo-park · 3d · +9 −9 in 3 files
    Changed files     view changed files in github-… │────────────────────────────────────────────────────────────────────────

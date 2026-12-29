@@ -1371,7 +1371,6 @@ mod tests {
     use super::*;
     use crate::filters::EACH;
     use crate::menu::check;
-    use crate::paint::unstyled;
 
     const RAW: &str = r#"[
       {"number":70,"title":"Add the thing","author":{"login":"roest1"},"assignees":[],
@@ -2283,7 +2282,8 @@ mod tests {
         // And the same list again is nothing to draw.
         p.fetch.poll(p.req());
         assert!(matches!(arrive(&mut p, &[(71, "roest1")]), Tick::Wake(_)));
-        assert!(unstyled(&p.status(120)).ends_with("s ago"));
+        let fine = crate::sync::corner(0, p.every(), None, 120);
+        assert_eq!(p.status(120).len(), fine.len());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-merge · sam-dev/tide-clock #31                                                                                                       0s ago
+merge · sam-dev/tide-clock #31
    ▸ Merge method     merge commit                  │#31 Count the tide in minutes, not hours
    Delete head branch     after merge           [x] │jo-park · 3d · +27 −14 in 3 files
                                                     │────────────────────────────────────────────────────────────────────────
