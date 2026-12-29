@@ -11,7 +11,8 @@ keys j<cr>/lighthouse<cr><cr>
 wait Quick start
 shot 40-half-about
 keys <
-wait > expand
+# The footer counts the lines of the wider pane a frame late.
+wait line 1 of 32
 shot 41-half-collapsed
 keys >h
 keys ggkl

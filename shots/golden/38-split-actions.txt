@@ -35,6 +35,6 @@
 
 
   l opens what is beside this
-  enter jobs & steps · o browser · r refresh
-  b just fix/beam-drift · e rerun · x cancel · L whole log
-  hjkl navigate · / filter · - back · ctrl-c quit
+  enter jobs & steps · o browser · b just fix/beam-drift
+  e rerun · x cancel · L whole log · hjkl navigate
+  / filter · - back · ctrl-c quit

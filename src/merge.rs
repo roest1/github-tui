@@ -114,6 +114,8 @@ struct Armed {
 
 #[derive(Debug, Clone)]
 struct InFlight {
+    /// The row that was asked about.
+    at: At,
     verb: &'static str,
     done_msg: String,
     req: Req,
@@ -170,7 +172,7 @@ impl Merge {
             repo: repo.to_string(),
             number,
             dir: dir.to_path_buf(),
-            reader: Reader::new(repo, number, Arc::clone(&fetch)),
+            reader: Reader::new(repo, number, Arc::clone(&fetch), writes.clone()),
             fetch,
             writes,
             asked: false,
@@ -567,6 +569,10 @@ impl Screen for Merge {
         self.sel
     }
 
+    fn status(&self, cols: u16) -> String {
+        self.reader.status(cols)
+    }
+
     fn tick(&mut self) -> Tick {
         let landed = self.fetch.landed(&mut self.epoch_seen);
         if landed {
@@ -586,8 +592,16 @@ impl Screen for Merge {
         if matches!(self.phase, Phase::Running(_)) {
             return Tick::Wake(SPINNER_EVERY);
         }
-        // GitHub had not worked out yet whether it can merge: asked again
-        // here, a few times, and then left to `r`.
+        // What a command said stops being believed with no answer in: the rows
+        // change then, and the cursor and a pending `y` with them.
+        if self.reader.ticked() {
+            self.sync();
+            return if std::mem::take(&mut self.moved) {
+                Tick::Retarget
+            } else {
+                Tick::Changed
+            };
+        }
         match self.reader.clock() {
             Some(wait) => Tick::Wake(wait),
             None => self.fetch.waiting(),
@@ -613,6 +627,10 @@ impl Screen for Merge {
         };
         let standing = pr.standing();
 
+        let running = match &self.phase {
+            Phase::Running(flight) => Some(flight.at),
+            _ => None,
+        };
         let mut rows = Vec::new();
         for at in self.layout() {
             match at {
@@ -703,6 +721,13 @@ impl Screen for Merge {
                             .detail(detail)
                             .badged(badge, color),
                     );
+                }
+            }
+            // In place of what the row said: that was about before the `y`.
+            if running == Some(at) {
+                if let Some(row) = rows.last_mut() {
+                    let word = self.writes.doing(self.number).unwrap_or("running\u{2026}");
+                    row.badges = vec![(word.into(), idx::YEL)];
                 }
             }
         }
@@ -835,6 +860,7 @@ impl Screen for Merge {
                 let req = armed.req;
                 self.writes.send(&self.fetch, req.clone());
                 self.phase = Phase::Running(InFlight {
+                    at: armed.at,
                     verb,
                     done_msg,
                     req,
@@ -961,7 +987,7 @@ impl Screen for Merge {
             }
             At::Status | At::Nothing => None,
         };
-        let rest = [key("o", "browser"), key("r", "refresh")];
+        let rest = [key("o", "browser")];
         Some(first.into_iter().chain(rest).collect())
     }
 }
@@ -1278,6 +1304,8 @@ mod tests {
             Flow::Dirty
         ));
         assert!(matches!(m.phase, Phase::Running(_)));
+        let said = m.rows()[merge_row].badges.clone();
+        assert_eq!(said, [("merging\u{2026}".to_string(), idx::YEL)]);
         assert_eq!(writes.count(), 0, "not marked until GitHub confirms");
 
         // Land the Req::Do answer.
@@ -1290,6 +1318,19 @@ mod tests {
         m.sync();
         assert!(matches!(m.phase, Phase::Done(_)));
         assert_eq!(writes.count(), 1);
+        // And it is merged, though what was read last says it is open.
+        assert_eq!(m.pr().unwrap().standing().word, "\u{1f7e3} merged");
+        writes.news_is_old();
+        // The rows it lost come first, and are the first tick's.
+        assert!(matches!(m.tick(), Tick::Retarget));
+        // Then GitHub's word is back, and with it the rows: the cursor goes to one.
+        assert!(matches!(m.tick(), Tick::Retarget));
+        assert!(m.pr().unwrap().is_open(), "GitHub's own word is kept out");
+        assert_eq!(
+            Some(m.on),
+            m.start(),
+            "the cursor is left on a row that is gone"
+        );
     }
 
     #[test]
@@ -1714,6 +1755,6 @@ mod tests {
         fetch.settle();
         m.sync();
         assert_eq!(m.rows()[now].badges[0].0, "ready");
-        assert!(matches!(m.tick(), Tick::Idle));
+        assert!(matches!(m.tick(), Tick::Wake(_)), "it stopped asking");
     }
 }

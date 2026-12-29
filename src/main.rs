@@ -51,6 +51,7 @@ fn main() -> std::io::Result<()> {
             println!("  on the runs list: b the other scope · e rerun · x cancel · L log");
         }
         _ => {
+            github::prefs::load();
             let dir = index::root_dir();
             let root = Root::rooted(dir.clone());
             // Standing in a repo seeds the SELECTION, not the root. There is

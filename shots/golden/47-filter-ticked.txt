@@ -36,5 +36,5 @@
                           │
                           │
                           │
-  enter its menu · o browser · r refresh · space tick · a tick all · h filters · hjkl navigate · filtering on "author:sam-dev"
-  / to change · esc to clear · < collapse · - back · ctrl-c quit
+  enter its menu · o browser · space tick · a tick all · h filters · hjkl navigate · filtering on "author:sam-dev" · / to change
+  esc to clear · < collapse · - back · ctrl-c quit

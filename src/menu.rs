@@ -38,6 +38,7 @@
 //! nothing, so nothing is fetched again for it.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -47,7 +48,8 @@ use tui_core::{nav::Action, CommandLine, Flow, FooterItem, Pane, Row, Screen, Ti
 use crate::drafts::{Drafts, Fields};
 use crate::gh::{headline, Fetcher, Got, Req, Secret, IN_FLIGHT};
 use crate::keys::{key, note, said};
-use crate::paint::{BOLD, DIM, GRN, GRY, OFF, ORG, RED};
+use crate::news::{News, HOLD};
+use crate::paint::{idx, BOLD, DIM, GRN, GRY, OFF, ORG, RED};
 
 /// One frame of "still going", from how long it has been. It is only ever in a
 /// footer, which is drawn again on every wake: a pane is cleared to be drawn
@@ -90,6 +92,9 @@ struct Wrote {
     drafts: Drafts,
     /// Sent and not answered yet, with where the answer will be.
     out: RefCell<Vec<(Arc<Fetcher>, Req)>>,
+    /// What the ones that worked made true of each pull request, and when:
+    /// see `news`.
+    news: RefCell<HashMap<u64, (News, Instant)>>,
 }
 
 impl Writes {
@@ -111,12 +116,68 @@ impl Writes {
     pub(crate) fn count(&self) -> u64 {
         let mut landed = 0;
         self.0.out.borrow_mut().retain(|(fetch, req)| {
-            let out = matches!(fetch.get(req), None | Some(Got::Pending));
+            let got = fetch.get(req);
+            let out = matches!(got, None | Some(Got::Pending));
             landed += u64::from(!out);
+            if !out && !matches!(got, Some(Got::Failed(_) | Got::Denied(_))) {
+                self.worked(req);
+            }
             out
         });
         self.0.count.set(self.0.count.get() + landed);
         self.0.count.get()
+    }
+
+    fn worked(&self, req: &Req) {
+        let Some(about) = crate::news::about(req) else {
+            return;
+        };
+        let mut news = self.0.news.borrow_mut();
+        for n in about.numbers {
+            let (said, at) = news
+                .entry(n)
+                .or_insert_with(|| (News::default(), Instant::now()));
+            // What is past its time is not brought back by a later command.
+            if at.elapsed() >= HOLD {
+                *said = News::default();
+            }
+            said.then(about.news.clone());
+            *at = Instant::now();
+        }
+    }
+
+    /// What a command that worked made true of pull request `number`, while
+    /// that goes before what is read.
+    pub(crate) fn news(&self, number: u64) -> Option<News> {
+        self.count();
+        let news = self.0.news.borrow();
+        let (said, at) = news.get(&number)?;
+        (at.elapsed() < HOLD).then(|| said.clone())
+    }
+
+    /// Does any command's word still go before what is read?
+    pub(crate) fn has_news(&self) -> bool {
+        let news = self.0.news.borrow();
+        news.values().any(|(_, at)| at.elapsed() < HOLD)
+    }
+
+    /// Let that time pass. Tests only.
+    #[cfg(test)]
+    pub(crate) fn news_is_old(&self) {
+        for (_, at) in self.0.news.borrow_mut().values_mut() {
+            *at -= HOLD;
+        }
+    }
+
+    /// What a command still out is doing to pull request `number`.
+    pub(crate) fn doing(&self, number: u64) -> Option<&'static str> {
+        self.count();
+        let out = self.0.out.borrow();
+        let abouts = out.iter().filter_map(|(_, req)| crate::news::about(req));
+        abouts
+            .filter(|a| a.numbers.contains(&number))
+            .map(|a| a.doing)
+            .next_back()
     }
 
     /// Is a command still out? What was read before it is about to be wrong,
@@ -803,12 +864,28 @@ impl Screen for Menu {
     }
 
     fn rows(&mut self) -> Vec<Row> {
+        // The row says it too, and not the pane alone: the row is where the
+        // eye was when `y` was pressed.
+        let running = self.running.as_ref().map(|r| r.item);
+        let went = match &self.outcome {
+            _ if running.is_some() => None,
+            Some(Outcome::Ok { item, .. }) => Some((*item, "\u{2713} done", idx::GRN)),
+            Some(Outcome::Err { item, .. }) => Some((*item, "\u{2717} failed", idx::RED)),
+            None => None,
+        };
         self.items
             .iter()
-            .map(|i| {
+            .enumerate()
+            .map(|(at, i)| {
                 let r = Row::leaf(&i.label).detail(i.detail.clone());
+                if running == Some(at) {
+                    return r.badged("running\u{2026}", idx::YEL);
+                }
+                if let Some((_, word, colour)) = went.filter(|(item, ..)| *item == at) {
+                    return r.badged(word, colour);
+                }
                 if i.destructive {
-                    r.badged("!", crate::paint::idx::RED)
+                    r.badged("!", idx::RED)
                 } else {
                     r
                 }

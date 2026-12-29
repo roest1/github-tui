@@ -29,12 +29,14 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   `doc` (a document as a screen, beside its headings, and where each link in one goes), `orgs`
   (the org list and one org's three tabs), `index` (every clone under
   `~/github`, read from disk), `root` (the repo tree — the user level's Repos
-  tab), `runs` (the Actions screen), `steps` (one run as a tree), `gh` (the
+  tab), `news` (what a command made true, before GitHub is read again), `runs` (the Actions screen), `steps` (one run as a tree), `gh` (the
   threaded `gh api` caller and the cross-session cache), `scopes` (what the
   token may do, asked of the token), `model` (the API's types and the one place
   that says what a status MEANS), `render` (the pane bodies), `logs` (step
   slicing, log colouring, and scrubbing what a log may send a terminal), `keys` (which
-  words in a footer are keys), `time`
+  words in a footer are keys), `sync` (how often a screen asks
+  again, and what it says when that fails), `prefs` (this program's own settings, kept in
+  `~/.config/github-tui/settings.json`), `time`
   (ISO 8601 without a date crate), `paint` (the palette), `crawl` (test only: every key on every
   row of every screen, see the eight rules below), plus the lib/bin pair.
 - `shots/` — what tui-core's `shots/run` takes pictures of. `*.scene` are the screens,
@@ -551,8 +553,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
   *`UNKNOWN` is not an answer.* GitHub says it first and works the real one out
   behind the request. The reader asks again every two seconds, five times, and
-  then says it is not known; drawn as `open` it was a merge screen with nothing
-  wrong on it.
+  then says it is not known and asks as often as for any other; drawn as `open` it
+  was a merge screen with nothing wrong on it.
 
   *Green is earned*, as on the list: a check counts as passed only when it says
   so, and the ones that did not are named under the bar.
@@ -572,6 +574,59 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
   *The menu is made again when the pull request changed under it* (`PrMenu::sync`):
   `Mark ready` stayed on offer for one just marked ready.
+
+- **An open pull request is kept as it is on GitHub, and the corner says when that fails.**
+  Nobody should press `r` there, so the footer does not name it; the key still works.
+  `pull::Reader` has two clocks (`sync::Clock`), and their constants say why each is as it
+  is. What has to stay true:
+
+  *Running checks are asked for over REST, every second.* It takes an `ETag`, and a 304 is
+  not counted against the limit. GraphQL takes none, so it is asked for the rest, slower,
+  and at once when a check finishes: whether it can merge is only there.
+
+  *Neither answer takes back a check the other has finished* (`overlaid`). They are read at
+  different times. A merge that was blocked is `UNKNOWN` from that moment to the next full
+  answer: with the last check green and the old word kept, it said a rule was not met.
+
+  *A clock asks with `Fetcher::poll`, a person or a write with `refresh`.* A poll that says
+  the same draws nothing, and one that fails leaves what is on the screen. A `refresh` while
+  a poll is out goes round once more: that answer can be from before the write.
+
+  *Not `gh event listen`* (checked 2026-12-26, a preview): it says when a suite is done and
+  not a check, nothing came for the last suite of the run measured, and it is one
+  subscription for each pull request.
+
+  *The corner is words* (`sync::corner`): `offline`, `limited` or `failing`, in red, and
+  nothing while asking works. An old page that looks like a new one is what it is there for.
+  `page age` in the user's Settings tab (`prefs::ages`) puts the age beside it on every
+  screen that has a `status` (`3s`, `40s` in yellow when late). It is off until turned on,
+  Riley's pick (2026-12-29): what matters is that the page is up to date, not that it counts.
+  So a new screen still hands its `status` over.
+
+- **The pull request list keeps itself up to date too**, with `gh pr list` and one
+  `sync::Clock`. What has to stay true, since nobody pressed a key:
+
+  *The cursor goes with its pull request* (`Prs::follow`), and an open dropdown keeps the
+  options it has (`Sidebar::learn`): a pull request or an author that came in above it put
+  `enter` on another one.
+
+  *One query, not a light one beside it.* It costs 2 points for one pull request or fifty,
+  and a query for the check states alone took as long (measured 2026-12-26).
+
+  *A screen around another hands `status` on*, or it never says that asking fails:
+  `RepoHost`, `Told`, `PrMenu`, `EnvMenu`.
+
+- **What a command did shows when `gh` says it worked, not when GitHub is read again.**
+  A merged pull request was still open for a moment after the merge, which looks like a key
+  that did nothing. `news` reads off the command what it makes true, `menu::Writes` keeps it,
+  and `pull::Reader` and `Prs` lay it over what they read. What has to stay true:
+
+  *Never before `gh` answers.* Until then the row says `merging…` and takes no key, and a
+  failure leaves everything as it was.
+
+  *For ten seconds at most* (`news::HOLD`). An answer from before the command does not take
+  it back, but one that still differs after that is right: `gh pr merge` succeeds for a
+  merge that only went into a queue.
 
 - **The merge screen sends no merge GitHub has said it will refuse.** `enter` armed
   `gh pr merge` on a draft and on a conflict, and the `y` bought a refusal. `Standing::plain`
@@ -874,14 +929,30 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   branch badge only when it is not `main`/`master`. Same rule as `dots`' `off`
   badge.
 
-- **The Actions screen runs TWO clocks, and both stop by themselves.** The list
-  is re-asked every 15s, the selected run's jobs every 5s — each only while the
-  thing it is watching is unfinished, and each re-armed from what ARRIVED
-  rather than on a fixed timer. A list of completed runs schedules nothing, so
-  there is no stop button to find and no timer left running behind a cursor
-  that has moved on. The jobs clock follows the CURSOR, which is the half most
-  easily got wrong: visiting five runs during a build must not leave five
-  timers behind.
+- **Actions, a live run and Branches keep themselves up to date, one screen at a time.**
+  Only the top screen's active tab ticks (tui-core), so nothing is asked for a screen that is
+  not on show. Each constant says why it is what it is. What has to stay true:
+
+  *Every one of these requests is sent with its `ETag`* (`Req::is_polled`). Nearly all answers
+  are then a 304, which is free: with CI running, 33 asks in 45s cost nothing, where 9 had
+  cost 9 requests and 1.9 MB (rust-lang/rust, 2026-12-26). Not a finished run's jobs, which
+  go to disk from an answer that has a body.
+
+  *Only the run under the cursor has its jobs asked for*, and only while it is going. Visiting
+  five runs during a build must not leave five timers behind. That all of its jobs are done
+  does not end it: a `needs:` chain makes the later ones only then, so the list is asked.
+
+  *The cursor goes with its run and its branch* (`Actions::sync`, `Branches::catch_up`). A run
+  that begins comes in at the top, and `x` was then about another one.
+
+  *A running time is drawn by the second* (`sync::ticked`). A 304 draws nothing, and the time
+  stood still.
+
+- **A screen that does not keep itself up to date can say how old it is** (`sync::age`), and
+  wakes only when that reads differently (`sync::aging`). Both do nothing while
+  `prefs::ages` is off, so these screens name `r refresh` in the footer. They are settings,
+  rules, orgs, the account, keys, About, a diff. Environments and secrets ask once a minute. What cannot change has no age: a
+  finished run, a finished job's log. Nor has what is read from disk, the repository list.
 
 - **A toggle that cannot come back is not a toggle.** The Actions screen is
   reachable two ways — the repo's 🚀 tab, and the pull request menu's "Workflow
@@ -924,12 +995,6 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   ago makes nothing arrive, so the screen sat on an empty list saying "no
   workflow runs here yet" about a scope with six runs in it. `toggle_scope`
   calls `sync()` itself now.
-
-  Worth keeping because of how it hid. A live run re-arms the list clock and
-  that refresh DOES bump the epoch, so on any repo with something building the
-  list reappeared a second later and the bug was invisible. It only showed on a
-  scope where everything had finished — which is every commit scope on a pull
-  request that has stopped moving, i.e. most of them.
 
   `Fetcher::seed` exists for this, `#[cfg(test)]` only: `request` reaches the
   network and `get` is the only way back out, so how a screen behaves on an

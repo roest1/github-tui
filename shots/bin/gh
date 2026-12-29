@@ -120,10 +120,10 @@ def pull(repo, num):
     if not p:
         return None
     state, behind, ahead, reviews, auto = STANDING[num]
-    checks = [{"__typename": "CheckRun", "name": name, "status": "COMPLETED" if c["conclusion"] else "IN_PROGRESS",
+    checks = [{"__typename": "CheckRun", "databaseId": num * 10 + i, "startedAt": ago(minutes=1, seconds=42), "name": name, "status": "COMPLETED" if c["conclusion"] else "IN_PROGRESS",
                "conclusion": c["conclusion"] or None, "isRequired": True,
                "checkSuite": {"workflowRun": {"workflow": {"name": "ci"}}}}
-              for name, c in zip(["rust", "clippy"], p["statusCheckRollup"])]
+              for i, (name, c) in enumerate(zip(["rust", "clippy"], p["statusCheckRollup"]))]
     blocked = state in ("BLOCKED", "BEHIND")
     return {"data": {"repository": {
         "mergeCommitAllowed": True, "squashMergeAllowed": True, "rebaseMergeAllowed": True,
@@ -153,6 +153,17 @@ def pull(repo, num):
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {
                 "totalCount": len(checks), "nodes": checks}}}}]},
         }}}}
+
+
+def check_runs(head):
+    """The answer to `pull::runs_req`: what `pull` says of the same checks."""
+    p = next((x for x in open_prs(REPO) if x["headRefOid"] == head), None)
+    if not p:
+        return {"total_count": 0, "check_runs": []}
+    runs = [{"id": p["number"] * 10 + i, "status": "completed" if c["conclusion"] else "in_progress",
+             "conclusion": c["conclusion"].lower() or None, "started_at": ago(minutes=1, seconds=42)}
+            for i, c in enumerate(p["statusCheckRollup"])]
+    return {"total_count": len(runs), "check_runs": runs}
 
 
 def rest_pull(repo, num):
@@ -531,6 +542,8 @@ def api(path):
                  "base": {"ref": "main", "repo": HOME}} for p in prs()]
     if tail.startswith("actions/runs?"):
         return runs(tail)
+    if m := re.match(r"commits/([0-9a-f]+)/check-runs", tail):
+        return check_runs(m[1])
     if m := re.match(r"actions/runs/(\d+)/jobs", tail):
         return jobs(int(m[1]))
     if m := re.match(r"actions/jobs/(\d+)/logs", tail):

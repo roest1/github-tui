@@ -28,6 +28,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Deserialize;
 use tui_core::{nav::Action, Flow, FooterItem, Pane, Row, Screen, Split, Tick};
@@ -37,12 +38,23 @@ use crate::gh::{Fetcher, Got, Req};
 use crate::keys::{key, note, said};
 use crate::menu::{Act, Item, Menu, Writes};
 use crate::paint::{idx, BOLD, DIM, OFF};
-use crate::pull::Reader;
+use crate::pull::{Reader, State};
 use crate::root::PrJump;
+use crate::sync::Clock;
 use crate::time;
 
 /// How many `gh pr list` is asked for.
 const LISTED: usize = 50;
+
+/// Between two asks for the list while a check is running on one of it. An ask is
+/// two points of the 5000 an hour, for one pull request or fifty (2026-12-26).
+const RUNNING_EVERY: Duration = Duration::from_secs(5);
+
+/// The same with nothing running.
+const OPEN_EVERY: Duration = Duration::from_secs(15);
+
+/// The same for a list of closed or merged ones, which seldom changes.
+const CLOSED_EVERY: Duration = Duration::from_secs(60);
 
 /// Everything `gh pr list` is asked for, in one call.
 const FIELDS: &str = "number,title,author,headRefName,headRefOid,baseRefName,reviewDecision,\
@@ -166,6 +178,14 @@ impl Pr {
         }
     }
 
+    /// Whether a check of it has not finished, one that failed already or not.
+    fn running(&self) -> bool {
+        self.status_check_rollup.iter().any(|c| {
+            c.conclusion.as_deref().unwrap_or_default().is_empty()
+                && matches!(c.state.as_deref(), None | Some("" | "PENDING" | "EXPECTED"))
+        })
+    }
+
     /// What `/` can ask for by name, under the names github.com's own search
     /// takes. `me` has a second name there, so it has one here.
     fn fields(&self, me: &str) -> Vec<(&'static str, String)> {
@@ -280,6 +300,9 @@ pub struct Prs {
     ticks: Ticks,
     side: Sidebar,
     epoch_seen: u64,
+    clock: Clock,
+    /// What is listed is a command's word for it, over what was read.
+    ahead: bool,
     error: Option<String>,
     /// `r` was pressed and nothing has landed since. Said in the footer,
     /// because the list on show is still the old one until it does.
@@ -313,7 +336,7 @@ impl Prs {
                 name: "new pull request",
             },
         ]);
-        let me_ = Self {
+        let mut me_ = Self {
             repo: repo.to_string(),
             dir: dir.to_path_buf(),
             fetch,
@@ -323,6 +346,8 @@ impl Prs {
             ticks: Ticks::default(),
             side,
             epoch_seen: 0,
+            clock: Clock::default(),
+            ahead: false,
             error: None,
             refreshing: false,
             sel: 0,
@@ -382,13 +407,14 @@ impl Prs {
         if self.state() != "open" {
             self.side.choose(STATE, 0);
             self.prs.clear();
+            self.shown.clear();
             self.ticks.clear();
             self.ask();
             return self.sync();
         }
         if self.jump_asked != Some(target) {
             self.jump_asked = Some(target);
-            self.fetch.refresh(self.req());
+            self.again();
             return false;
         }
         self.jump_asked = None;
@@ -428,19 +454,48 @@ impl Prs {
         }
     }
 
-    fn ask(&self) {
-        self.fetch.request(self.req());
+    /// Ask for a list that is new to this screen. One the fetcher has already is
+    /// shown as it is, and the clock asks for it at its next turn.
+    fn ask(&mut self) {
+        self.clock = Clock::default();
+        let req = self.req();
+        self.fetch.request(req.clone());
+        if self.fetch.flying(&req) {
+            self.clock.restart();
+        }
     }
 
-    /// Read whatever has landed. True when that is the pull request another tab
-    /// asked for, so the cursor has to go to it.
+    /// Ask again now, for somebody waiting or after a write.
+    fn again(&mut self) {
+        self.clock.restart();
+        self.fetch.refresh(self.req());
+    }
+
+    /// How often the list is asked for as things are.
+    fn every(&self) -> Duration {
+        match self.state() {
+            _ if self.ahead => RUNNING_EVERY,
+            "closed" | "merged" => CLOSED_EVERY,
+            _ if self.prs.iter().any(Pr::running) => RUNNING_EVERY,
+            _ => OPEN_EVERY,
+        }
+    }
+
+    /// Read whatever has landed. True when the cursor has to go to `self.sel`:
+    /// to the pull request another tab asked for, or along with the one it was
+    /// on, which the new list has on another row.
     fn sync(&mut self) -> bool {
         self.refreshing = false;
+        let on = match self.at(self.sel) {
+            At::Pr(i) => Some(self.prs[i].number),
+            _ => None,
+        };
         match self.fetch.get(&self.req()) {
             Some(Got::Json(v)) => match Vec::<Pr>::deserialize(v.as_ref()) {
                 Ok(prs) => {
                     self.prs = prs;
                     self.error = None;
+                    self.overlay();
                     let prs = &self.prs;
                     self.ticks.keep(|n| prs.iter().any(|p| p.number == n));
                     self.learn_options();
@@ -452,7 +507,47 @@ impl Prs {
             _ => {}
         }
         self.apply();
-        self.apply_jump()
+        let moved = on.is_some_and(|n| self.follow(n));
+        self.apply_jump() || moved
+    }
+
+    /// Lay what the commands that worked made true over what was read. One that
+    /// was closed leaves the list of open ones here, and not when GitHub's
+    /// next answer has it.
+    fn overlay(&mut self) {
+        let wanted = self.state().to_ascii_uppercase();
+        let before = self.prs.len();
+        let mut ahead = false;
+        let writes = &self.writes;
+        self.prs.retain_mut(|pr| {
+            let Some(news) = writes.news(pr.number) else {
+                return true;
+            };
+            if let Some(draft) = news.draft {
+                ahead |= std::mem::replace(&mut pr.is_draft, draft) != draft;
+            }
+            let Some(state) = news.state else {
+                return true;
+            };
+            let word = state_word(state);
+            ahead |= pr.state.as_deref() != Some(word);
+            pr.state = Some(word.into());
+            wanted == "ALL" || wanted == word
+        });
+        self.ahead = ahead || self.prs.len() != before;
+    }
+
+    /// Keep the cursor on pull request `number`, or in the list when it is gone.
+    /// True when that is another row.
+    fn follow(&mut self, number: u64) -> bool {
+        if !self.listed() {
+            return false;
+        }
+        let now = match self.numbers().iter().position(|&n| n == number) {
+            Some(at) => at + 1,
+            None => self.sel.min(self.shown.len()),
+        };
+        std::mem::replace(&mut self.sel, now) != now
     }
 
     /// Fill the user and label dropdowns from the pull requests themselves.
@@ -588,6 +683,15 @@ impl Prs {
         )))
     }
 
+    /// What `tick` answers after a `sync`.
+    fn synced(&mut self, moved: bool) -> Tick {
+        if !moved {
+            return Tick::Changed;
+        }
+        self.side.stay();
+        Tick::Retarget
+    }
+
     fn pr_menu(&self, pr: &Pr) -> PrMenu {
         let made = Made {
             repo: self.repo.clone(),
@@ -596,6 +700,15 @@ impl Prs {
             writes: self.writes.clone(),
         };
         PrMenu::of(made, pr.clone())
+    }
+}
+
+/// A state as `gh pr list` spells it.
+fn state_word(state: State) -> &'static str {
+    match state {
+        State::Open => "OPEN",
+        State::Closed => "CLOSED",
+        State::Merged => "MERGED",
     }
 }
 
@@ -884,7 +997,12 @@ impl PrMenu {
     fn of(made: Made, pr: Pr) -> Self {
         Self {
             menu: made.menu(&pr),
-            reader: Reader::new(&made.repo, pr.number, Arc::clone(&made.fetch)),
+            reader: Reader::new(
+                &made.repo,
+                pr.number,
+                Arc::clone(&made.fetch),
+                made.writes.clone(),
+            ),
             epoch_seen: made.fetch.epoch(),
             wrote: made.writes.count(),
             made,
@@ -900,11 +1018,7 @@ impl PrMenu {
         let Some(pull) = self.reader.got().map(|a| &a.pull) else {
             return false;
         };
-        let state = match pull.state {
-            crate::pull::State::Open => "OPEN",
-            crate::pull::State::Closed => "CLOSED",
-            crate::pull::State::Merged => "MERGED",
-        };
+        let state = state_word(pull.state);
         if pull.draft == self.pr.is_draft && self.pr.state.as_deref() == Some(state) {
             return false;
         }
@@ -922,6 +1036,10 @@ impl Screen for PrMenu {
         self.menu.title()
     }
 
+    fn status(&self, cols: u16) -> String {
+        self.reader.status(cols)
+    }
+
     fn focus(&mut self, sel: usize) {
         self.sel = sel;
         self.menu.focus(sel);
@@ -934,10 +1052,13 @@ impl Screen for PrMenu {
             self.reader.refresh();
         }
         let landed = self.made.fetch.landed(&mut self.epoch_seen);
-        if landed {
+        // What a command said stops being believed with no answer in, and the
+        // menu is then for a pull request that is not there.
+        let ticked = self.reader.ticked();
+        if landed || ticked {
             self.sync();
         }
-        if landed || matches!(menu, Tick::Changed) {
+        if landed || ticked || matches!(menu, Tick::Changed) {
             return Tick::Changed;
         }
         match (menu, self.reader.clock()) {
@@ -995,9 +1116,7 @@ impl Screen for PrMenu {
         said(self)
     }
     fn footer_items(&self) -> Option<Vec<FooterItem>> {
-        let mut items = self.menu.footer_items()?;
-        items.push(key("r", "refresh"));
-        Some(items)
+        self.menu.footer_items()
     }
 }
 
@@ -1088,17 +1207,31 @@ impl Screen for Prs {
         if wrote || self.stale {
             self.stale = false;
             self.epoch_seen = self.fetch.epoch();
-            self.fetch.refresh(self.req());
-            return Tick::Changed;
+            // With what it did, and not once the list is here again.
+            let moved = self.sync();
+            self.again();
+            return self.synced(moved);
+        }
+        // Nothing vouches for it any more, so what was read is right.
+        if self.ahead && !self.writes.has_news() {
+            let moved = self.sync();
+            return self.synced(moved);
         }
         if self.fetch.landed(&mut self.epoch_seen) {
-            return if self.sync() {
-                Tick::Retarget
-            } else {
-                Tick::Changed
-            };
+            let moved = self.sync();
+            return self.synced(moved);
         }
-        self.fetch.waiting()
+        let mut wait = self.clock.turn(&self.fetch, &self.req(), self.every());
+        if self.fetch.pending() {
+            wait = wait.min(crate::gh::IN_FLIGHT);
+        }
+        // Awake for the next second, for the age in the corner.
+        Tick::Wake(wait.min(crate::sync::second()))
+    }
+
+    fn status(&self, cols: u16) -> String {
+        self.clock
+            .status(&self.fetch, &self.req(), self.every(), cols)
     }
 
     fn sidebar(&mut self) -> Vec<Row> {
@@ -1144,8 +1277,12 @@ impl Screen for Prs {
                 pr.author_login(),
                 pr.age(),
                 pr.shape()
-            ));
-            r = r.badged(review, rc);
+            ))
+            .moves_as(pr.number);
+            r = match self.writes.doing(pr.number) {
+                Some(doing) => r.badged(doing, idx::YEL),
+                None => r.badged(review, rc),
+            };
             if let Some((c, cc)) = pr.checks() {
                 r = r.badged(c, cc);
             }
@@ -1179,7 +1316,13 @@ impl Screen for Prs {
     }
 
     fn on_sidebar(&mut self, action: Action, sel: usize) -> Flow {
-        match self.side.on_action(action, sel) {
+        let pressed = self.side.on_action(action, sel);
+        // What an open dropdown did not take while it was open. Nothing is
+        // known while the list is on its way, and what was picked stays.
+        if !self.prs.is_empty() {
+            self.learn_options();
+        }
+        match pressed {
             Pressed::Flow(flow) => flow,
             Pressed::Run => self.create(),
             Pressed::Set(STATE, flow) => {
@@ -1188,6 +1331,7 @@ impl Screen for Prs {
                 self.jump_asked = None;
                 // Only `state` changes which pull requests EXIST.
                 self.prs.clear();
+                self.shown.clear();
                 self.ticks.clear();
                 // The error was about the state being left. Kept, it
                 // drew "could not list" over a list still on its way.
@@ -1245,7 +1389,7 @@ impl Screen for Prs {
                 Flow::Retarget
             }
             (Action::Key('r'), _) => {
-                self.fetch.refresh(self.req());
+                self.again();
                 self.refreshing = true;
                 Flow::Dirty
             }
@@ -1268,11 +1412,10 @@ impl Screen for Prs {
             At::Pr(_) => vec![key("enter", "its menu"), key("o", "browser")],
             At::Nothing => Vec::new(),
         };
-        items.push(if self.refreshing {
-            note("refreshing\u{2026}")
-        } else {
-            key("r", "refresh")
-        });
+        // Not `r`, which still works: the list keeps itself up to date.
+        if self.refreshing {
+            items.push(note("refreshing\u{2026}"));
+        }
         items.extend([
             key("space", "tick"),
             key("a", "tick all"),
@@ -2159,12 +2302,76 @@ mod tests {
         seed(&p, "all", RAW);
         pick(&mut p, STATE, "all");
         p.focus(1);
-        assert!(p.footer().contains("r refresh"), "{}", p.footer());
+        assert!(!p.footer().contains("refresh"), "{}", p.footer());
         assert!(matches!(p.on_action(Action::Key('r'), 1), Flow::Dirty));
         assert!(p.footer().contains("refreshing"), "{}", p.footer());
-        assert!(!p.footer().contains("r refresh"), "{}", p.footer());
         p.sync();
-        assert!(p.footer().contains("r refresh"), "{}", p.footer());
+        assert!(!p.footer().contains("refresh"), "{}", p.footer());
+    }
+
+    fn arrive(p: &mut Prs, list: &[(u64, &str)]) -> Tick {
+        let list: Vec<serde_json::Value> = list
+            .iter()
+            .map(|(n, who)| {
+                let mut pr = serde_json::from_str::<serde_json::Value>(RAW).unwrap()[0].take();
+                pr["number"] = (*n).into();
+                pr["author"]["login"] = (*who).into();
+                pr
+            })
+            .collect();
+        p.fetch.arrive(&p.req(), Got::Json(Arc::new(list.into())));
+        p.tick()
+    }
+
+    /// Nobody pressed a key, so nobody expects `enter` to be on another one.
+    #[test]
+    fn the_cursor_goes_with_its_pull_request_when_the_list_moves() {
+        let mut p = screen();
+        arrive(&mut p, &[(70, "roest1"), (69, "roest1"), (68, "roest1")]);
+        p.focus(2);
+        p.fetch.poll(p.req());
+        let tick = arrive(&mut p, &[(71, "roest1"), (70, "roest1"), (69, "roest1")]);
+        assert!(matches!(tick, Tick::Retarget));
+        assert_eq!(p.initial_sel(), 3, "not on #69 any more");
+        // Merged by somebody else: the cursor stays in the list.
+        p.fetch.poll(p.req());
+        let tick = arrive(&mut p, &[(71, "roest1")]);
+        assert!(matches!(tick, Tick::Retarget));
+        assert_eq!(p.initial_sel(), 1);
+        // And the same list again is nothing to draw.
+        p.fetch.poll(p.req());
+        assert!(matches!(arrive(&mut p, &[(71, "roest1")]), Tick::Wake(_)));
+        assert_eq!(p.status(120), "");
+        crate::prefs::hold_ages(true);
+        assert!(crate::paint::unstyled(&p.status(120)).ends_with("s ago"));
+    }
+
+    #[test]
+    fn an_open_dropdown_keeps_its_options_while_the_list_changes() {
+        let mut p = screen();
+        arrive(&mut p, &[(70, "ana"), (69, "bo")]);
+        p.on_sidebar(Action::Activate, CREATED);
+        let options =
+            |p: &mut Prs| -> Vec<String> { p.sidebar().iter().map(|r| r.label.clone()).collect() };
+        let before = options(&mut p);
+        p.fetch.poll(p.req());
+        arrive(&mut p, &[(71, "cy"), (70, "ana"), (69, "bo")]);
+        assert_eq!(options(&mut p), before, "it moved under the cursor");
+        p.on_sidebar(Action::Activate, CREATED);
+        p.on_sidebar(Action::Activate, CREATED);
+        assert!(options(&mut p).contains(&"cy".to_string()));
+    }
+
+    #[test]
+    fn a_running_check_is_asked_about_sooner() {
+        let mut p = screen();
+        arrive(&mut p, &[(70, "roest1")]);
+        assert_eq!(p.every(), OPEN_EVERY);
+        p.prs[0].status_check_rollup =
+            serde_json::from_str(r#"[{"conclusion":"","state":null}]"#).unwrap();
+        assert_eq!(p.every(), RUNNING_EVERY);
+        p.side.choose(STATE, 2);
+        assert_eq!(p.every(), CLOSED_EVERY);
     }
 
     /// Changing `state` is the only control that refetches, because it is the
@@ -2211,8 +2418,88 @@ mod tests {
         assert!(matches!(menu.on_action(Action::Activate, row), Flow::Dirty));
         assert!(matches!(menu.on_action(Action::Key('y'), row), Flow::Dirty));
         assert!(!crate::gh::probe::commands().is_empty());
-        crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(serde_json::Value::Null)));
+        // The list is on its way too, and is not what a command answers.
+        crate::gh::probe::land(|_, req, _| match req {
+            Req::Cmd { .. } => Got::Json(Arc::new(serde_json::from_str(RAW).unwrap())),
+            _ => Got::Json(Arc::new(serde_json::Value::Null)),
+        });
         assert!(matches!(menu.tick(), Tick::Changed));
+    }
+
+    /// A merge that went into a queue is a success to `gh`, and GitHub goes on
+    /// saying open. The menu was left with the rows of what the command said.
+    #[test]
+    fn a_menu_is_made_again_when_github_never_agreed() {
+        let mut p = screen();
+        let Flow::Push(mut menu) = p.on_action(Action::Activate, 1) else {
+            panic!("enter on a pull request opens its menu");
+        };
+        let pull = crate::pull::req("roest1/dotfiles", nums(&p)[0]);
+        // GitHub says open throughout.
+        let answer = |req: &Req| match req {
+            req if *req == pull => Got::Json(Arc::new(crate::pull::tests::wire(|_| {}))),
+            Req::Cmd { .. } => Got::Json(Arc::new(serde_json::from_str(RAW).unwrap())),
+            _ => Got::Json(Arc::new(serde_json::Value::Null)),
+        };
+        let offers =
+            |menu: &mut Box<dyn Screen>| menu.rows().iter().position(|r| r.label == "Close");
+
+        let row = offers(&mut menu).expect("an open pull request can be closed");
+        crate::gh::probe::land(|_, req, _| answer(req));
+        menu.tick();
+        menu.on_action(Action::Activate, row);
+        menu.on_action(Action::Key('y'), row);
+        crate::gh::probe::land(|_, req, _| answer(req));
+        menu.tick();
+        assert_eq!(offers(&mut menu), None, "gh said it is closed");
+
+        p.writes.news_is_old();
+        menu.tick();
+        assert!(offers(&mut menu).is_some(), "GitHub says it is open");
+    }
+
+    /// `gh` said it is closed, and the list GitHub gives can be from before.
+    #[test]
+    fn a_closed_pull_request_leaves_the_list_before_github_says_so() {
+        let mut p = screen();
+        let Flow::Push(mut menu) = p.on_action(Action::Activate, 1) else {
+            panic!("enter on a pull request opens its menu");
+        };
+        run_row(&mut menu, "Close");
+        drop(menu);
+        p.tick();
+        assert_eq!(nums(&p), vec![69, 68], "still listed as open");
+        assert_eq!(p.every(), RUNNING_EVERY, "nothing asks whether it is so");
+        // The same old list again does not bring it back.
+        crate::gh::probe::land(|_, _, _| Got::Json(Arc::new(serde_json::from_str(RAW).unwrap())));
+        p.tick();
+        assert_eq!(nums(&p), vec![69, 68]);
+        // GitHub never agreed, so GitHub is right.
+        p.writes.news_is_old();
+        p.tick();
+        assert_eq!(nums(&p), vec![70, 69, 68]);
+    }
+
+    #[test]
+    fn a_row_says_what_is_being_done_to_it_and_a_failure_puts_it_back() {
+        let mut p = screen();
+        let Flow::Push(mut menu) = p.on_action(Action::Activate, 1) else {
+            panic!("enter on a pull request opens its menu");
+        };
+        let row = menu.rows().iter().position(|r| r.label == "Close").unwrap();
+        let before = p.rows()[1].badges.clone();
+        menu.on_action(Action::Activate, row);
+        menu.on_action(Action::Key('y'), row);
+        assert_eq!(menu.rows()[row].badges[0].0, "running\u{2026}");
+        assert_eq!(p.rows()[1].badges[0].0, "closing\u{2026}");
+        crate::gh::probe::land(|_, req, _| match req {
+            Req::Cmd { .. } => Got::Json(Arc::new(serde_json::from_str(RAW).unwrap())),
+            _ => Got::Failed("no".into()),
+        });
+        menu.tick();
+        assert_eq!(menu.rows()[row].badges[0].0, "\u{2717} failed");
+        p.tick();
+        assert_eq!(p.rows()[1].badges, before);
     }
 
     /// A menu that ran something is followed by a re-read, for one pull

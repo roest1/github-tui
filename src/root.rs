@@ -83,6 +83,9 @@ impl RepoHost {
 }
 
 impl Screen for RepoHost {
+    fn status(&self, cols: u16) -> String {
+        self.host.status(cols)
+    }
     fn title(&self) -> String {
         self.host.title()
     }

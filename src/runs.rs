@@ -8,23 +8,16 @@
 //! ## The two clocks
 //!
 //! A run list goes stale; a run in flight changes. Those are different
-//! intervals and the screen runs both:
+//! intervals and the screen runs both, for as long as it is on show:
 //!
-//!   * the LIST is re-asked every 15s, but only while something on it is still
-//!     going. A list of finished runs cannot change except by someone pushing,
-//!     and `r` is there for that.
-//!   * the SELECTED run's jobs are re-asked every 5s, again only while it is
-//!     live. That is what makes a step flip from queued to running to green
-//!     under the cursor without a keystroke.
-//!
-//! Both stop by themselves the moment the thing they are watching finishes,
-//! which is the property the fzf implementation got from a preview rescheduling
-//! its own tick, and the reason neither needs a stop button.
+//!   * the LIST, more often while something on it is going. With all of them
+//!     finished it is still asked for, or a run that begins shows only after `r`.
+//!   * the SELECTED run's jobs, while it is live. That is what makes a step flip
+//!     from queued to running to green under the cursor without a keystroke.
 //!
 //! They are reported through `Tick::Wake`, NOT `Tick::Busy`. Busy sets the poll
 //! timeout to one frame, so a nine-minute run would have spun the process at
-//! 60fps for nine minutes to notice something that can only arrive on a
-//! five-second boundary.
+//! 60fps for nine minutes.
 //!
 //! ## What the list column says, and what it does not
 //!
@@ -48,13 +41,24 @@ use crate::gh::{self, Fetcher, Got, Maybe, Req, IN_FLIGHT};
 use crate::index::Repo;
 use crate::keys::{key, note, said};
 use crate::model::{Job, Run};
+use crate::news::HOLD;
 use crate::paint::{DIM, OFF, ORG};
 use crate::scopes::Denied;
 use crate::steps::Steps;
+use crate::sync::{self, Clock};
 use crate::{logs, render, time};
 
+// An answer that says the same is a 304 and free, and that is nearly all of them:
+// with two runs going the list was new once in 17 asks, and a run's jobs twice in
+// 23 (measured 2026-12-26). Each still takes GitHub 0.4s, so none is asked for
+// every second.
+
+/// The list, while a run in it is going: how late the list is to say it is over.
+pub(crate) const LIVE_EVERY: Duration = Duration::from_secs(5);
+/// The list, with every run finished: how late a new one shows.
 const LIST_EVERY: Duration = Duration::from_secs(15);
-const JOBS_EVERY: Duration = Duration::from_secs(5);
+/// The jobs of the run under the cursor, while it is going: how late a step shows.
+pub(crate) const JOBS_EVERY: Duration = Duration::from_secs(2);
 /// How long paging a log may block. Long enough for a cold 15KB fetch on a bad
 /// connection, short enough that a hung network does not feel like a crash.
 const PAGER_WAIT: Duration = Duration::from_secs(10);
@@ -255,12 +259,19 @@ pub struct Actions {
     error: Option<String>,
     status: String,
     epoch_seen: u64,
-    list_due: Option<Instant>,
-    jobs_due: Option<Instant>,
+    list: Clock,
+    /// The run under the cursor, and nobody else's: see `watching`.
+    jobs: Clock,
+    /// The jobs `jobs` last brought, to tell once that all of them are done.
+    jobs_seen: Option<Arc<Vec<Job>>>,
     sel: usize,
     pending: Option<Pending>,
     /// What `y` has sent and GitHub has not answered yet. See `act`.
     sent: Vec<Pending>,
+    /// When GitHub last took one of them. The list can be behind it for a moment.
+    took: Option<Instant>,
+    /// The second a running time was last drawn at. See `sync::ticked`.
+    drawn: i64,
 }
 
 impl Actions {
@@ -289,7 +300,7 @@ impl Actions {
             .branch
             .clone()
             .filter(|b| !b.starts_with("detached at "));
-        let me = Self {
+        let mut me = Self {
             fetch: Arc::new(Fetcher::new(&slug)),
             repo: slug,
             // All branches on arrival. A repo you have just opened is one you
@@ -305,13 +316,16 @@ impl Actions {
             error: None,
             status: String::new(),
             epoch_seen: 0,
-            list_due: None,
-            jobs_due: None,
+            list: Clock::default(),
+            jobs: Clock::default(),
+            jobs_seen: None,
             sel: 0,
             pending: None,
             sent: Vec::new(),
+            took: None,
+            drawn: 0,
         };
-        me.fetch.request(me.list_req());
+        me.ask_list();
         Some(me)
     }
 
@@ -328,7 +342,7 @@ impl Actions {
     /// run's jobs and logs are, so drilling into a run from here reuses
     /// whatever the Actions tab has already fetched.
     pub fn for_commit(repo: &str, sha: &str, branch: Option<&str>, fetch: Arc<Fetcher>) -> Self {
-        let me = Self {
+        let mut me = Self {
             fetch,
             repo: repo.to_string(),
             scope: Scope::Commit(sha.to_string()),
@@ -343,13 +357,16 @@ impl Actions {
             error: None,
             status: String::new(),
             epoch_seen: 0,
-            list_due: None,
-            jobs_due: None,
+            list: Clock::default(),
+            jobs: Clock::default(),
+            jobs_seen: None,
             sel: 0,
             pending: None,
             sent: Vec::new(),
+            took: None,
+            drawn: 0,
         };
-        me.fetch.request(me.list_req());
+        me.ask_list();
         me
     }
 
@@ -392,81 +409,88 @@ impl Actions {
         self.runs.get(sel)
     }
 
-    /// Whether the selected run's jobs are worth asking for again.
-    ///
-    /// A run still going, whose jobs in hand have not all finished. Once they
-    /// have, another poll can only return the same thing -- unless the run
-    /// has more jobs to create, and the list is what knows that. See `sync`.
-    fn watching(&self, sel: usize) -> bool {
-        self.run(sel).is_some_and(|run| {
-            !run.verdict().done()
-                && !matches!(self.jobs_of(run), Maybe::Got(jobs) if all_completed(&jobs))
-        })
+    /// Whether the jobs of the run at `sel` are asked for again: while it is
+    /// going. Also once every job in hand is done, because those of a `needs:`
+    /// chain do not exist until what they wait on has finished.
+    fn watching(&self, sel: usize) -> Option<Req> {
+        let run = self.run(sel).filter(|run| !run.verdict().done())?;
+        Some(self.jobs_req(run))
     }
 
-    /// Pull whatever has landed into our own state.
-    fn sync(&mut self) {
+    fn ask_list(&mut self) {
+        let req = self.list_req();
+        self.list.open(&self.fetch, req);
+    }
+
+    /// Ask for the list again, for a key or a command that ran.
+    fn again(&mut self) {
+        self.fetch.refresh(self.list_req());
+        self.list.restart();
+    }
+
+    /// How often the list is asked for as things are.
+    fn every(&self) -> Duration {
+        let took = self.took.is_some_and(|at| at.elapsed() < HOLD);
+        match took || self.runs.iter().any(|r| !r.verdict().done()) {
+            true => LIVE_EVERY,
+            false => LIST_EVERY,
+        }
+    }
+
+    /// Asking again does not grant a scope; `gh auth refresh` does.
+    fn refused(&self) -> bool {
+        matches!(self.fetch.get(&self.list_req()), Some(Got::Denied(_)))
+    }
+
+    /// Pull whatever has landed into our own state. True when the cursor has to
+    /// go to `self.sel`: a run that has just begun came in above the one it was on.
+    fn sync(&mut self) -> bool {
         self.hear_back();
-        let now = Instant::now();
-        // Did the LIST come back, as opposed to anything else? This runs on
-        // every arrival, and the answer in the map is the same list until its
-        // own refresh lands.
-        let mut listed = false;
+        let on = self.run(self.sel).map(|r| r.id);
+        let before = self.sel;
+        // `refreshing` is over when it is answered, and an answer can be that
+        // nothing has changed.
+        if !self.fetch.flying(&self.list_req()) {
+            refreshed(&mut self.status);
+        }
         match self.fetch.get(&self.list_req()) {
             Some(Got::Runs(runs)) => {
+                self.error = None;
                 if arrived(&self.list_seen, &runs) {
-                    listed = true;
                     self.runs = runs.as_ref().clone();
                     let mut names: Vec<&str> =
                         self.runs.iter().filter_map(|r| r.name.as_deref()).collect();
                     names.sort_unstable();
                     names.dedup();
                     self.multi = names.len() > 1;
-                    // Re-armed from what arrived rather than on a fixed
-                    // timer: a list of finished runs schedules nothing.
-                    //
-                    // And only when the list ITSELF arrived. Done on every
-                    // arrival, the five-second jobs poll of a live run pushed
-                    // this deadline fifteen seconds out three times before it
-                    // could fall due, so the list was never asked again: the
-                    // run never showed as finished, and so its jobs were
-                    // polled for as long as the screen stayed open.
-                    self.list_due = self
-                        .runs
-                        .iter()
-                        .any(|r| !r.verdict().done())
-                        .then(|| now + LIST_EVERY);
                     self.list_seen = Some(runs);
-                    refreshed(&mut self.status);
                 }
-                self.error = None;
             }
-            Some(Got::Failed(e)) => {
-                self.error = Some(e);
-                refreshed(&mut self.status);
-            }
+            Some(Got::Failed(e)) => self.error = Some(e),
             // Refused for want of a scope is an answer, and "no workflow runs
-            // here yet" is not what it says. Asking again every fifteen
-            // seconds would not change it either; `gh auth refresh` does.
-            Some(Got::Denied(d)) => {
-                self.error = Some(denied(&d));
-                self.list_due = None;
-                refreshed(&mut self.status);
-            }
+            // here yet" is not what it says.
+            Some(Got::Denied(d)) => self.error = Some(denied(&d)),
             _ => {}
         }
-        // Whatever the cursor is on drives the jobs clock, and what arrived is
-        // what re-arms it: a live run whose jobs have all completed is not
-        // asked again.
-        //
-        // A list that has just arrived still calling the run live overrules
-        // that once. Jobs in a `needs:` chain do not exist until what they
-        // wait on has finished, so "every job has completed" can be true of a
-        // run with half its work ahead of it -- and the list is the only
-        // thing here that says which.
-        let live = self.run(self.sel).is_some_and(|r| !r.verdict().done());
-        self.jobs_due = (self.watching(self.sel) || (listed && live)).then(|| now + JOBS_EVERY);
+        if let Some(on) = on.filter(|_| self.error.is_none()) {
+            self.sel = match self.runs.iter().position(|r| r.id == on) {
+                Some(at) => at,
+                None => self.sel.min(self.runs.len().saturating_sub(1)),
+            };
+        }
+        // Every job of a live run is done: only the list says whether the run is.
+        if let Some(req) = self.watching(self.sel) {
+            if let Some(Got::Jobs(jobs)) = self.fetch.get(&req) {
+                if arrived(&self.jobs_seen, &jobs) {
+                    if all_completed(&jobs) {
+                        self.list.hurry();
+                    }
+                    self.jobs_seen = Some(jobs);
+                }
+            }
+        }
         self.want_jobs(self.sel);
+        self.sel != before
     }
 
     /// Ask for the jobs of the run at `sel` and of the one after it, plus the
@@ -545,16 +569,13 @@ impl Actions {
         self.list_seen = None;
         self.error = None;
         self.sel = 0;
-        self.list_due = None;
-        self.fetch.request(self.list_req());
+        self.ask_list();
         // Read whatever is already on hand for the new scope, rather than
         // waiting for an arrival that is not coming. `tick` syncs on the
         // fetcher's EPOCH moving, and toggling back to a scope answered a
         // moment ago moves nothing -- so without this the screen sat on an
         // empty list saying "no workflow runs here yet" about a scope that
-        // had six in it. It hid behind the clocks: a live run re-arms the
-        // list timer and that refresh does bump the epoch, so it only showed
-        // on a scope where everything had finished.
+        // had six in it.
         self.sync();
         // Every row was replaced, so the cursor goes where this screen opens
         // -- the newest run. `Dirty` left it at whatever row number it had
@@ -564,7 +585,7 @@ impl Actions {
     }
 
     fn refresh(&mut self) -> Flow {
-        self.fetch.refresh(self.list_req());
+        self.again();
         if let Some(run) = self.run(self.sel) {
             self.fetch.refresh(self.jobs_req(run));
             if let Maybe::Got(jobs) = self.jobs_of(run) {
@@ -658,16 +679,19 @@ impl Actions {
                 }
                 Some(Got::Failed(e)) => gh::headline(&e).to_string(),
                 Some(Got::Denied(d)) => denied(&d),
-                Some(_) => match asked.what {
-                    Confirm::Cancel => format!("cancel requested for #{}", asked.number),
-                    _ => format!("rerun triggered for #{}", asked.number),
-                },
+                Some(_) => {
+                    self.took = Some(Instant::now());
+                    match asked.what {
+                        Confirm::Cancel => format!("cancel requested for #{}", asked.number),
+                        _ => format!("rerun triggered for #{}", asked.number),
+                    }
+                }
             };
             // A rerun makes a NEW attempt of the same id, so the list has to
             // be re-read before anything else is believed about this run. The
             // jobs cache needs no eviction -- it is keyed by attempt, so the
             // new attempt is simply a key nothing has answered yet.
-            self.fetch.refresh(self.list_req());
+            self.again();
         }
     }
 
@@ -767,7 +791,13 @@ impl Screen for Actions {
     }
 
     fn initial_sel(&self) -> usize {
-        0
+        self.sel
+    }
+
+    fn status(&self, cols: u16) -> String {
+        let mut asked = vec![(&self.list, self.list_req())];
+        asked.extend(self.watching(self.sel).map(|req| (&self.jobs, req)));
+        sync::status(&self.fetch, &asked, self.every(), cols)
     }
 
     fn focus(&mut self, sel: usize) {
@@ -777,46 +807,36 @@ impl Screen for Actions {
             // on it.
             self.pending = None;
             self.status.clear();
+            // `want_jobs` asks for this run's; what the clock knows is another's.
+            self.jobs.restart();
         }
         self.sel = sel;
         self.want_jobs(sel);
-        // The jobs clock follows the cursor, because it is the SELECTED run
-        // being watched -- moving to a finished run must stop the polling that
-        // the live one started.
-        self.jobs_due = self.watching(sel).then(|| Instant::now() + JOBS_EVERY);
     }
 
     fn tick(&mut self) -> Tick {
         if self.fetch.landed(&mut self.epoch_seen) {
-            self.sync();
+            // `Changed` leaves the cursor on its row, which is another run now.
+            return match self.sync() {
+                true => Tick::Retarget,
+                false => Tick::Changed,
+            };
+        }
+        if self.refused() {
+            return self.fetch.waiting();
+        }
+        if self.watching(self.sel).is_some() && sync::ticked(&mut self.drawn) {
             return Tick::Changed;
         }
+        let mut wait = self.list.turn(&self.fetch, &self.list_req(), self.every());
+        if let Some(jobs) = self.watching(self.sel) {
+            wait = wait.min(self.jobs.turn(&self.fetch, &jobs, JOBS_EVERY));
+        }
         if self.fetch.pending() {
-            return Tick::Wake(IN_FLIGHT);
+            wait = wait.min(IN_FLIGHT);
         }
-        let t = Instant::now();
-        if self.list_due.is_some_and(|d| t >= d) {
-            self.list_due = Some(t + LIST_EVERY);
-            self.fetch.refresh(self.list_req());
-            return Tick::Wake(IN_FLIGHT);
-        }
-        if self.jobs_due.is_some_and(|d| t >= d) {
-            self.jobs_due = Some(t + JOBS_EVERY);
-            if let Some(run) = self.run(self.sel) {
-                self.fetch.refresh(self.jobs_req(run));
-            }
-            return Tick::Wake(IN_FLIGHT);
-        }
-        // Whichever clock is nearer, and nothing at all if neither is running.
-        match [self.list_due, self.jobs_due]
-            .into_iter()
-            .flatten()
-            .min()
-            .map(|d| d.saturating_duration_since(t))
-        {
-            Some(d) => Tick::Wake(d),
-            None => Tick::Idle,
-        }
+        // Awake for the next second, for the age in the corner.
+        Tick::Wake(wait.min(sync::second()))
     }
 
     fn rows(&mut self) -> Vec<Row> {
@@ -1061,11 +1081,7 @@ impl Screen for Actions {
             (_, Some(Scope::Branch(b))) => Some(format!("just {b}")),
             (_, Some(Scope::Commit(sha))) => Some(format!("just {}", short(&sha))),
         };
-        let mut items = vec![
-            key("enter", "jobs & steps"),
-            key("o", "browser"),
-            key("r", "refresh"),
-        ];
+        let mut items = vec![key("enter", "jobs & steps"), key("o", "browser")];
         items.extend(scope.map(|to| key("b", to)));
         items.extend([key("e", "rerun"), key("x", "cancel"), key("L", "whole log")]);
         Some(items)
@@ -1143,7 +1159,7 @@ mod tests {
     /// and a screen that needed the API to be examined would not be testable.
     fn screen(states: &[(&str, Option<&str>)]) -> Actions {
         let runs = runs(states);
-        let mut me = Actions {
+        Actions {
             fetch: Arc::new(Fetcher::new("roest1/dotfiles")),
             repo: "roest1/dotfiles".into(),
             scope: Scope::All,
@@ -1156,24 +1172,21 @@ mod tests {
             error: None,
             status: String::new(),
             epoch_seen: 0,
-            list_due: None,
-            jobs_due: None,
+            list: Clock::default(),
+            jobs: Clock::default(),
+            jobs_seen: None,
             sel: 0,
             pending: None,
             sent: Vec::new(),
-        };
-        // What `sync` does with what arrived, minus the arriving.
-        me.list_due = me
-            .runs
-            .iter()
-            .any(|r| !r.verdict().done())
-            .then(|| Instant::now() + LIST_EVERY);
-        me.jobs_due = me
-            .run(0)
-            .map(|r| !r.verdict().done())
-            .unwrap_or(false)
-            .then(|| Instant::now() + JOBS_EVERY);
-        me
+            took: None,
+            drawn: 0,
+        }
+    }
+
+    /// A tick that is not taken by a running time, which is drawn once a second.
+    fn turn(s: &mut Actions) {
+        s.drawn = time::now();
+        s.tick();
     }
 
     /// A clone's own README is opened in place, and goes through this too.
@@ -1189,48 +1202,78 @@ mod tests {
         let _ = std::fs::remove_file(theirs);
     }
 
-    /// The property that keeps this screen off the CPU, and the one a live
-    /// refresh is most likely to break: a list of finished runs schedules
-    /// NOTHING, so `tui-core`'s poll blocks for an hour and the process costs
-    /// nothing until a key is pressed.
+    /// A list of finished runs is still asked for, or a run that begins shows
+    /// only after `r`. Their jobs are not: they are what they are for good.
     #[test]
-    fn a_finished_list_arms_no_clock_at_all() {
+    fn a_finished_list_is_asked_for_and_its_jobs_are_not() {
         let mut s = screen(&[
             ("completed", Some("success")),
             ("completed", Some("failure")),
         ]);
-        assert!(s.list_due.is_none());
-        assert!(s.jobs_due.is_none());
-        assert!(matches!(s.tick(), Tick::Idle));
+        assert_eq!(s.every(), LIST_EVERY);
+        assert!(matches!(s.tick(), Tick::Wake(_)));
+        assert!(s.fetch.flying(&s.list_req()));
+        assert!(s.watching(0).is_none());
+        assert!(!s.fetch.flying(&jobs_key()));
     }
 
-    /// And the other direction: something in flight asks to be woken, on the
-    /// slow clock rather than the frame clock.
+    /// A live run's list is asked for sooner, and its jobs too. The jobs clock
+    /// follows the CURSOR: every run visited during a build would otherwise
+    /// leave a timer behind it.
     #[test]
-    fn a_live_run_asks_to_be_woken_on_the_slow_clock() {
+    fn only_the_run_under_the_cursor_has_its_jobs_asked_for_again() {
         let mut s = screen(&[("in_progress", None), ("completed", Some("success"))]);
-        assert!(s.list_due.is_some());
-        assert!(s.jobs_due.is_some());
-        match s.tick() {
-            // The nearer of the two clocks, which is the jobs one.
-            Tick::Wake(d) => assert!(d <= JOBS_EVERY, "woke on {d:?}"),
-            _ => panic!("a live run must schedule a wake"),
-        }
-    }
-
-    /// The jobs clock follows the CURSOR, not the list. Moving onto a finished
-    /// run has to stop the polling the live one started, or every run visited
-    /// during a build leaves a timer behind it.
-    #[test]
-    fn moving_off_a_live_run_stops_polling_its_jobs() {
-        let mut s = screen(&[("in_progress", None), ("completed", Some("success"))]);
+        assert_eq!(s.every(), LIVE_EVERY);
+        // The run's own time first, which no answer brings.
+        assert!(matches!(s.tick(), Tick::Changed));
+        assert!(matches!(s.tick(), Tick::Wake(_)));
+        assert!(s.fetch.flying(&s.list_req()));
+        assert!(s.fetch.flying(&jobs_key()));
         s.focus(1);
-        assert!(s.jobs_due.is_none(), "still polling a finished run");
-        // The LIST clock stays armed: run 0 is still going, and it is still on
-        // the list whether or not the cursor is on it.
-        assert!(s.list_due.is_some());
+        s.fetch.settle();
+        s.jobs.hurry();
+        turn(&mut s);
+        assert!(!s.fetch.flying(&jobs_key()), "still polling the run above");
         s.focus(0);
-        assert!(s.jobs_due.is_some(), "stopped polling a live run");
+        s.jobs.hurry();
+        turn(&mut s);
+        assert!(s.fetch.flying(&jobs_key()), "stopped polling a live run");
+    }
+
+    /// A run that begins comes in at the top with nobody pressing a key. The
+    /// cursor stayed on its row number, so `x` was about somebody else's run.
+    #[test]
+    fn a_run_that_begins_does_not_take_the_cursor() {
+        let mut s = screen(&[("in_progress", None), ("completed", Some("success"))]);
+        s.pending = Some(asked(Confirm::Cancel, 0));
+        let mut list = s.runs.clone();
+        let mut new = list[1].clone();
+        new.id = 77;
+        list.insert(0, new);
+        s.fetch.arrive(&s.list_req(), Got::Runs(Arc::new(list)));
+        assert!(matches!(s.tick(), Tick::Retarget));
+        assert_eq!(s.initial_sel(), 1);
+        s.focus(1);
+        assert_eq!(s.run(s.sel).map(|r| r.id), Some(0));
+        assert!(s.pending.is_some(), "the prompt is about the same run");
+
+        // Gone from the list, it leaves the cursor on a run.
+        s.fetch.arrive(&s.list_req(), Got::Runs(Arc::new(vec![])));
+        assert!(matches!(s.tick(), Tick::Retarget));
+        assert_eq!(s.initial_sel(), 0);
+    }
+
+    #[test]
+    fn the_corner_has_the_age_of_the_list() {
+        crate::prefs::hold_ages(true);
+        let mut s = screen(&[("completed", Some("success"))]);
+        assert_eq!(s.status(80), "");
+        let list = Got::Runs(Arc::new(s.runs.clone()));
+        s.fetch.arrive(&s.list_req(), list);
+        s.tick();
+        assert_eq!(s.status(80), " 0s");
+        s.fetch.backdate(&s.list_req(), 30);
+        assert_eq!(s.status(120), "30s ago");
     }
 
     /// A confirm must not survive the keystroke after it. `y` is the only key
@@ -1494,7 +1537,10 @@ mod tests {
             assert!(s.pending.is_none(), "{key} armed a confirm on a hidden run");
         }
         assert!(matches!(s.on_action(Action::Activate, 0), Flow::Continue));
-        assert!(!s.watching(0), "still polling the jobs of a hidden run");
+        assert!(
+            s.watching(0).is_none(),
+            "still polling the jobs of a hidden run"
+        );
 
         // And whatever the screen has to say is said under the error too.
         s.status = "left alone".into();
@@ -1533,57 +1579,34 @@ mod tests {
         );
     }
 
-    /// The list clock is re-armed by the LIST arriving, and by nothing else.
-    /// Re-armed on every arrival, a live run's five-second jobs poll pushed
-    /// the fifteen-second list deadline out each time it landed: the list was
-    /// never re-asked, the run never showed as finished, and its jobs were
-    /// polled for good.
+    /// Every job of a live run is done: the list is asked at once whether the run
+    /// is. The jobs are asked for all the same, because those of a `needs:` chain
+    /// do not exist until the earlier ones have finished.
     #[test]
-    fn only_the_list_arriving_rearms_the_list_clock() {
+    fn jobs_that_are_all_done_ask_the_list_at_once() {
         let mut s = screen(&[("in_progress", None)]);
-        let list = |s: &Actions| Got::Runs(Arc::new(s.runs.clone()));
-        s.fetch.seed(s.list_req(), list(&s));
-        s.fetch.seed(jobs_key(), jobs(&["in_progress"]));
-        s.sync();
-        let armed = s.list_due.expect("a live run arms the list clock");
+        let list = Got::Runs(Arc::new(s.runs.clone()));
+        turn(&mut s);
+        s.fetch.arrive(&s.list_req(), list.clone());
+        s.fetch.arrive(&jobs_key(), jobs(&["in_progress"]));
+        assert!(matches!(s.tick(), Tick::Changed));
+        turn(&mut s);
+        assert!(!s.fetch.pending(), "asked again before it was due");
 
-        // The jobs poll lands, and lands again. The list has not.
-        for _ in 0..3 {
-            std::thread::sleep(Duration::from_millis(2));
-            s.fetch.seed(jobs_key(), jobs(&["in_progress"]));
-            s.sync();
-            assert_eq!(
-                s.list_due,
-                Some(armed),
-                "a jobs arrival moved the list clock"
-            );
-            assert!(s.jobs_due.is_some(), "stopped watching jobs still going");
-        }
-
-        // Every job has completed, so asking for them again is asking for
-        // the same thing: the jobs clock stops, though the list still calls
-        // the run live.
-        s.fetch.seed(jobs_key(), jobs(&["completed", "completed"]));
-        s.sync();
+        s.fetch
+            .arrive(&jobs_key(), jobs(&["completed", "completed"]));
+        assert!(matches!(s.tick(), Tick::Changed));
+        turn(&mut s);
+        assert!(s.fetch.flying(&s.list_req()));
+        s.fetch.arrive(&s.list_req(), list);
+        turn(&mut s);
         assert!(
-            s.jobs_due.is_none(),
-            "still polling jobs that have all finished"
+            s.watching(0).is_some(),
+            "gave up on a run the list calls live"
         );
-        assert_eq!(s.list_due, Some(armed));
-        s.focus(0);
-        assert!(s.jobs_due.is_none(), "the cursor restarted it");
-
-        // The list arrives, and that does move its clock. It still says the
-        // run is going -- later jobs of a `needs:` chain do not exist until
-        // the earlier ones finish -- so the jobs are looked at once more.
-        std::thread::sleep(Duration::from_millis(2));
-        s.fetch.seed(s.list_req(), list(&s));
-        s.sync();
-        assert!(
-            s.list_due.is_some_and(|d| d > armed),
-            "the list did not re-arm"
-        );
-        assert!(s.jobs_due.is_some(), "gave up on a run the list calls live");
+        // Once for those jobs, not for as long as the run takes to end.
+        turn(&mut s);
+        assert!(!s.fetch.flying(&s.list_req()));
     }
 
     /// A list refused for want of a scope is an answer, and it is not "no
@@ -1591,7 +1614,6 @@ mod tests {
     #[test]
     fn a_refused_list_is_said_to_be_refused() {
         let mut s = screen(&[]);
-        s.list_due = Some(Instant::now());
         s.fetch.seed(
             s.list_req(),
             Got::Denied(Denied {
@@ -1608,7 +1630,8 @@ mod tests {
             "{why}"
         );
         // Asking again on a timer will not grant a scope.
-        assert!(s.list_due.is_none());
+        assert!(matches!(s.tick(), Tick::Idle));
+        assert!(!s.fetch.pending());
     }
 
     /// And the same one level in: jobs that could not be fetched are not
@@ -1643,7 +1666,6 @@ mod tests {
     #[test]
     fn a_request_in_flight_is_not_an_idle_screen() {
         let mut s = screen(&[]);
-        assert!(matches!(s.tick(), Tick::Idle));
         // `gh` refuses the flag without going anywhere.
         s.fetch.refresh(Req::Cmd {
             args: vec!["--definitely-not-a-gh-flag".into()],
@@ -1674,7 +1696,6 @@ mod tests {
         s.commit = None;
         assert_eq!(s.next_scope(), None);
         assert!(!s.footer().contains(" b "), "{}", s.footer());
-        assert!(s.footer().contains("r refresh"), "{}", s.footer());
 
         s.branch = Some("main".into());
         assert!(s.footer().contains("b just main"), "{}", s.footer());
@@ -1753,6 +1774,7 @@ mod tests {
             args: asked.argv(&s.repo),
         };
         assert!(s.fetch.get(&sent).is_none(), "sent before the `y`");
+        s.list.restart();
 
         assert!(matches!(s.on_action(Action::Key('y'), 0), Flow::Dirty));
         assert!(s.fetch.flying(&sent), "y sent nothing");
@@ -1774,6 +1796,9 @@ mod tests {
         // A rerun is a new attempt, so the list is read again.
         assert!(s.fetch.flying(&s.list_req()));
         assert!(s.sent.is_empty(), "reported once, not on every arrival");
+        // The first answer can be from before it, with every run still over.
+        s.runs.truncate(1);
+        assert_eq!(s.every(), LIVE_EVERY);
     }
 
     /// A cancel that GitHub refused says so in gh's own words, and any key

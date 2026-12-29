@@ -4,8 +4,9 @@
 //! button sits in the exact same physical spot everywhere, opening whichever
 //! settings belong to the scope you are looking at:
 //!
-//!   * User level (`UserSettings`): SSH & GPG Keys, token scopes, and the
-//!     settings GitHub exposes no API for (tokens, 2FA).
+//!   * User level (`UserSettings`): SSH & GPG Keys, token scopes, the
+//!     settings GitHub exposes no API for (tokens, 2FA), and this program's
+//!     own (`prefs`).
 //!   * Org level (`OrgSettings`): plan, seats, profile details, and a jump to
 //!     github.com's org settings.
 //!   * Repo level (`RepoSettings`): Secrets and Environments (constructed only
@@ -19,7 +20,9 @@ use tui_core::{nav::Action, Flow, FooterItem, Pane, Row, Screen, Tick};
 use crate::gh::{Fetcher, Got, Req};
 use crate::keys::{key, said};
 use crate::paint::{idx, BOLD, DIM, GRN, GRY, OFF, ORG, PUR, RED, YEL};
+use crate::prefs;
 use crate::scopes::Granted;
+use crate::sync;
 
 /// The shared tab label for Settings at every level.
 pub const TAB: &str = "\u{2699}\u{fe0f} Settings";
@@ -31,6 +34,7 @@ enum UserRow {
     Keys,
     Scopes,
     NoApi,
+    Age,
 }
 
 enum Scopes {
@@ -49,6 +53,11 @@ pub struct UserSettings {
 }
 
 impl UserSettings {
+    /// What is on show from GitHub, for the age in the corner.
+    fn shown(&self) -> Vec<Req> {
+        vec![Self::profile_req()]
+    }
+
     pub fn new(fetch: Arc<Fetcher>) -> Self {
         Self {
             fetch,
@@ -76,6 +85,7 @@ impl UserSettings {
             0 => Some(UserRow::Keys),
             1 => Some(UserRow::Scopes),
             2 => Some(UserRow::NoApi),
+            3 => Some(UserRow::Age),
             _ => None,
         }
     }
@@ -95,6 +105,10 @@ impl UserSettings {
 }
 
 impl Screen for UserSettings {
+    fn status(&self, cols: u16) -> String {
+        sync::age(&self.fetch, &self.shown(), cols)
+    }
+
     fn title(&self) -> String {
         "settings".into()
     }
@@ -108,7 +122,7 @@ impl Screen for UserSettings {
         if self.fetch.landed(&mut self.epoch_seen) {
             return Tick::Changed;
         }
-        self.fetch.waiting()
+        sync::aging(&self.fetch, &self.shown(), self.fetch.waiting())
     }
 
     fn rows(&mut self) -> Vec<Row> {
@@ -125,6 +139,7 @@ impl Screen for UserSettings {
             Row::leaf("\u{1f511} Keys").detail("SSH & GPG keys"),
             scopes_row,
             Row::leaf("not available here").detail("tokens, 2FA"),
+            Row::leaf("page age").detail(if prefs::ages() { "on" } else { "off" }),
         ]
     }
 
@@ -209,6 +224,23 @@ impl Screen for UserSettings {
                 lines.push(String::new());
                 lines.push(format!("{GRY}github.com/settings/tokens{OFF}"));
             }
+            Some(UserRow::Age) => {
+                let (now, other) = match prefs::ages() {
+                    true => (format!("{GRN}on{OFF}"), "off"),
+                    false => ("off".into(), "on"),
+                };
+                lines.push(format!("{BOLD}Page age{OFF}  {now}"));
+                lines.push(crate::paint::rule(cols));
+                lines.push("How long ago a page was read from GitHub, in the".into());
+                lines.push("top right corner of every screen: 3s ago.".into());
+                lines.push(String::new());
+                lines.push("It only changes what is shown. Pages keep themselves".into());
+                lines.push("up to date the same way, and the corner says when".into());
+                lines.push("that fails, on or off.".into());
+                lines.push(String::new());
+                lines.push(format!("{DIM}enter turns it {other}{OFF}"));
+                lines.push(format!("{DIM}saved in {}{OFF}", prefs::shown()));
+            }
             None => {}
         }
         if !self.status.is_empty() {
@@ -223,6 +255,12 @@ impl Screen for UserSettings {
         match (action, self.at(sel)) {
             (Action::Activate, Some(UserRow::Keys)) => {
                 Flow::Push(Box::new(crate::user::Keys::new(Arc::clone(&self.fetch))))
+            }
+            (Action::Activate, Some(UserRow::Age)) => {
+                if let Err(why) = prefs::set_ages(!prefs::ages()) {
+                    self.status = format!("{RED}not saved, so only until you quit: {why}{OFF}");
+                }
+                Flow::Dirty
             }
             (Action::Key('o'), Some(UserRow::Keys)) => {
                 self.status = crate::browse("https://github.com/settings/keys");
@@ -252,6 +290,10 @@ impl Screen for UserSettings {
             ],
             Some(UserRow::Scopes | UserRow::NoApi) => {
                 vec![key("o", "browser"), key("r", "refresh")]
+            }
+            Some(UserRow::Age) => {
+                let other = if prefs::ages() { "turn off" } else { "turn on" };
+                vec![key("enter", other), key("r", "refresh")]
             }
             None => vec![key("r", "refresh")],
         })
@@ -434,6 +476,11 @@ pub struct OrgSettings {
 }
 
 impl OrgSettings {
+    /// What is on show from GitHub, for the age in the corner.
+    fn shown(&self) -> Vec<Req> {
+        vec![self.req()]
+    }
+
     pub fn open(fetch: Arc<Fetcher>, login: &str) -> Self {
         Self {
             login: login.to_string(),
@@ -493,6 +540,10 @@ impl OrgSettings {
 }
 
 impl Screen for OrgSettings {
+    fn status(&self, cols: u16) -> String {
+        sync::age(&self.fetch, &self.shown(), cols)
+    }
+
     fn title(&self) -> String {
         format!("{} \u{b7} settings", self.login)
     }
@@ -507,7 +558,7 @@ impl Screen for OrgSettings {
             self.sync();
             return Tick::Changed;
         }
-        self.fetch.waiting()
+        sync::aging(&self.fetch, &self.shown(), self.fetch.waiting())
     }
 
     fn rows(&mut self) -> Vec<Row> {
@@ -632,11 +683,26 @@ mod tests {
     use crate::scopes::Denied;
 
     #[test]
+    fn the_age_is_off_until_it_is_turned_on_and_can_be_turned_off() {
+        let mut s = UserSettings::new(Arc::new(Fetcher::new("")));
+        let row = s.rows().len() - 1;
+        assert!(s.at(row) == Some(UserRow::Age) && s.at(row + 1).is_none());
+        s.focus(row);
+        for (on, next) in [(false, "turn on"), (true, "turn off"), (false, "turn on")] {
+            assert_eq!(prefs::ages(), on);
+            assert!(s.footer().contains(next), "{}", s.footer());
+            // `l` only opens or moves on.
+            assert!(matches!(s.on_action(Action::Open, row), Flow::Continue));
+            assert!(matches!(s.on_action(Action::Activate, row), Flow::Dirty));
+        }
+    }
+
+    #[test]
     fn user_settings_rows_and_at_agree() {
         let fetch = Arc::new(Fetcher::new(""));
         let mut s = UserSettings::new(fetch);
         let rows = s.rows();
-        assert_eq!(rows.len(), 3);
+        assert_eq!(rows.len(), 4);
         for i in 0..rows.len() {
             assert!(s.at(i).is_some(), "row {i} resolved to nothing");
         }

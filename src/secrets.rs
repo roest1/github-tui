@@ -36,7 +36,7 @@
 //! -- because finding that out from a round trip is worse than being told.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Deserialize;
 use tui_core::{nav::Action, CommandLine, Flow, FooterItem, Pane, Row, Screen, Tick};
@@ -45,6 +45,7 @@ use crate::gh::{headline, Fetcher, Got, Req, Secret as SecretInput, IN_FLIGHT};
 use crate::keys::{key, note, said};
 use crate::menu::{typed, typed_words, Act, Item, Menu, Writes};
 use crate::paint::{idx, BOLD, DIM, GRY, OFF, ORG, PUR, RED};
+use crate::sync::{self, Clock};
 use crate::time;
 
 /// How long the list stays good for. The same sixty seconds the fzf screen
@@ -143,7 +144,7 @@ pub struct Secrets {
     /// the one page asked for.
     envs_total: usize,
     epoch_seen: u64,
-    asked: Instant,
+    clock: Clock,
     /// Two-step in-TUI secret creation: name first, then masked value.
     asking: Option<SecretAsk>,
     /// A name and its value, waiting on a `y`.
@@ -221,8 +222,9 @@ pub(crate) fn bad_name(name: &str) -> Option<&'static str> {
 impl Secrets {
     pub fn open(repo: &str, fetch: Arc<Fetcher>) -> Self {
         fetch.request(list_req(repo, None));
-        fetch.request(envs_req(repo));
-        Self::new(repo, fetch)
+        let mut me = Self::new(repo, fetch);
+        me.clock.open(&me.fetch, envs_req(repo));
+        me
     }
 
     /// The screen with nothing asked for yet.
@@ -234,7 +236,7 @@ impl Secrets {
             envs_error: None,
             envs_total: 0,
             epoch_seen: 0,
-            asked: Instant::now(),
+            clock: Clock::default(),
             asking: None,
             confirm: None,
             setting: None,
@@ -367,13 +369,22 @@ impl Secrets {
         true
     }
 
+    /// Everything on show, for the age in the corner.
+    fn asked(&self) -> Vec<(&Clock, Req)> {
+        let of = |lane: &Lane| list_req(&self.repo, lane.env.as_deref());
+        std::iter::once(envs_req(&self.repo))
+            .chain(self.lanes.iter().map(of))
+            .map(|req| (&self.clock, req))
+            .collect()
+    }
+
     fn refresh(&mut self) {
         self.fetch.refresh(envs_req(&self.repo));
         for lane in &self.lanes {
             self.fetch
                 .refresh(list_req(&self.repo, lane.env.as_deref()));
         }
-        self.asked = Instant::now();
+        self.clock.restart();
     }
 
     fn at(&self, sel: usize) -> At {
@@ -491,6 +502,10 @@ impl Drop for Secrets {
 }
 
 impl Screen for Secrets {
+    fn status(&self, cols: u16) -> String {
+        sync::status(&self.fetch, &self.asked(), LIST_EVERY, cols)
+    }
+
     /// The `gh secret set` a `y` is waited on for, and then the one that is
     /// out. The value is on its stdin and in neither.
     fn command(&self) -> Option<CommandLine> {
@@ -536,12 +551,15 @@ impl Screen for Secrets {
         if self.fetch.pending() {
             return Tick::Wake(IN_FLIGHT);
         }
-        let waited = self.asked.elapsed();
-        if waited >= LIST_EVERY {
-            self.refresh();
-            return Tick::Wake(IN_FLIGHT);
+        let list = envs_req(&self.repo);
+        let wait = self.clock.turn(&self.fetch, &list, LIST_EVERY);
+        if self.fetch.flying(&list) {
+            for lane in &self.lanes {
+                self.fetch.poll(list_req(&self.repo, lane.env.as_deref()));
+            }
         }
-        Tick::Wake(LIST_EVERY - waited)
+        // Awake for the next second, for the age in the corner.
+        Tick::Wake(wait.min(sync::second()))
     }
 
     fn folds(&mut self) -> Vec<&mut bool> {

@@ -41,7 +41,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Deserialize;
 use tui_core::{nav::Action, Flow, FooterItem, Pane, Row, Screen, Tick};
@@ -52,6 +52,7 @@ use crate::menu::{Act, Item, Menu, Writes};
 use crate::paint::{idx, BOLD, DIM, GRN, GRY, OFF, ORG, PUR, RED, YEL};
 use crate::runs::urlencode;
 use crate::secrets::{bad_name, envs_req, list_req, scope_args};
+use crate::sync::{self, Clock};
 use crate::time;
 
 const LIST_EVERY: Duration = Duration::from_secs(60);
@@ -447,7 +448,7 @@ pub struct Envs {
     /// Until then an empty `envs` is "not known", not "none".
     listed: bool,
     epoch_seen: u64,
-    asked: Instant,
+    clock: Clock,
     error: Option<String>,
     asking: bool,
     status: String,
@@ -470,8 +471,9 @@ fn deploys_req(repo: &str, env: &str) -> Req {
 
 impl Envs {
     pub fn open(repo: &str, fetch: Arc<Fetcher>) -> Self {
-        fetch.request(envs_req(repo));
-        Self::new(repo, fetch)
+        let mut me = Self::new(repo, fetch);
+        me.clock.open(&me.fetch, envs_req(repo));
+        me
     }
 
     /// The screen with nothing asked for yet.
@@ -483,7 +485,7 @@ impl Envs {
             total: 0,
             listed: false,
             epoch_seen: 0,
-            asked: Instant::now(),
+            clock: Clock::default(),
             error: None,
             asking: false,
             status: String::new(),
@@ -582,17 +584,31 @@ impl Envs {
     /// when it does.
     fn refresh(&mut self) {
         self.fetch.refresh(envs_req(&self.repo));
-        for e in &self.envs {
-            for req in [
+        for req in self.looked_at() {
+            self.fetch.refresh(req);
+        }
+        self.clock.restart();
+    }
+
+    /// What the panes that were opened have asked for.
+    fn looked_at(&self) -> Vec<Req> {
+        let of = |e: &Env| {
+            [
                 list_req(&self.repo, Some(&e.name)),
                 deploys_req(&self.repo, &e.name),
-            ] {
-                if self.fetch.get(&req).is_some() {
-                    self.fetch.refresh(req);
-                }
-            }
-        }
-        self.asked = Instant::now();
+            ]
+        };
+        let mut reqs: Vec<Req> = self.envs.iter().flat_map(of).collect();
+        reqs.retain(|req| self.fetch.get(req).is_some());
+        reqs
+    }
+
+    /// Everything on show, for the age in the corner.
+    fn asked(&self) -> Vec<(&Clock, Req)> {
+        std::iter::once(envs_req(&self.repo))
+            .chain(self.looked_at())
+            .map(|req| (&self.clock, req))
+            .collect()
     }
 
     fn at(&self, sel: usize) -> At {
@@ -630,6 +646,10 @@ impl Envs {
 }
 
 impl Screen for Envs {
+    fn status(&self, cols: u16) -> String {
+        sync::status(&self.fetch, &self.asked(), LIST_EVERY, cols)
+    }
+
     fn title(&self) -> String {
         "environments".into()
     }
@@ -665,12 +685,15 @@ impl Screen for Envs {
         if self.reread.busy() || self.fetch.pending() {
             return Tick::Wake(IN_FLIGHT);
         }
-        let waited = self.asked.elapsed();
-        if waited >= LIST_EVERY {
-            self.refresh();
-            return Tick::Wake(IN_FLIGHT);
+        let list = envs_req(&self.repo);
+        let wait = self.clock.turn(&self.fetch, &list, LIST_EVERY);
+        if self.fetch.flying(&list) {
+            for req in self.looked_at() {
+                self.fetch.poll(req);
+            }
         }
-        Tick::Wake(LIST_EVERY - waited)
+        // Awake for the next second, for the age in the corner.
+        Tick::Wake(wait.min(sync::second()))
     }
 
     fn rows(&mut self) -> Vec<Row> {
@@ -1149,6 +1172,11 @@ struct EnvMenu {
 }
 
 impl EnvMenu {
+    /// What is on show from GitHub, for the age in the corner.
+    fn shown(&self) -> Vec<Req> {
+        vec![envs_req(&self.repo)]
+    }
+
     fn of(repo: &str, env: &Env, fetch: Arc<Fetcher>, writes: Writes) -> Self {
         let (menu, secret_row) = env_menu(repo, env, &fetch, &writes);
         Self::around(repo, &env.name, fetch, writes, menu, Some(secret_row))
@@ -1230,6 +1258,10 @@ impl EnvMenu {
 // rest of `Screen` at the defaults, and a method it stops leaving there has
 // to be passed through here as well, or this wrapper answers for it.
 impl Screen for EnvMenu {
+    fn status(&self, cols: u16) -> String {
+        sync::age(&self.fetch, &self.shown(), cols)
+    }
+
     fn title(&self) -> String {
         self.menu.title()
     }
@@ -1267,7 +1299,7 @@ impl Screen for EnvMenu {
         {
             Tick::Wake(IN_FLIGHT)
         } else {
-            Tick::Idle
+            sync::aging(&self.fetch, &self.shown(), Tick::Idle)
         }
     }
 
@@ -1441,6 +1473,11 @@ pub struct Reviewers {
 }
 
 impl Reviewers {
+    /// What is on show from GitHub, for the age in the corner.
+    fn shown(&self) -> Vec<Req> {
+        vec![envs_req(&self.repo), collab_req(&self.repo)]
+    }
+
     fn open(repo: &str, env: &Env, fetch: Arc<Fetcher>, writes: Writes) -> Self {
         fetch.request(collab_req(repo));
         Self::new(repo, env, fetch, writes)
@@ -1614,6 +1651,10 @@ impl Reviewers {
 }
 
 impl Screen for Reviewers {
+    fn status(&self, cols: u16) -> String {
+        sync::age(&self.fetch, &self.shown(), cols)
+    }
+
     fn title(&self) -> String {
         format!("required reviewers \u{b7} {}", self.env)
     }
@@ -1645,7 +1686,7 @@ impl Screen for Reviewers {
         if self.reread.busy() || self.fetch.pending() {
             return Tick::Wake(IN_FLIGHT);
         }
-        Tick::Idle
+        sync::aging(&self.fetch, &self.shown(), Tick::Idle)
     }
 
     fn rows(&mut self) -> Vec<Row> {

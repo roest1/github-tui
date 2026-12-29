@@ -43,17 +43,19 @@
 use std::collections::HashMap;
 use std::process::Command;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use tui_core::{nav::Action, Flow, FooterItem, Pane, Row, Screen, Split, Tick};
 
-use crate::gh::{headline, Fetcher, Got, Req, PAGE};
+use crate::gh::{headline, Fetcher, Got, Req, IN_FLIGHT, PAGE};
 use crate::keys::{key, note, said};
 use crate::menu::{Act, Item, Menu, Writes};
 use crate::model::Verdict;
 use crate::paint::{idx, GRY, OFF, ORG, RED};
 use crate::root::PrJump;
+use crate::sync::{self, Clock};
 use crate::time;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -352,6 +354,8 @@ pub struct Branches {
     /// leaves the two equal, and nothing is asked again for it.
     writes: Writes,
     wrote_seen: u64,
+    /// One for each of `KEPT`.
+    clocks: [Clock; KEPT.len()],
     /// Shared hook to jump straight to the Pull Requests tab focused on a PR.
     pr_jump: PrJump,
 }
@@ -362,6 +366,14 @@ const BRANCHES: &str = "branches?per_page=100";
 const PULLS: &str = "pulls?state=open&per_page=100";
 const RUNS: &str = "actions/runs?per_page=100";
 const REPO: &str = "";
+/// What the table keeps asking for while it is on show. An answer that says the
+/// same is a 304 and free, and most are.
+const KEPT: [&str; 3] = [BRANCHES, PULLS, RUNS];
+/// How late a branch or a pull request somebody made shows.
+const EVERY: Duration = Duration::from_secs(15);
+/// The checks while one is running. The answer is 1.2 MB when it is new (100 runs,
+/// 2026-12-26), so not as often as the open pull request asks for its own.
+const RUNNING_EVERY: Duration = Duration::from_secs(5);
 /// How a fetch that failed starts. Kept on show when something else lands.
 const FETCH_FAILED: &str = "git fetch failed: ";
 
@@ -397,6 +409,7 @@ impl Branches {
             fetching: None,
             writes: Writes::default(),
             wrote_seen: 0,
+            clocks: Default::default(),
             pr_jump: PrJump::default(),
         };
         me.ask();
@@ -419,16 +432,72 @@ impl Branches {
         }
     }
 
-    fn ask(&self) {
-        for tail in [BRANCHES, PULLS, RUNS, REPO] {
-            self.fetch.request(self.req(tail));
+    fn ask(&mut self) {
+        for (i, tail) in KEPT.iter().enumerate() {
+            let req = self.req(tail);
+            self.clocks[i].open(&self.fetch, req);
+        }
+        self.fetch.request(self.req(REPO));
+    }
+
+    fn refresh(&mut self) {
+        for (i, tail) in KEPT.iter().enumerate() {
+            self.fetch.refresh(self.req(tail));
+            self.clocks[i].restart();
         }
     }
 
-    fn refresh(&self) {
-        for tail in [BRANCHES, PULLS, RUNS] {
-            self.fetch.refresh(self.req(tail));
+    fn every(&self, tail: &str) -> Duration {
+        let running = self.checks.values().any(|v| !v.done());
+        match tail == RUNS && running {
+            true => RUNNING_EVERY,
+            false => EVERY,
         }
+    }
+
+    /// Take what has landed with nobody having pressed a key. True when the
+    /// cursor has to go to `self.sel`, along with the branch or heading it was on.
+    fn catch_up(&mut self) -> bool {
+        let on = match self.at(self.sel) {
+            At::Head(g) => Some((self.groups[g].0, None)),
+            At::Branch(g, k) => {
+                let branch = &self.branches[self.groups[g].2[k]];
+                Some((self.groups[g].0, Some(branch.name.clone())))
+            }
+            _ => None,
+        };
+        let names = |me: &Self| {
+            let api = me.api.as_ref()?;
+            Some(api.iter().map(|b| b.name.clone()).collect::<Vec<_>>())
+        };
+        let before = names(self);
+        self.sync();
+        // A branch that has come or gone was most likely pushed from this clone,
+        // which then knows its age and commits.
+        if before.is_some() && names(self) != before {
+            self.adopt(read_local(&self.dir));
+        }
+        let Some((group, name)) = on else {
+            return false;
+        };
+        let rows = self.rows().len();
+        let same = |me: &Self, sel: usize| match (me.at(sel), &name) {
+            (At::Head(g), None) => me.groups[g].0 == group,
+            (At::Branch(g, k), Some(name)) => {
+                me.groups[g].0 == group && me.branches[me.groups[g].2[k]].name == *name
+            }
+            _ => false,
+        };
+        let now = (0..rows)
+            .find(|&sel| same(self, sel))
+            // It is gone: the nearest row above that is one.
+            .or_else(|| {
+                (0..=self.sel.min(rows.saturating_sub(1)))
+                    .rev()
+                    .find(|&sel| !matches!(self.at(sel), At::Nothing))
+            })
+            .unwrap_or(0);
+        std::mem::replace(&mut self.sel, now) != now
     }
 
     /// Read git again and ask GitHub again.
@@ -1178,18 +1247,43 @@ impl Screen for Branches {
                     _ => {}
                 }
             }
-            self.sync();
+            let moved = self.catch_up();
             // "refreshing" until the last answer is in, and not after: the
             // word is in the footer, which nothing else would ever clear.
-            if !self.fetch.pending()
+            if !KEPT.iter().any(|tail| self.fetch.flying(&self.req(tail)))
                 && self.fetching.is_none()
                 && !self.status.starts_with(FETCH_FAILED)
             {
                 self.status.clear();
             }
-            return Tick::Changed;
+            return match moved {
+                true => Tick::Retarget,
+                false => Tick::Changed,
+            };
         }
-        self.fetch.waiting()
+        // Awake for the next second, for the age in the corner.
+        let mut wait = sync::second();
+        for (i, tail) in KEPT.iter().enumerate() {
+            let (req, every) = (self.req(tail), self.every(tail));
+            // Asking again does not grant a scope.
+            if !matches!(self.fetch.get(&req), Some(Got::Denied(_))) {
+                wait = wait.min(self.clocks[i].turn(&self.fetch, &req, every));
+            }
+        }
+        if self.fetch.pending() {
+            wait = wait.min(IN_FLIGHT);
+        }
+        Tick::Wake(wait)
+    }
+
+    fn status(&self, cols: u16) -> String {
+        let asked: Vec<_> = self
+            .clocks
+            .iter()
+            .zip(KEPT)
+            .map(|(clock, tail)| (clock, self.req(tail)))
+            .collect();
+        sync::status(&self.fetch, &asked, EVERY, cols)
     }
 
     fn rows(&mut self) -> Vec<Row> {
@@ -1332,7 +1426,7 @@ impl Screen for Branches {
             }
             At::Nothing => {}
         }
-        items.extend([key("f", "fetch"), key("r", "refresh")]);
+        items.push(key("f", "fetch"));
         // Beside the keys, so the footer does not grow and shrink by a row
         // around every refresh. The footer because there is no pane: the word
         // used to be set and shown nowhere.
@@ -1385,6 +1479,7 @@ mod tests {
             fetching: None,
             writes: Writes::default(),
             wrote_seen: 0,
+            clocks: Default::default(),
             pr_jump: PrJump::default(),
         };
         // Two of mine, authored under DIFFERENT names but one email -- the
@@ -2070,15 +2165,12 @@ mod tests {
     #[test]
     fn a_refresh_is_shown_awaited_and_then_forgotten() {
         let mut b = screen();
-        assert!(matches!(b.tick(), Tick::Idle));
-
         b.status = "refreshing\u{2026}".into();
         assert!(b.footer().contains("refreshing"), "{}", b.footer());
         // Something landed: the epoch is not the one last seen.
         b.epoch_seen = u64::MAX;
         assert!(matches!(b.tick(), Tick::Changed));
         assert!(!b.footer().contains("refreshing"), "{}", b.footer());
-        assert!(matches!(b.tick(), Tick::Idle));
 
         // In flight, with the old answer still on show. Never idle: that is
         // the screen sitting on the old table until a key is pressed. A local
@@ -2087,6 +2179,51 @@ mod tests {
             args: vec!["--definitely-not-a-gh-flag".into()],
         });
         assert!(matches!(b.tick(), Tick::Wake(_) | Tick::Changed));
+    }
+
+    /// Nobody pressed a key, so the cursor goes with its branch, in the group it
+    /// was in: a branch of your own is in both.
+    #[test]
+    fn a_branch_that_comes_or_goes_does_not_move_the_cursor_off_its_own() {
+        let mut b = screen();
+        b.open = vec![true; b.groups.len()];
+        let all = |names: &[&str]| {
+            let named = |n: &&str| serde_json::json!({"name": n, "protected": false});
+            Got::Json(Arc::new(names.iter().map(named).collect()))
+        };
+        let (req, on) = (b.req(BRANCHES), |b: &Branches| {
+            b.branch_at(b.sel).map(|x| x.name.clone())
+        });
+        b.fetch
+            .arrive(&req, all(&["main", "feat/x", "feat/y", "chore/z"]));
+        b.tick();
+        let last = b.rows().len() - 1;
+        let last = (0..=last).rev().find(|&i| b.branch_at(i).is_some());
+        b.focus(last.expect("a branch"));
+        let name = on(&b).expect("on a branch");
+        let gone = ["feat/x", "feat/y"].into_iter().find(|n| *n != name);
+        let left: Vec<&str> = ["main", "feat/x", "feat/y", "chore/z"]
+            .into_iter()
+            .filter(|n| Some(*n) != gone)
+            .collect();
+        b.fetch.arrive(&req, all(&left));
+        assert!(matches!(b.tick(), Tick::Retarget));
+        assert_eq!(on(&b), Some(name.clone()));
+
+        // Its own branch went: the cursor is still on something.
+        let left: Vec<&str> = left.into_iter().filter(|n| *n != name).collect();
+        b.fetch.arrive(&req, all(&left));
+        b.tick();
+        assert!(!matches!(b.at(b.initial_sel()), At::Nothing));
+    }
+
+    #[test]
+    fn checks_that_run_are_asked_for_more_often_than_the_rest() {
+        let mut b = screen();
+        b.checks.clear();
+        assert_eq!(b.every(RUNS), EVERY);
+        b.checks.insert("main".into(), Verdict::Running);
+        assert_eq!((b.every(RUNS), b.every(PULLS)), (RUNNING_EVERY, EVERY));
     }
 
     /// The row a branch is drawn on, with every group open.
@@ -2102,6 +2239,7 @@ mod tests {
     #[test]
     fn a_menu_that_ran_something_makes_the_table_ask_again() {
         let mut b = screen();
+        b.clocks.iter_mut().for_each(Clock::restart);
         let row = row_of(&mut b, "chore/z");
         let Flow::Push(mut menu) = b.on_action(Action::Activate, row) else {
             panic!("enter on a branch opens its menu");
@@ -2110,6 +2248,7 @@ mod tests {
         // It asks first, and asking is not running.
         assert!(matches!(menu.on_action(Action::Activate, 0), Flow::Dirty));
         assert!(!matches!(b.tick(), Tick::Changed), "re-read before a `y`");
+        assert!(!b.fetch.flying(&b.req(BRANCHES)), "asked before a `y`");
         assert!(matches!(menu.on_action(Action::Key('y'), 0), Flow::Dirty));
         // Complete the async in-TUI `git switch` command.
         b.fetch.seed(
@@ -2143,6 +2282,8 @@ mod tests {
     #[test]
     fn a_menu_that_was_only_looked_at_asks_for_nothing() {
         let mut b = screen();
+        // Asked a moment ago, so what is asked now is for the menu.
+        b.clocks.iter_mut().for_each(Clock::restart);
         let row = row_of(&mut b, "chore/z");
         assert!(matches!(b.on_action(Action::Activate, row), Flow::Push(_)));
         assert!(b.fetching.is_none());

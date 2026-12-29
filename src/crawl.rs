@@ -169,8 +169,8 @@ impl World {
         self.lines("calls")
             .iter()
             .map(|line| {
-                line.split_inclusive(['=', '&', ' '])
-                    .map(|w| match w.strip_suffix(['=', '&', ' ']) {
+                line.split_inclusive(['=', '&', ' ', '/'])
+                    .map(|w| match w.strip_suffix(['=', '&', ' ', '/']) {
                         Some(word) if hex(word) => format!("SHA{}", &w[40..]),
                         _ if hex(w) => "SHA".to_string(),
                         _ => w.to_string(),

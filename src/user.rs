@@ -39,6 +39,7 @@ use crate::orgs::{cut_row, OrgList};
 use crate::paint::{idx, BLU, BOLD, DIM, GRY, OFF, ORG, PUR, RED, YEL};
 use crate::readme::ReadmePane;
 use crate::root::Root;
+use crate::sync;
 
 /// Build the user-level screen.
 ///
@@ -422,6 +423,15 @@ enum AccountRow {
 }
 
 impl Account {
+    /// What is on show from GitHub, for the age in the corner.
+    fn shown(&self) -> Vec<Req> {
+        let mut shown = vec![Self::profile_req()];
+        if let Some(login) = self.login() {
+            shown.extend([social_req(login), page_req(login)]);
+        }
+        shown
+    }
+
     fn profile_req() -> Req {
         Req::Json {
             path: "user".into(),
@@ -646,6 +656,10 @@ impl Account {
 }
 
 impl Screen for Account {
+    fn status(&self, cols: u16) -> String {
+        sync::age(&self.fetch, &self.shown(), cols)
+    }
+
     fn title(&self) -> String {
         "account".into()
     }
@@ -678,7 +692,7 @@ impl Screen for Account {
         }
         // Without this the tab goes idle on "fetching..." with the profile
         // still on its way, and draws it on the next keypress.
-        self.fetch.waiting()
+        sync::aging(&self.fetch, &self.shown(), self.fetch.waiting())
     }
 
     fn rows(&mut self) -> Vec<Row> {
@@ -992,6 +1006,11 @@ enum At {
 }
 
 impl Keys {
+    /// What is on show from GitHub, for the age in the corner.
+    fn shown(&self) -> Vec<Req> {
+        self.lanes.iter().map(|lane| lane_req(lane.path)).collect()
+    }
+
     pub(crate) fn new(fetch: Arc<Fetcher>) -> Self {
         let lanes = vec![
             Lane {
@@ -1153,6 +1172,10 @@ fn render_lane(path: &str, v: &serde_json::Value) -> Result<Vec<(String, String)
 }
 
 impl Screen for Keys {
+    fn status(&self, cols: u16) -> String {
+        sync::age(&self.fetch, &self.shown(), cols)
+    }
+
     fn title(&self) -> String {
         "keys".into()
     }
@@ -1172,7 +1195,7 @@ impl Screen for Keys {
             self.sync();
             return Tick::Changed;
         }
-        self.fetch.waiting()
+        sync::aging(&self.fetch, &self.shown(), self.fetch.waiting())
     }
 
     fn folds(&mut self) -> Vec<&mut bool> {

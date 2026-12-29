@@ -24,6 +24,7 @@ use crate::delta::{self, Why};
 use crate::gh::{Fetcher, Got, Maybe, Req};
 use crate::keys::{key, note, said};
 use crate::paint::{idx, BOLD, DIM, GRN, OFF, ORG, PUR, RED};
+use crate::sync;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -567,6 +568,14 @@ fn format_diff_line(raw: &str, in_hunk: bool) -> String {
 }
 
 impl Screen for Viewer {
+    /// Nothing for lines that were handed over, such as a finished job's log.
+    fn status(&self, cols: u16) -> String {
+        match &self.source {
+            Source::Static(_) => String::new(),
+            Source::Fetch { fetch, req, .. } => sync::age(fetch, std::slice::from_ref(req), cols),
+        }
+    }
+
     fn title(&self) -> String {
         self.title.clone()
     }
@@ -588,13 +597,17 @@ impl Screen for Viewer {
         let mut tick = match &mut self.source {
             Source::Static(_) => Tick::Idle,
             Source::Fetch {
-                fetch, epoch_seen, ..
+                fetch,
+                epoch_seen,
+                req,
+                ..
             } => {
                 if fetch.landed(epoch_seen) {
                     self.sync();
                     Tick::Changed
                 } else {
-                    fetch.waiting()
+                    let shown = std::slice::from_ref(req);
+                    sync::aging(fetch, shown, fetch.waiting())
                 }
             }
         };

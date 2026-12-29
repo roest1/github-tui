@@ -77,8 +77,12 @@ def calls():
 
 
 def asked():
-    """Every REST request among them: `api -i [flags] PATH`, once each."""
-    words = [line.split() for line in calls()]
+    """Every REST request among them: `api -i [flags] PATH`, once each.
+
+    The crawl writes a commit as `SHA`, which no path of GitHub's takes and the stand-in
+    does not know for a commit, so one that nobody has is put in its place.
+    """
+    words = [line.replace("SHA", "0" * 40).split() for line in calls()]
     return sorted({w[-1] for w in words if w[:2] == ["api", "-i"] and not w[-1].startswith("https://")})
 
 

@@ -39,6 +39,7 @@ use tui_core::{nav::Action, Flow, FooterItem, Pane, Row, Screen, Tick};
 use crate::gh::{self, Fetcher, Got, Req};
 use crate::keys::{key, said};
 use crate::paint::{idx, BOLD, DIM, GRY, OFF, ORG, RED, YEL};
+use crate::sync;
 
 /// One rule, as `rules/branches/{branch}` returns it.
 #[derive(Debug, Clone, Deserialize)]
@@ -261,6 +262,14 @@ pub struct Rules {
 }
 
 impl Rules {
+    /// What is on show from GitHub, for the age in the corner.
+    fn shown(&self) -> Vec<Req> {
+        let sets = self.sets.iter().map(|s| set_req(&self.repo, s.id));
+        std::iter::once(rules_req(&self.repo, &self.branch))
+            .chain(sets)
+            .collect()
+    }
+
     pub fn open(repo: &str, branch: &str, fetch: Arc<Fetcher>) -> Self {
         let me = Self {
             repo: repo.to_string(),
@@ -422,6 +431,10 @@ impl Rules {
 }
 
 impl Screen for Rules {
+    fn status(&self, cols: u16) -> String {
+        sync::age(&self.fetch, &self.shown(), cols)
+    }
+
     fn title(&self) -> String {
         format!("{} \u{b7} rules on {}", self.repo, self.branch)
     }
@@ -431,7 +444,7 @@ impl Screen for Rules {
             self.sync();
             return Tick::Changed;
         }
-        self.fetch.waiting()
+        sync::aging(&self.fetch, &self.shown(), self.fetch.waiting())
     }
 
     fn folds(&mut self) -> Vec<&mut bool> {
