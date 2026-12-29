@@ -657,6 +657,9 @@ After those, in no order yet: Insights (traffic first; About has the contributor
 a repository's releases and tags, commit history, opening a repository that is not cloned,
 rerunning one job, and Actions variables.
 
+Low priority: copying a branch's name. github.com has a button for it beside each branch, and
+Branches has nothing.
+
 ## Done
 
 - **More on the merge screen** (#16, #30): `Update branch`, `Merge when ready`,
