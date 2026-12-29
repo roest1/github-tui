@@ -673,16 +673,36 @@ build that reaches one of these stops and says so. Items 13, 20, 22 and 23 are s
     to watch for are in the issue. To decide: where the lists on About open, and whether the
     list across repositories is a tab or part of Account.
 
-After those, in no order yet: Insights (traffic first; About has the contributors' charts),
-a repository's releases and tags, commit history, opening a repository that is not cloned,
-rerunning one job, and Actions variables.
+After those, in no order yet. Each line is what is missing.
 
-Low priority: copying a branch's name. github.com has a button for it beside each branch, and
-Branches has nothing.
+- **Pull requests.** A closed one is reopened from the bulk menu only. A label or a reviewer
+  is typed, and cannot be removed; there is no assignee or milestone. `Approve` takes no
+  comment, `Request changes` one line, and there is no review that only comments.
+  `Update branch` cannot rebase (`gh pr update-branch --rebase`).
+- **Actions.** Runs filter by branch or commit, not by workflow, status, event or who
+  started them. One job cannot be rerun, nor a run rerun with debug logging. A run waiting
+  for a required reviewer, or a fork's waiting to start, cannot be approved or rejected. A
+  workflow cannot be enabled or disabled. Artifacts cannot be listed or downloaded, and
+  caches cannot be listed or deleted. A running job has no log: whether any documented
+  endpoint serves one is not known.
+- **Secrets and settings.** Actions variables have no screen. The organization's shared
+  secrets and Dependabot's are not listed. Which branches may deploy to an environment
+  cannot be changed. SSH and GPG keys cannot be added or deleted. Past item 10's merge
+  settings: visibility, archiving, collaborators, webhooks, deploy keys, the homepage, and
+  starring or watching.
+- **Parts of GitHub with no screen.** Insights (traffic first; About has the contributors'
+  charts), releases and tags, commit history, and opening a repository that is not cloned.
+  Discussions, wiki and projects, once it is decided that they are wanted.
+- **Organizations.** A team does not open to its members or repositories, and nobody can be
+  invited or removed.
+- **Every screen.** A list stops at its first page, with no way to load the next. How much
+  of the rate limit is left is never shown. Only github.com, and one account at a time.
+- **Copying.** A URL or a commit sha cannot be copied. Lower still, a branch's name, which
+  github.com has a button for beside each branch.
 
 ## Left over
 
-Small work that adds no feature. It is not numbered, so it does not change what gets built
+Small fixes and things not yet tried. It is not numbered, so it does not change what gets built
 next.
 
 - **The README's pictures.** `docs/media` is from 2026-12-21, and screens have changed since.
@@ -692,6 +712,16 @@ next.
   there, each failed 10 times in 10 (2026-12-29).
 - **How often a screen reads GitHub.** The intervals are starting values, to be tuned by
   measuring.
+- **Actions does not say that its list was cut** at its newest 40 runs.
+- **An admin whom a ruleset leaves out is still offered the bypass** (#37), and GitHub
+  refuses it.
+- **Never run against GitHub:** the warning about an unpushed branch (#20), and in a
+  workflow's form, picking an environment from a list and a `choice` with no default (#50).
+- **Narrow windows.** Titles on Actions are cut to about 26 characters at 100 columns (#23),
+  and a README scrolled at 60 has no room for the footer's hint (#24).
+- **A badge linked from the web is not drawn** in a README (#13): the plugin draws local
+  files.
+- **The `created by` dropdown does not open with the viewer ticked** (#35).
 
 ## Done
 
