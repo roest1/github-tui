@@ -498,6 +498,9 @@ every scope at once, and **the scope of a new secret is whichever group the
 cursor is in**, so the "Where does it live?" menu the bash version opened first
 is gone. Navigate, do not ask.
 
+*Replaced:* the value is now typed in a masked box and goes to `gh` on its stdin
+(`src/secrets.rs`, "Where a value goes"). What follows is why it first did not.
+
 The value needs no widget and must not have one. `gh secret set NAME` reads it
 from the terminal with echo off and encrypts it locally before it leaves the
 machine, so `Flow::Detach` means the value is never in a `String` in this

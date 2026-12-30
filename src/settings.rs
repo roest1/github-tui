@@ -366,9 +366,11 @@ impl Screen for RepoSettings {
                 lines.push("environment.".into());
                 lines.push(String::new());
                 lines.push(format!(
-                    "{DIM}Values never pass through this process: gh reads{OFF}"
+                    "{DIM}A value is typed in a masked box and piped to gh,{OFF}"
                 ));
-                lines.push(format!("{DIM}them directly from the terminal.{OFF}"));
+                lines.push(format!(
+                    "{DIM}which encrypts it before it leaves this machine.{OFF}"
+                ));
                 lines.push(String::new());
                 lines.push(format!(
                     "{DIM}enter opens Secrets \u{b7} o opens github.com{OFF}"

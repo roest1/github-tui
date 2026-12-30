@@ -5,8 +5,8 @@
                                                     │Actions secrets for sam-dev/lighthouse and each deployment
                                                     │environment.
                                                     │
-                                                    │Values never pass through this process: gh reads
-                                                    │them directly from the terminal.
+                                                    │A value is typed in a masked box and piped to gh,
+                                                    │which encrypts it before it leaves this machine.
                                                     │
                                                     │enter opens Secrets · o opens github.com
                                                     │

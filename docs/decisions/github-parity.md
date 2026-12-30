@@ -113,7 +113,7 @@ half was rewritten in the same commit; its `gha` half is unchanged.
 | `screen-secrets` | ported | the 🔑 Secrets tab |
 | `screen-steps` | ported | pushed by enter on a run |
 | `secret-delete` | ported | the secret menu's Delete, marked destructive, so it asks |
-| `secret-set` | ported | two ways in, both ending in `gh secret set` on the real tty: the secret menu's Set a new value, and the `+ new secret` row in each group. The value is read with echo off by gh and never passes through this program |
+| `secret-set` | ported | two ways in, both ending in `gh secret set`: the secret menu's Set a new value, and the `+ new secret` row in each group. The value is typed in a masked box and goes to gh on its stdin (`src/secrets.rs`, "Where a value goes") |
 ## Where that leaves it
 
 **45 ported, 0 partial, 0 todo, 4 dropped** (2026-10-23). Nothing is
