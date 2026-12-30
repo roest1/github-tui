@@ -1,7 +1,7 @@
 # `github`: parity before the swap
 
 **The swap happened on 2026-10-24.** `bash/bash_github_tui` is deleted,
-`github` is `tui/github`, and this file is now a RECORD rather than a gate.
+`github` is this repository's binary, and this file is now a RECORD rather than a gate.
 What it still answers is the only question that outlives the port: what did
 this deliberately not carry, and why. That is the four `dropped` rows, each
 with its argument in its own row.
@@ -35,7 +35,7 @@ not dispatcher verbs:
   would have caught this. It is real, user-visible functionality that the gate
   was built to protect and could not see, and it was found by grepping for
   every mention of the file about to be deleted rather than by the table. It
-  now lives in `TabMark` (`tui/github/src/lib.rs`), with the wire format
+  now lives in `TabMark` (`src/lib.rs`), with the wire format
   pinned by a test.
 
 A derivation covers exactly what it derives from. If the next table of this
@@ -113,7 +113,7 @@ half was rewritten in the same commit; its `gha` half is unchanged.
 | `screen-secrets` | ported | the 🔑 Secrets tab |
 | `screen-steps` | ported | pushed by enter on a run |
 | `secret-delete` | ported | the secret menu's Delete, marked destructive, so it asks |
-| `secret-set` | ported | two ways in, both ending in `gh secret set` on the real tty: the secret menu's Set a new value, and the `+ new secret` row in each group. The value is read with echo off by gh and never passes through this program |
+| `secret-set` | ported | two ways in, both ending in `gh secret set`: the secret menu's Set a new value, and the `+ new secret` row in each group. The value is typed in a masked box and goes to gh on its stdin (`src/secrets.rs`, "Where a value goes") |
 ## Where that leaves it
 
 **45 ported, 0 partial, 0 todo, 4 dropped** (2026-10-23). Nothing is

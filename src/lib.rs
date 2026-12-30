@@ -3,8 +3,8 @@
 //! The Rust port of `bash/bash_github_tui`, built root-first and then by the
 //! screen that stresses the most machinery. What exists today:
 //!
-//!   * the USER level — your repos, orgs, account and keys. Always the bottom
-//!     of the stack, so standing in a repo seeds the SELECTION rather than
+//!   * the USER level — your account, repos, orgs and settings. Always the bottom
+//!     of the stack, so standing in a repo opens it over this rather than
 //!     making a second root that could not connect to the first;
 //!   * the ROOT screen — every clone under `~/github`, grouped by where you
 //!     filed it, read from disk with no API call in front of the first frame;
@@ -15,7 +15,7 @@
 //!     with the failing step's log already in the pane, refreshing itself
 //!     while a run is live), and SETTINGS (pinned far-right, holding SECRETS
 //!     and ENVIRONMENTS);
-//!   * the JOBS & STEPS screen — one run as a tree, with a pager on any log.
+//!   * the JOBS & STEPS screen — one run as a tree, with any log at full width.
 //!
 //! The bash implementation is gone: the swap happened on 2026-10-24, and this
 //! is the only `github` there is. `docs/decisions/github-parity.md` was the

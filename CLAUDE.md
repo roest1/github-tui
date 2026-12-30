@@ -25,10 +25,11 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   screen and the pull request's menu draw), `pr_form` (writing or editing one), `drafts` (what was typed and not sent yet),
   `lost` (a command that failed after its screen was closed), `viewer` (a diff or a log,
   full width), `delta` (a diff in two columns), `charts` (About's donut and sparklines),
-  `user` (the user level — the root, and its Account and Keys tabs), `readme` (a
+  `user` (the user level — the root, its Account tab, and the keys screen its Settings opens),
+  `settings` (the Settings tab of the user level, an org and a repository), `readme` (a
   README in a pane, About's and the profile's, or another document, and the row the keys are on),
   `doc` (a document as a screen, beside its headings, and where each link in one goes), `orgs`
-  (the org list and one org's three tabs), `index` (every clone under
+  (the org list and one org's tabs), `index` (every clone under
   `~/github`, read from disk), `root` (the repo tree — the user level's Repos
   tab), `news` (what a command made true, before GitHub is read again), `runs` (the Actions screen), `steps` (one run as a tree), `gh` (the
   threaded `gh api` caller and the cross-session cache), `scopes` (what the
@@ -340,7 +341,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
 - **Account is your profile page turned the way About is**, Riley's pick on the
   design board (2026-12-11): name, bio, links and achievements are the list, the
-  profile README (`login/login`) is the pane, and the token rows stay underneath.
+  profile README (`login/login`) is the pane. The token's rows are in Settings.
 
   *Achievements are in no API*, REST or GraphQL, at any scope (checked). They are
   read off the public profile page (`Req::Page`), so a change to GitHub's markup
@@ -365,8 +366,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   `--allow-escape-sequences` for the colours, so `logs::scrub` keeps exactly
   those — `ESC [ … m` — and drops every other escape, every control character
   and every carriage return; `ESC ] 52` set the clipboard from the pane.
-  tui-core does the same to everything it draws, but the pager and the cache
-  file never pass through it, and names (`logs::plain`) lose their colours too.
+  tui-core does the same to everything it draws, but the cache file never
+  passes through it, and names (`logs::plain`) lose their colours too.
 
 - **`cargo test` runs no `gh`.** The fetcher has no workers under `cfg(test)`,
   does not prune and does not read the cache; a request stays in flight and a
@@ -596,7 +597,9 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   *The bypass is offered to an admin, or where `viewerCanMergeAsAdmin` says so*
   (`Answer::offers_bypass`), never on that field alone: it was false for the owner of this
   repository, on pull requests only a missing review held, with the admin role on the
-  ruleset's bypass list (measured 2026-12-23). REST's `current_user_can_bypass`, on each
+  ruleset's bypass list (measured 2026-12-23). In another repository, with the role on the
+  list for `always`, it was true on every pull request (2026-12-24); the mode of the first
+  was not noted, so what decides it is not known. REST's `current_user_can_bypass`, on each
   ruleset, had it right, and is a request for each.
 
   *The menu is made again when the pull request changed under it* (`PrMenu::sync`):
@@ -831,9 +834,10 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   roots, and two roots cannot connect: with the repo as the root there is
   nothing above it to walk up to.
 
-  So standing in a repo seeds the SELECTION, not the root. `github` in a repo
-  opens the user level on its Repos tab with that repo selected; `q` walks up
-  from a workflow run to the repo list to the account and quits there. Do not
+  So standing in a repo seeds the STACK, not the root. `github` in a repo opens
+  that repository over the user level, whose Repos tab has it selected; `-` walks
+  up from a workflow run to the repository to the list, and only `ctrl-c` quits.
+  A clone that is not on github.com has no screen, so there the list opens. Do not
   add a "jump to settings" key — the stack already expresses it, and a jump
   would be a second spelling of one thing.
 
@@ -874,7 +878,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
 - **Tokens and 2FA are said out loud, not shown as empty lists.** Neither has
   an API at any scope. A blank list reads as "none" and would be wrong, so the
-  Account tab names them as unreachable instead. Absent information and absent
+  Settings tab names them as unreachable instead. Absent information and absent
   data are different claims.
 
 - **There is no Enterprise level, and that was measured rather than assumed.**
@@ -882,40 +886,6 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   `read:enterprise`, so GraphQL refuses `viewer.enterprises` outright. A screen
   for something that cannot exist is maintenance for nothing. If one ever
   appears it is a level above `orgs` and the seeded stack already takes it.
-
-- **`github` is installed, and the swap is done** (2026-10-24).
-  `bash/bash_github_tui` and the `github()` function in it are deleted,
-  `deps.conf`'s `[tui]` declares `tool manual github`, and `tui/deps.sh` has it
-  in `crates=()`. For most of the port it deliberately did NOT install: a bash
-  function beats PATH, so a binary installed alongside `github()` could not
-  have won anyway, and wiring up a half-ported dispatcher would have thrown
-  away the one thing that made this a deletion rather than a rewrite -- the CI
-  rule that only `bash_github_tui` could invoke fzf.
-
-  Three things the swap needed that the parity table did not cover, all found
-  by grepping for every mention of the file rather than by the gate:
-  `bashrc` sourced `~/.bash_github_tui`; `deps.conf` linked it; and
-  `_gh_tab_var` wrote the `gh_tui` user var that wezterm reads to mark the tab
-  (see `TabMark` below). A table derived from a dispatcher covers exactly what
-  it derives from.
-
-  **The precondition for the swap is a table, not a judgement.**
-  [`docs/decisions/github-parity.md`](docs/decisions/github-parity.md) has a
-  row per `_ghw_main` verb, DERIVED from the dispatcher so a verb cannot be
-  silently absent, and CI blocks `github` entering `tui/deps.sh`'s `crates=()`
-  while any row is `todo` or `partial`. Both directions are asserted. The
-  statuses are a measurement except `dropped`, which is a decision and needs an
-  argument in the row.
-
-  **The `No bash function shadows a tui binary` CI row was RED for the
-  duration of the port, deliberately, and it is green now.** It derives the
-  binary names from `tui/Cargo.toml`'s `members`, so adding `tui/github/` to
-  the workspace — which building and testing it required — started it covering
-  `github` while `github()` still existed. Its own comment predicted this:
-  *"fails until the bash function is gone, which is exactly the handover it
-  should force."* It was never narrowed to the installed set to buy a green
-  tick, and it should not be: the next binary added here gets the same
-  deadline.
 
 - **`TabMark` is the one piece of this that talks to wezterm.** `github` sets
   the `gh_tui` user var (OSC 1337) on startup and clears it on the way out, and
@@ -988,7 +958,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   out here. Opened on a commit it is that commit or the branch carrying it,
   because widening a commit scope to every branch is a door that does not come
   back: nothing on screen afterwards names the commit again, so the only route
-  to it is `q` out and open the menu a second time.
+  to it is `-` out and open the menu a second time.
 
   So `Actions` remembers the commit it was OPENED for, separately from the
   scope `b` has got to since. `scope` is where you are; `commit` is what the

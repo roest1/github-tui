@@ -1,17 +1,8 @@
 //! The root screen: your repos, grouped by where you filed them.
 //!
-//! This is the screen the port hangs off. `github` is repo-scoped today --
-//! `__gh_repo` is `gh repo view` in the cwd, and every screen inherits that
-//! ambient repo -- and the target is account-scoped, because the goal is not
-//! opening a browser for anything done weekly. Adding a root later is cheap;
-//! threading scope through screens written against an ambient repo is not.
-//!
-//! It reads the disk and nothing else. No API call happens before the first
-//! frame, which is the rule the fzf implementation already follows and the
-//! reason it opens instantly. Live data -- open PRs, failing runs, ahead/behind
-//! -- fills in after, and is the next increment rather than a missing half:
-//! "which of my repos are in what state" is already a question github.com
-//! cannot answer, and this answers it offline.
+//! It reads the disk and nothing else, which is why it opens instantly and
+//! works offline. So it says nothing of a repository's pull requests or runs:
+//! those are asked for when the repository is opened.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -301,9 +292,8 @@ impl Root {
 
     /// Select this repo on arrival, opening its lane.
     ///
-    /// What `github` run inside a repo does: the list opens with the cursor
-    /// on the repo you are standing in, so `enter` is that repo and `q` back
-    /// out of it lands where you started rather than at the top.
+    /// For `github` run inside a repo, which opens that repo over this list:
+    /// `-` out of it lands on its row rather than at the top.
     pub fn focused_on(mut self, repo: &Repo) -> Self {
         let found = self
             .repos

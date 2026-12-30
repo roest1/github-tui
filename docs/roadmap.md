@@ -194,9 +194,15 @@ the admin role on its bypass list, and the repository was archived after.
   works. Only the exit status says so.
 - A pull request that is behind and lacks a review reads `BEHIND`, never `BLOCKED`.
 
-Left: the same from the app's own screens, a pull request with conflicts, `Merge when
-ready` going through once its review arrives (that takes a second account), and item 2's
-checkout.
+**Run from the app on 2026-12-24**, at 44af12e, in another repository of invented pull
+requests, with the admin role on its ruleset's bypass list. GitHub took each write:
+
+- `Update branch` on `BEHIND`, which was then `BLOCKED`.
+- `Merge when ready` on `BLOCKED`. It merged by itself once its check passed.
+- The bypass on `BLOCKED` with a review missing, and on `BEHIND` with a failed check too.
+
+Left: `Stop auto-merge` from the app, a pull request with conflicts and item 2's checkout,
+and `Merge when ready` going through once its review arrives (that takes a second account).
 
 **Requests and writes.** None added to the app.
 **Done when** each of those writes has an answer from GitHub written down, and the
@@ -300,8 +306,8 @@ tab, for the pull request the cursor rests on, with each review's text and the c
 files with their `+`/`-`.
 
 The Pull Requests tab is `Split::Sidebar`: filters, then the list, no pane. Where the pane
-goes is a question of looks, so the pull request proposes one layout with pictures. If it
-needs a third region, that is a change in tui-core, which this scope allows.
+goes is a question of looks, so the pull request proposes one layout with pictures.
+tui-core has one with a third column, `Split::SidebarListPane`, which item 13b takes.
 
 **Requests.** One GraphQL request for each pull request the cursor rests on, none for one
 it does not, and none again for one already read unless `updatedAt` has moved.
@@ -323,8 +329,7 @@ order below. Each is done when it is merged and says so here.
 a field misspelled in a query, in the parser or in the stand-in reads as empty and passes
 every other check.
 
-**Where this departs from what was decided before**, in
-[`decisions/github-tui.md`](decisions/github-tui.md) under "Still open":
+**Where this departs from what the port had planned:**
 
 - *It is built before a week of using github.com's issues.* That rule kept an unused
   feature from setting a screen's shape. The shape here comes from Pull Requests, which is
@@ -644,19 +649,27 @@ build that reaches one of these stops and says so. Items 13, 20, 22 and 23 are s
 11. **Ask when shown, and a limit on every `gh` call.** Opening a repository asks for
     `actions/runs?per_page=100` and `actions/runs?per_page=40`, and for every tab's data
     before any tab but the first is shown. And a call waits for as long as gh does: on a
-    hung network the merge screen's spinner turns for good.
+    hung network the merge screen's spinner turns for good. What has a limit is a command
+    sent as `Req::Exec`, as a menu's are (`EXEC_LIMIT` in `src/gh.rs`). What has none is
+    every read, and `Req::Do`: the merge screen's commands, and a rerun or a cancel.
 12. **The message of a squash or a merge commit.** Show the message GitHub will write, and
     let the subject and the body be edited: `--subject` and `--body`.
 14. **Notifications.** At the user level: unread, by reason, with done, mute and open. See
     gh-news.
 15. **Security and quality.** Dependabot, code scanning and secret scanning alerts, and code
-    quality findings (`code-quality/findings`). Read-only first.
+    quality findings (`code-quality/findings`). Read-only first (roest1/github-tui#3).
+    The alerts are `dependabot/alerts`, `code-scanning/alerts` and `secret-scanning/alerts`
+    under the repository, and its advisories are `security-advisories`. Each needs a scope a
+    default `gh` token may lack, so a group that is refused says `gh auth refresh -s …` on
+    its row, as `scopes` has it. A list that is turned off for the repository must not look
+    like one that is empty. Dismissing an alert is a write with a required reason.
 16. **Review in the app.** The diff, with comments on lines, pending reviews and suggestions.
     See octorus and gh-review. Until then the menu's `gh pr diff` and `o` are the review.
 17. **A live check before a release.** `shots/live`: item 4 as a script. The reads against
     real GitHub, the writes against a repository made to be thrown away. Run by a person,
     never by CI.
-18. **A config file.** Saved searches for item 8, keys, the palette.
+18. **A config file.** Saved searches for item 8, keys, the palette. `src/prefs.rs` keeps
+    one setting so far, the page age, in `~/.config/github-tui/settings.json`.
 19. **Releases.** Binaries on GitHub Releases. crates.io needs tui-core published first: it
     cannot take a git dependency.
 21. **A document's keys, where tui-core has to change.** Three things a document Neovim
@@ -682,8 +695,9 @@ After those, in no order yet. Each line is what is missing.
   A required check that has not reported yet is not named: after `Update branch` GitHub says
   `BLOCKED` with no checks (item 4), where github.com lists it as expected. The rule's required
   contexts say which are missing.
-- **Actions.** Runs filter by branch or commit, not by workflow, status, event or who
-  started them. One job cannot be rerun, nor a run rerun with debug logging. A run waiting
+- **Actions.** `/` finds a workflow, a status, an event or who started a run only in the
+  newest 40 runs. GitHub is asked for a branch or a commit and for none of those, so an
+  older run is not found. One job cannot be rerun, nor a run rerun with debug logging. A run waiting
   for a required reviewer, or a fork's waiting to start, cannot be approved or rejected. A
   workflow cannot be enabled or disabled. Artifacts cannot be listed or downloaded, and
   caches cannot be listed or deleted. A running job has no log: whether any documented

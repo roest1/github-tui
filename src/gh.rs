@@ -1221,10 +1221,10 @@ impl Fetcher {
     /// Ask for all of these and WAIT, up to `limit`. One that failed before is
     /// asked for again.
     ///
-    /// The one blocking call here, and it exists for one caller: paging a log.
+    /// The one blocking call here, and it exists to open a whole log.
     /// Everything else resolves into the pane asynchronously because the pane
-    /// is redrawn constantly anyway, but a pager has to hand the terminal over
-    /// with the whole text in hand -- there is no later frame to fill in.
+    /// is redrawn constantly anyway, but `Viewer::from_lines` is handed its
+    /// lines once, and no later answer is added to them.
     ///
     /// Blocking on an explicit keypress is honest in a way that blocking on
     /// cursor movement is not: you pressed a key and asked for a thing. The

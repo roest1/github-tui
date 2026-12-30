@@ -33,7 +33,7 @@ const RUN_TAIL: usize = 18;
 
 /// The fewest worth showing. Below about four lines a tail is a tease -- you
 /// can see that something failed and not what -- so a body with no room for
-/// that says so and sends you to the pager instead.
+/// that says so and sends you to `L` instead.
 const MIN_TAIL: usize = 4;
 
 /// Lines of chrome a body spends on things that are not log: the status line,
@@ -42,18 +42,15 @@ const CHROME: usize = 4;
 
 /// How many log lines each failed step may show.
 ///
-/// **The pane does not scroll.** That is the fact this function exists for, and
-/// it is easy to forget because every other log view in this repo's history
-/// did: fzf's preview scrolled with the mouse and a pager scrolls by
-/// definition, so "print it all and let them scroll" was always available
-/// before. Here, a body longer than the pane is silently CUT by `draw_pane` --
-/// and a failed step's log is the one thing whose end matters, because that is
-/// where the error is. Printing four hundred lines of `apt-get` into a
+/// **A pane is read from its top, and scrolls only once the keys are in it.**
+/// So the first screenful is all that shows while the cursor moves down the
+/// list -- and a failed step's log is the one thing whose end matters, because
+/// that is where the error is. Printing four hundred lines of `apt-get` into a
 /// forty-row pane showed the runner installing chromium and hid the assertion
 /// that failed.
 ///
 /// So the budget is divided among the failed steps and each gets a TAIL. `L`
-/// pages the whole thing, and the marker says so.
+/// opens the whole thing, and the marker says so.
 fn tail_budget(rows: u16, skeleton: usize, failed: usize) -> usize {
     if failed == 0 {
         return 0;

@@ -20,9 +20,9 @@ fn main() -> std::io::Result<()> {
             println!("github         your repos, and everything about one");
             println!();
             println!("No flags. Run it anywhere for all your clones under ~/github,");
-            println!("grouped by where you filed them; run it inside a repo and the");
-            println!("list opens with that one selected, so enter is where you are");
-            println!("standing and q walks back up to the list and your account.");
+            println!("grouped by where you filed them; run it inside a repo and it");
+            println!("opens on that one, over the list and your account: - walks");
+            println!("back up to them.");
             println!();
             println!("The repo list reads the disk, not the API: it opens instantly");
             println!("and works offline. Set GITHUB_DIR if your clones live");
@@ -54,12 +54,11 @@ fn main() -> std::io::Result<()> {
             github::prefs::load();
             let dir = index::root_dir();
             let root = Root::rooted(dir.clone());
-            // Standing in a repo seeds the SELECTION, not the root. There is
-            // one root -- the user level -- and being in a repo opens its
-            // Repos tab on that repo, so `q` walks up from a workflow run to
-            // the repo list to the account rather than quitting out of
-            // context. Two roots could not connect, which is the whole reason
-            // this is built this way.
+            // Standing in a repo does not change the root. There is one root
+            // -- the user level -- and being in a repo opens that repo over
+            // it, so `-` walks up from a workflow run to the repo and then to
+            // the list it is selected in. Two roots could not connect, which
+            // is the whole reason this is built this way.
             let here = std::env::current_dir()
                 .ok()
                 .and_then(|cwd| index::current(&cwd, &dir));

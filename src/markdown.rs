@@ -2,8 +2,8 @@
 //!
 //! Not a full rendering. A pane is a column of text in one size, so headings
 //! are bold, a picture is its alt text, and a table keeps its columns. What
-//! draws headings at size and pictures as pictures is the reader `v` opens
-//! (`about::reader`).
+//! draws headings at size and pictures as pictures is Neovim, where there is one
+//! (`nvim`).
 //!
 //! The source is somebody else's text, so every control character is dropped
 //! before it is parsed (`logs::plain`), and the only escapes in what comes out

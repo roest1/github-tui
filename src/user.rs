@@ -1,25 +1,23 @@
-//! The user level: who you are, what this token may do, and your keys.
+//! The user level: who you are, your repos and orgs, and your keys. What this
+//! token may do is in its Settings tab (`crate::settings`).
 //!
 //! The BOTTOM of the stack, always -- including when `github` is run inside a
 //! repo. That is the whole answer to "I want to reach my settings even when I
 //! opened this in a repo": there is one root, and standing in a repo seeds you
-//! deeper into it rather than giving you a different one. `q` walks up from a
+//! deeper into it rather than giving you a different one. `-` walks up from a
 //! workflow run to the repo list to here. No jump key, because a jump key would
 //! be a second way to express what the stack already says.
 //!
-//! ## The Account tab is your profile, and then the token
+//! ## The Account tab is your profile
 //!
 //! Laid out as About is (Riley's pick on the design board, 2026-12-11): what
 //! your profile page says is the list -- name, bio, links, achievements -- and
-//! your profile README is the pane. Under that, what the token can do, read
-//! off the headers of whatever call last ran -- see `crate::scopes` -- because
-//! most of what GitHub calls "user settings" is not in the API, and a screen
-//! that showed empty lists would be lying about an account that has keys.
+//! your profile README is the pane.
 //!
 //! ## What is deliberately absent
 //!
 //! Personal access tokens and 2FA have NO API, at any scope. They are not
-//! pending work and should not appear as empty rows; the Account tab says so in
+//! pending work and should not appear as empty rows; the Settings tab says so in
 //! one line instead, because "this screen cannot show you that" is information
 //! and a blank list is not.
 
@@ -1466,7 +1464,7 @@ mod tests {
         })
     }
 
-    /// The Keys tab over three answers already in hand. Seeded BEFORE the
+    /// The keys screen over three answers already in hand. Seeded BEFORE the
     /// screen is built, so `Keys::new` finds every lane answered and nothing
     /// is asked of the network.
     fn keys(answers: [Got; 3]) -> Keys {

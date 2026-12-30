@@ -3,7 +3,7 @@
 //! The three-dots menu from the design doc, and the mechanism that makes "full
 //! functionality, all in a TUI" affordable. It needs nothing from `tui-core`
 //! that was not already there: a menu is a list of labelled rows, `Flow::Push`
-//! opens it over the screen it came from, and `q` closes it.
+//! opens it over the screen it came from, and `-` closes it.
 //!
 //! ## Why a menu rather than focusable buttons on the row
 //!
@@ -252,7 +252,7 @@ impl Act {
     /// when the row is chosen -- and built again each time after that, because
     /// the menu is still there when the screen it opened is closed. This used
     /// to hold the one screen and hand it over, leaving a row that closed the
-    /// menu: `q` out of the rules and `enter` on the same row again did that
+    /// menu: `-` out of the rules and `enter` on the same row again did that
     /// instead of opening them.
     pub fn open(make: impl Fn() -> Box<dyn Screen> + 'static) -> Self {
         Act::Open(Opens {
@@ -298,8 +298,8 @@ pub struct Item {
     /// Run the command from inside this directory, where it would otherwise
     /// run wherever `github` happened to be started. See `Item::in_dir`.
     pub dir: Option<std::path::PathBuf>,
-    /// True only for commands that still require an interactive terminal or
-    /// external pager: `gh auth refresh`.
+    /// True only for a command that still requires an interactive terminal:
+    /// `gh auth refresh`.
     pub detach: bool,
     pub act: Act,
 }
@@ -327,8 +327,8 @@ impl Item {
         }
     }
 
-    /// Mark an item as still needing the real terminal (interactive prompt or
-    /// external pager). All other items run asynchronously inside the TUI.
+    /// Mark an item as still needing the real terminal (an interactive
+    /// prompt). All other items run asynchronously inside the TUI.
     pub fn detaches(mut self) -> Self {
         self.detach = true;
         self
