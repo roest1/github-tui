@@ -3,7 +3,7 @@
 //! The three-dots menu from the design doc, and the mechanism that makes "full
 //! functionality, all in a TUI" affordable. It needs nothing from `tui-core`
 //! that was not already there: a menu is a list of labelled rows, `Flow::Push`
-//! opens it over the screen it came from, and `q` closes it.
+//! opens it over the screen it came from, and `-` closes it.
 //!
 //! ## Why a menu rather than focusable buttons on the row
 //!
@@ -252,7 +252,7 @@ impl Act {
     /// when the row is chosen -- and built again each time after that, because
     /// the menu is still there when the screen it opened is closed. This used
     /// to hold the one screen and hand it over, leaving a row that closed the
-    /// menu: `q` out of the rules and `enter` on the same row again did that
+    /// menu: `-` out of the rules and `enter` on the same row again did that
     /// instead of opening them.
     pub fn open(make: impl Fn() -> Box<dyn Screen> + 'static) -> Self {
         Act::Open(Opens {

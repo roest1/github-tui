@@ -831,9 +831,10 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   roots, and two roots cannot connect: with the repo as the root there is
   nothing above it to walk up to.
 
-  So standing in a repo seeds the SELECTION, not the root. `github` in a repo
-  opens the user level on its Repos tab with that repo selected; `q` walks up
-  from a workflow run to the repo list to the account and quits there. Do not
+  So standing in a repo seeds the STACK, not the root. `github` in a repo opens
+  that repository over the user level, whose Repos tab has it selected; `-` walks
+  up from a workflow run to the repository to the list, and only `ctrl-c` quits.
+  A clone that is not on github.com has no screen, so there the list opens. Do not
   add a "jump to settings" key — the stack already expresses it, and a jump
   would be a second spelling of one thing.
 
@@ -988,7 +989,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   out here. Opened on a commit it is that commit or the branch carrying it,
   because widening a commit scope to every branch is a door that does not come
   back: nothing on screen afterwards names the commit again, so the only route
-  to it is `q` out and open the menu a second time.
+  to it is `-` out and open the menu a second time.
 
   So `Actions` remembers the commit it was OPENED for, separately from the
   scope `b` has got to since. `scope` is where you are; `commit` is what the

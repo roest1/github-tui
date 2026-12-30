@@ -301,9 +301,8 @@ impl Root {
 
     /// Select this repo on arrival, opening its lane.
     ///
-    /// What `github` run inside a repo does: the list opens with the cursor
-    /// on the repo you are standing in, so `enter` is that repo and `q` back
-    /// out of it lands where you started rather than at the top.
+    /// For `github` run inside a repo, which opens that repo over this list:
+    /// `-` out of it lands on its row rather than at the top.
     pub fn focused_on(mut self, repo: &Repo) -> Self {
         let found = self
             .repos

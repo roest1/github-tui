@@ -3,7 +3,7 @@
 //! The BOTTOM of the stack, always -- including when `github` is run inside a
 //! repo. That is the whole answer to "I want to reach my settings even when I
 //! opened this in a repo": there is one root, and standing in a repo seeds you
-//! deeper into it rather than giving you a different one. `q` walks up from a
+//! deeper into it rather than giving you a different one. `-` walks up from a
 //! workflow run to the repo list to here. No jump key, because a jump key would
 //! be a second way to express what the stack already says.
 //!

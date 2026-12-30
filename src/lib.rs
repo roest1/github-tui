@@ -4,7 +4,7 @@
 //! screen that stresses the most machinery. What exists today:
 //!
 //!   * the USER level — your repos, orgs, account and keys. Always the bottom
-//!     of the stack, so standing in a repo seeds the SELECTION rather than
+//!     of the stack, so standing in a repo opens it over this rather than
 //!     making a second root that could not connect to the first;
 //!   * the ROOT screen — every clone under `~/github`, grouped by where you
 //!     filed it, read from disk with no API call in front of the first frame;
