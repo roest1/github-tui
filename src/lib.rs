@@ -3,7 +3,7 @@
 //! The Rust port of `bash/bash_github_tui`, built root-first and then by the
 //! screen that stresses the most machinery. What exists today:
 //!
-//!   * the USER level — your repos, orgs, account and keys. Always the bottom
+//!   * the USER level — your account, repos, orgs and settings. Always the bottom
 //!     of the stack, so standing in a repo opens it over this rather than
 //!     making a second root that could not connect to the first;
 //!   * the ROOT screen — every clone under `~/github`, grouped by where you

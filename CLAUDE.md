@@ -25,10 +25,11 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   screen and the pull request's menu draw), `pr_form` (writing or editing one), `drafts` (what was typed and not sent yet),
   `lost` (a command that failed after its screen was closed), `viewer` (a diff or a log,
   full width), `delta` (a diff in two columns), `charts` (About's donut and sparklines),
-  `user` (the user level — the root, and its Account and Keys tabs), `readme` (a
+  `user` (the user level — the root, its Account tab, and the keys screen its Settings opens),
+  `settings` (the Settings tab of the user level, an org and a repository), `readme` (a
   README in a pane, About's and the profile's, or another document, and the row the keys are on),
   `doc` (a document as a screen, beside its headings, and where each link in one goes), `orgs`
-  (the org list and one org's three tabs), `index` (every clone under
+  (the org list and one org's tabs), `index` (every clone under
   `~/github`, read from disk), `root` (the repo tree — the user level's Repos
   tab), `news` (what a command made true, before GitHub is read again), `runs` (the Actions screen), `steps` (one run as a tree), `gh` (the
   threaded `gh api` caller and the cross-session cache), `scopes` (what the
@@ -340,7 +341,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
 - **Account is your profile page turned the way About is**, Riley's pick on the
   design board (2026-12-11): name, bio, links and achievements are the list, the
-  profile README (`login/login`) is the pane, and the token rows stay underneath.
+  profile README (`login/login`) is the pane. The token's rows are in Settings.
 
   *Achievements are in no API*, REST or GraphQL, at any scope (checked). They are
   read off the public profile page (`Req::Page`), so a change to GitHub's markup
@@ -875,7 +876,7 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
 
 - **Tokens and 2FA are said out loud, not shown as empty lists.** Neither has
   an API at any scope. A blank list reads as "none" and would be wrong, so the
-  Account tab names them as unreachable instead. Absent information and absent
+  Settings tab names them as unreachable instead. Absent information and absent
   data are different claims.
 
 - **There is no Enterprise level, and that was measured rather than assumed.**
