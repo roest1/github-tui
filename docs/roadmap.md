@@ -679,6 +679,9 @@ After those, in no order yet. Each line is what is missing.
   is typed, and cannot be removed; there is no assignee or milestone. `Approve` takes no
   comment, `Request changes` one line, and there is no review that only comments.
   `Update branch` cannot rebase (`gh pr update-branch --rebase`).
+  A required check that has not reported yet is not named: after `Update branch` GitHub says
+  `BLOCKED` with no checks (item 4), where github.com lists it as expected. The rule's required
+  contexts say which are missing.
 - **Actions.** Runs filter by branch or commit, not by workflow, status, event or who
   started them. One job cannot be rerun, nor a run rerun with debug logging. A run waiting
   for a required reviewer, or a fork's waiting to start, cannot be approved or rejected. A
