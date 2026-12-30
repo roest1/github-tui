@@ -4,7 +4,7 @@
 //! every path there is, four times over: with GitHub answering (from the
 //! stand-in the scenes use, `shots/bin/gh`), not answering yet, failing, and
 //! refusing. The last three are the states nobody takes a picture of and the
-//! ones the rules in `CLAUDE.md` were written about: a row standing in for a
+//! ones the rules in `AGENTS.md` were written about: a row standing in for a
 //! list that failed, a pane that says "fetching" about something that is
 //! never coming, a key that runs something from a row that is only a message.
 //!

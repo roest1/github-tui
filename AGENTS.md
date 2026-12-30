@@ -1,4 +1,4 @@
-# CLAUDE.md — github-tui
+# AGENTS.md — github-tui
 
 `github`: your repos, then everything about one, as a terminal UI. Built on
 [roest1/tui-core](https://github.com/roest1/tui-core), and installed by
