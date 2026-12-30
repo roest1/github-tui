@@ -597,7 +597,9 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   *The bypass is offered to an admin, or where `viewerCanMergeAsAdmin` says so*
   (`Answer::offers_bypass`), never on that field alone: it was false for the owner of this
   repository, on pull requests only a missing review held, with the admin role on the
-  ruleset's bypass list (measured 2026-12-23). REST's `current_user_can_bypass`, on each
+  ruleset's bypass list (measured 2026-12-23). In another repository, with the role on the
+  list for `always`, it was true on every pull request (2026-12-24); the mode of the first
+  was not noted, so what decides it is not known. REST's `current_user_can_bypass`, on each
   ruleset, had it right, and is a request for each.
 
   *The menu is made again when the pull request changed under it* (`PrMenu::sync`):

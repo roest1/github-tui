@@ -194,9 +194,15 @@ the admin role on its bypass list, and the repository was archived after.
   works. Only the exit status says so.
 - A pull request that is behind and lacks a review reads `BEHIND`, never `BLOCKED`.
 
-Left: the same from the app's own screens, a pull request with conflicts, `Merge when
-ready` going through once its review arrives (that takes a second account), and item 2's
-checkout.
+**Run from the app on 2026-12-24**, at 44af12e, in another repository of invented pull
+requests, with the admin role on its ruleset's bypass list. GitHub took each write:
+
+- `Update branch` on `BEHIND`, which was then `BLOCKED`.
+- `Merge when ready` on `BLOCKED`. It merged by itself once its check passed.
+- The bypass on `BLOCKED` with a review missing, and on `BEHIND` with a failed check too.
+
+Left: `Stop auto-merge` from the app, a pull request with conflicts and item 2's checkout,
+and `Merge when ready` going through once its review arrives (that takes a second account).
 
 **Requests and writes.** None added to the app.
 **Done when** each of those writes has an answer from GitHub written down, and the
