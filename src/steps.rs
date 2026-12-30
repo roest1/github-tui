@@ -297,7 +297,7 @@ impl Steps {
         }
     }
 
-    /// Fetch-and-wait, for the pager. See `Fetcher::block_on`.
+    /// Fetch-and-wait, for the viewer. See `Fetcher::block_on`.
     fn log_now(&mut self, job: u64) -> Option<Arc<String>> {
         self.fetch.block_on(&[Req::Log { job }], PAGER_WAIT);
         match self.log_of(job) {

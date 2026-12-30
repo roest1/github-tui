@@ -3,7 +3,7 @@
 //! Typed structs rather than `serde_json::Value` walking, for the reason the
 //! port exists: the fzf implementation spent 67 jq programs restating this
 //! shape, and the two renderers of a job line had already drifted on which
-//! field decided its colour. One `Status` with one `verdict` is the fix.
+//! field decided its colour. One `Verdict` is the fix.
 //!
 //! Every field is optional that the API can actually omit, and several can. A
 //! queued run has no `run_started_at`; a job waiting for a runner has no

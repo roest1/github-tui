@@ -23,7 +23,7 @@
 //! does (it showed `claude` on dotfiles where the API lists two).
 //!
 //! The README is `readme::ReadmePane`, shared with the Account tab, and `v`
-//! opens it on the whole terminal.
+//! opens it beside its headings (`doc`).
 //!
 //! ## Avatars: round, on the rows and in the pane
 //!

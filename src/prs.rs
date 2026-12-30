@@ -1,8 +1,8 @@
 //! Pull requests: filters on the left, the list on the right.
 //!
-//! The first `Split::Sidebar` screen, and the one the mock in `GITHUB_TUI.md`
-//! is drawn for. The layout is the inverse of every other screen here -- the
-//! left column holds CONTROLS and the content is on the right -- which is why
+//! The first `Split::Sidebar` screen, and the one the mock in
+//! `docs/github-tui-design.md` is drawn for. The layout is the inverse of every
+//! other screen here -- the left column holds CONTROLS and the content is on the right -- which is why
 //! the sidebar needed to be a navigable region rather than a width. How the
 //! sidebar and the ticks work is in `filters`, and what they do to pull
 //! requests is here.

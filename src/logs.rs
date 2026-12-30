@@ -781,7 +781,7 @@ mod tests {
         assert!(tried > 500_000);
     }
 
-    /// The pager is handed the same lines, so it is the same gate.
+    /// The viewer is handed the same lines, so it is the same gate.
     #[test]
     fn a_whole_log_is_cleaned_line_by_line() {
         let log = format!(

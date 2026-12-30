@@ -298,8 +298,8 @@ pub struct Item {
     /// Run the command from inside this directory, where it would otherwise
     /// run wherever `github` happened to be started. See `Item::in_dir`.
     pub dir: Option<std::path::PathBuf>,
-    /// True only for commands that still require an interactive terminal or
-    /// external pager: `gh auth refresh`.
+    /// True only for a command that still requires an interactive terminal:
+    /// `gh auth refresh`.
     pub detach: bool,
     pub act: Act,
 }
@@ -327,8 +327,8 @@ impl Item {
         }
     }
 
-    /// Mark an item as still needing the real terminal (interactive prompt or
-    /// external pager). All other items run asynchronously inside the TUI.
+    /// Mark an item as still needing the real terminal (an interactive
+    /// prompt). All other items run asynchronously inside the TUI.
     pub fn detaches(mut self) -> Self {
         self.detach = true;
         self

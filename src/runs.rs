@@ -59,8 +59,8 @@ pub(crate) const LIVE_EVERY: Duration = Duration::from_secs(5);
 const LIST_EVERY: Duration = Duration::from_secs(15);
 /// The jobs of the run under the cursor, while it is going: how late a step shows.
 pub(crate) const JOBS_EVERY: Duration = Duration::from_secs(2);
-/// How long paging a log may block. Long enough for a cold 15KB fetch on a bad
-/// connection, short enough that a hung network does not feel like a crash.
+/// How long opening a whole log may block. Long enough for a cold 15KB fetch
+/// on a bad connection, short enough that a hung network does not feel like a crash.
 const PAGER_WAIT: Duration = Duration::from_secs(10);
 
 /// Which runs the list is showing.
@@ -695,7 +695,7 @@ impl Actions {
         }
     }
 
-    /// Every completed job's log, concatenated, for the pager.
+    /// Every completed job's log, concatenated, for the viewer.
     fn whole_log(&mut self, sel: usize) -> Option<String> {
         let run = self.run(sel)?.clone();
         let jobs = match self.jobs_of(&run) {
@@ -1666,7 +1666,7 @@ mod tests {
     #[test]
     fn a_request_in_flight_is_not_an_idle_screen() {
         let mut s = screen(&[]);
-        // `gh` refuses the flag without going anywhere.
+        // Nothing is sent under test, so this one stays in flight.
         s.fetch.refresh(Req::Cmd {
             args: vec!["--definitely-not-a-gh-flag".into()],
         });

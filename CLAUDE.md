@@ -366,8 +366,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   `--allow-escape-sequences` for the colours, so `logs::scrub` keeps exactly
   those — `ESC [ … m` — and drops every other escape, every control character
   and every carriage return; `ESC ] 52` set the clipboard from the pane.
-  tui-core does the same to everything it draws, but the pager and the cache
-  file never pass through it, and names (`logs::plain`) lose their colours too.
+  tui-core does the same to everything it draws, but the cache file never
+  passes through it, and names (`logs::plain`) lose their colours too.
 
 - **`cargo test` runs no `gh`.** The fetcher has no workers under `cfg(test)`,
   does not prune and does not read the cache; a request stays in flight and a
