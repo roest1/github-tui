@@ -885,40 +885,6 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   for something that cannot exist is maintenance for nothing. If one ever
   appears it is a level above `orgs` and the seeded stack already takes it.
 
-- **`github` is installed, and the swap is done** (2026-10-24).
-  `bash/bash_github_tui` and the `github()` function in it are deleted,
-  `deps.conf`'s `[tui]` declares `tool manual github`, and `tui/deps.sh` has it
-  in `crates=()`. For most of the port it deliberately did NOT install: a bash
-  function beats PATH, so a binary installed alongside `github()` could not
-  have won anyway, and wiring up a half-ported dispatcher would have thrown
-  away the one thing that made this a deletion rather than a rewrite -- the CI
-  rule that only `bash_github_tui` could invoke fzf.
-
-  Three things the swap needed that the parity table did not cover, all found
-  by grepping for every mention of the file rather than by the gate:
-  `bashrc` sourced `~/.bash_github_tui`; `deps.conf` linked it; and
-  `_gh_tab_var` wrote the `gh_tui` user var that wezterm reads to mark the tab
-  (see `TabMark` below). A table derived from a dispatcher covers exactly what
-  it derives from.
-
-  **The precondition for the swap is a table, not a judgement.**
-  [`docs/decisions/github-parity.md`](docs/decisions/github-parity.md) has a
-  row per `_ghw_main` verb, DERIVED from the dispatcher so a verb cannot be
-  silently absent, and CI blocks `github` entering `tui/deps.sh`'s `crates=()`
-  while any row is `todo` or `partial`. Both directions are asserted. The
-  statuses are a measurement except `dropped`, which is a decision and needs an
-  argument in the row.
-
-  **The `No bash function shadows a tui binary` CI row was RED for the
-  duration of the port, deliberately, and it is green now.** It derives the
-  binary names from `tui/Cargo.toml`'s `members`, so adding `tui/github/` to
-  the workspace — which building and testing it required — started it covering
-  `github` while `github()` still existed. Its own comment predicted this:
-  *"fails until the bash function is gone, which is exactly the handover it
-  should force."* It was never narrowed to the installed set to buy a green
-  tick, and it should not be: the next binary added here gets the same
-  deadline.
-
 - **`TabMark` is the one piece of this that talks to wezterm.** `github` sets
   the `gh_tui` user var (OSC 1337) on startup and clears it on the way out, and
   `wezterm/wezterm.lua`'s `format-tab-title` reads it to put GitHub's Octicons
