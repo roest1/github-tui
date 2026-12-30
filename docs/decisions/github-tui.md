@@ -934,27 +934,9 @@ every 8ms, an 80ms beat before each language, starting when the cursor
 arrives at the languages. Unlit blocks are drawn dim so the bar keeps its
 length, and `tick` redraws only when another block is due.
 
-## Still open
+## What was open at the end of the port, and how it was settled
 
-- **Issues** ([#2](https://github.com/roest1/github-tui/issues/2)). The design doc draws it (`docs/github-tui-design.md`) and it is
-  the PR screen's shape almost exactly: the same sidebar of dropdowns (`Created
-  by`, `Assigned to`, `Labels`, state, sort), ticks kept by NUMBER, bulk actions
-  through the `EACH` loop (`gh issue close|reopen|edit` take one number each,
-  as `gh pr` does), and close-as `completed` / `not planned`. `gh issue list
-  --json` gives it in one call. The sidebar and the ticks are in
-  `filters.rs`, for both screens to use instead of a copy. Build it after a
-  week of using github.com's issues for something real, the same rule as
-  rulesets. [Roadmap item 13](../roadmap.md#13-issues) specifies it, and
-  departs from the week of use and from `gh issue list`; it says why.
-- **Security** ([#3](https://github.com/roest1/github-tui/issues/3)). One tab of groups, read-only first: Dependabot alerts
-  (`repos/{r}/dependabot/alerts`), code scanning (`code-scanning/alerts`),
-  secret scanning (`secret-scanning/alerts`) and the repo's advisories
-  (`security-advisories`). Each needs a scope a default `gh` token may lack.
-  That is the case `scopes` already handles: the denial names its own fix, so a
-  group the token cannot read says `gh auth refresh -s …` on its row, which is
-  rule 8. A Dependabot list that is off for the repo answers differently from
-  one that is empty, and the two must not look alike. Dismissing an alert is a
-  write with a required reason, so it comes after the read.
+What is still missing is in the [roadmap](../roadmap.md) and nowhere else.
 
 - ~~Filtering.~~ ~~Text input.~~ **Both done (2026-10-23).** `/` narrows any
   list and is framework-owned, so every screen already written gained it
@@ -985,22 +967,6 @@ length, and `tick` redraws only when another block is due.
   `Item::confirm()` asks, `danger()` implies it, and where the tool genuinely
   does stop and wait the flags stay off, so there is only ever one prompt. The
   confirm comes after the field, so what is approved is the filled command.
-- **The multi-select dropdown**, which is the clearest spec in
-  `GITHUB_TUI.md`: enter opens, me preselected at the top, enter toggles, left
-  returns to the title row, enter collapses with the selections intact. It is a
-  WIDGET, shared by Issues' and PRs' `Created by` / `Assigned to` / `Labels`
-  and "so on where prevalent" — so it belongs in `reticle` once, not per
-  screen. It also overloads `h`/`l`/`enter`, which currently mean close/open
-  and activate, so it needs a modal state in `nav` for the same reason
-  filtering does. Doing both at once is probably one change.
-
-  **Half of it exists twice already**, which narrows what is left. The PR
-  sidebar's `Control::Many` is the dropdown-in-a-list version, and the
-  environment reviewer picker is the ticked-set-as-a-screen version. The
-  remaining question is whether those two collapse into one `reticle` widget or
-  stay two shapes for two situations — a filter you open beside a list, and a
-  set you edit on its own screen before sending it. The second one has to be
-  a screen regardless, because it ends in a command that needs confirming.
 - ~~Inline row buttons.~~ **Settled, and the first version of this entry was
   wrong.** It said the drawn `[PR]`/trash/three-dots were "mouse idioms" to be
   replaced by keys, which reads as a veto on the functions and is not what this
@@ -1010,11 +976,10 @@ length, and `tick` redraws only when another block is due.
   thirteen actions, on a branch row seven. See **The three-dots** below.
 - ~~**Text input, and a shared confirm.**~~ **Done, and this entry was
   written before the answer was known.** It said secret-set, env-create and
-  pr-create all needed a `_gh_input` equivalent. Two of the three never did:
-  `gh pr create` prompts for itself, and `gh secret set` reads the VALUE off
-  the real tty with echo off, which is better than any field here could be.
-  What was actually needed was a field for short identifiers — a name, an
-  environment, a number of minutes — which is what `Flow::Ask` is.
+  pr-create all needed a `_gh_input` equivalent. What the port needed was a field
+  for short identifiers — a name, an environment, a number of minutes — which is
+  what `Flow::Ask` is. A text box came later, for a pull request's title and
+  description, a comment, and a secret's value.
 
   The confirm half landed in `Menu`, which is the shared answer this entry
   wanted. The Actions screen's own version stays where it is: `e` and `x` ask
@@ -1025,8 +990,4 @@ length, and `tick` redraws only when another block is due.
 - ~~A scrolling pane.~~ Done, as a consequence of directional focus: `l` moves
   into the pane and `j`/`k` scroll it. The render-time tail budget stays, so
   the FIRST screenful is still the useful end of a failure — scrolling is for
-  the rest, and `L` still pages the whole thing in `less`.
-- **Mouse.** fzf can bind mouse events. It cuts against the keyboard
-  contract, so it should be a deliberate decision rather than accretion.
-- **Demos.** `vhs` is the modern single-binary option; worth a recording now
-  that the screens have stopped moving.
+  the rest, and `L` opens the whole log in the viewer (`src/viewer.rs`).
