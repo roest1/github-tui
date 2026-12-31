@@ -35,9 +35,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -217,6 +217,86 @@ fn gh() -> Command {
     Command::new("gh")
 }
 
+/// How long a read may go without a byte from `gh`. An answer takes several seconds
+/// at the most, so past this the connection is what died: a laptop that slept, or
+/// another network. `gh` has no limit of its own that this program could rely on,
+/// and one that waits holds one of the four workers.
+const QUIET_LIMIT: Duration = Duration::from_secs(30);
+
+/// Everything `cmd` prints, or why there is none: it could not be started, or it
+/// was stopped after `quiet` without a byte.
+///
+/// The quiet and not the whole time, because a long log on a slow line is minutes
+/// of an answer that is coming. Unlike `exec`, it is over when its pipes close:
+/// an answer cut short would be read, and kept, as the answer.
+fn output(cmd: &mut Command, quiet: Duration) -> Result<Output, String> {
+    use std::io::{self, ErrorKind, Read};
+    use std::os::unix::process::CommandExt;
+
+    fn listen(
+        mut pipe: impl Read + Send + 'static,
+        heard: Sender<()>,
+    ) -> thread::JoinHandle<io::Result<Vec<u8>>> {
+        thread::spawn(move || {
+            let (mut all, mut buf) = (Vec::new(), vec![0; 64 * 1024]);
+            loop {
+                match pipe.read(&mut buf) {
+                    Ok(0) => return Ok(all),
+                    Ok(n) => all.extend_from_slice(&buf[..n]),
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e),
+                }
+                let _ = heard.send(());
+            }
+        })
+    }
+
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        // One to stop it by, with whatever it started.
+        .process_group(0)
+        .spawn()
+        .map_err(spawn_error)?;
+    let (tx, rx) = mpsc::channel();
+    let out = child.stdout.take().map(|pipe| listen(pipe, tx.clone()));
+    let err = child.stderr.take().map(|pipe| listen(pipe, tx));
+    loop {
+        match rx.recv_timeout(quiet) {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {
+                stop(&mut child);
+                // `sync::word` reads `timed out` as no connection.
+                return Err(format!(
+                    "gh timed out: not a word for {} seconds",
+                    quiet.as_secs()
+                ));
+            }
+        }
+    }
+    let whole = |said: Option<thread::JoinHandle<io::Result<Vec<u8>>>>| match said.map(|s| s.join())
+    {
+        Some(Ok(read)) => read.map_err(spawn_error),
+        _ => Ok(Vec::new()),
+    };
+    Ok(Output {
+        stdout: whole(out)?,
+        stderr: whole(err)?,
+        status: child.wait().map_err(spawn_error)?,
+    })
+}
+
+/// End `child` and whatever it started: what hangs can be what `git` runs. For one
+/// that leads its process group.
+fn stop(child: &mut Child) {
+    // SAFETY: a signal to a process group that was made for this child, which has
+    // not been waited for, so its id is still its own.
+    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+    let _ = child.wait();
+}
+
 /// One `gh api -i` call.
 ///
 /// `-i` on every call, not just the ones expected to fail. The headers are what
@@ -224,12 +304,7 @@ fn gh() -> Command {
 /// exactly when they matter -- asking for them only after a refusal would mean
 /// a second round trip to explain the first one.
 fn api(args: &[String]) -> Result<Reply, String> {
-    let out = gh()
-        .arg("api")
-        .arg("-i")
-        .args(args)
-        .output()
-        .map_err(spawn_error)?;
+    let out = output(gh().arg("api").arg("-i").args(args), QUIET_LIMIT)?;
     let (headers, body) = split_reply(&out.stdout);
     Ok(Reply {
         ok: out.status.success(),
@@ -703,7 +778,6 @@ fn exec_within(
 ) -> Got {
     use std::io::{Read, Write};
     use std::os::unix::process::CommandExt;
-    use std::process::Stdio;
     let Some((prog, args)) = argv.split_first() else {
         return Got::Failed("empty command".into());
     };
@@ -769,11 +843,7 @@ fn exec_within(
             Ok(Some(status)) => break status,
             Err(e) => return Got::Failed(format!("could not run {prog}: {e}")),
             Ok(None) if Instant::now() >= deadline => {
-                // The whole session: what hangs is what `git` started.
-                // SAFETY: a signal to a process group this function made, whose
-                // leader has not been waited for, so its id is still its own.
-                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
-                let _ = child.wait();
+                stop(&mut child);
                 return Got::Failed(format!(
                     "{prog} was stopped after {} seconds without finishing",
                     limit.as_secs()
@@ -802,19 +872,20 @@ fn exec_within(
 
 /// One `gh <subcommand>` call, for the requests `gh api` never sees.
 fn cmd(req: &Req, args: &[String]) -> Got {
-    // What to say when gh failed and said nothing.
-    let silent = match req {
-        Req::Do { .. } => "gh refused",
-        _ => "gh failed",
+    // What to say when gh failed and said nothing, and how long it may take.
+    let (silent, limit) = match req {
+        // It says nothing until it is done, and one cut off can be half done.
+        Req::Do { .. } => ("gh refused", EXEC_LIMIT),
+        _ => ("gh failed", QUIET_LIMIT),
     };
-    match gh().args(args).output() {
+    match output(gh().args(args), limit) {
         Ok(o) if o.status.success() => parse(req, o.stdout),
         // A command refused is read by somebody deciding what to do instead,
         // and gh puts that after its first line: `gh pr merge` says there which
         // flags would have worked.
         Ok(o) if matches!(req, Req::Do { .. }) => Got::Failed(complaint(&o.stderr, silent)),
         Ok(o) => Got::Failed(first_line(&o.stderr, silent)),
-        Err(e) => Got::Failed(spawn_error(e)),
+        Err(e) => Got::Failed(e),
     }
 }
 
@@ -1467,6 +1538,39 @@ mod tests {
         let why = failed(&["sh", "-c", "sleep 60 & wait"], Duration::from_millis(300));
         assert!(why.contains("sh was stopped"), "{why}");
         assert!(begun.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A read had no limit. Four that hung were the whole pool: nothing more was
+    /// asked, a merge that was confirmed waited behind them, and the corner said
+    /// nothing, because nothing had failed.
+    #[test]
+    fn a_read_that_hangs_is_stopped_and_reads_as_no_connection() {
+        let begun = Instant::now();
+        let mut hung = Command::new("sh");
+        hung.args(["-c", "sleep 60 & wait"]);
+        let why = output(&mut hung, Duration::from_millis(300)).expect_err("it never answered");
+        assert!(begun.elapsed() < Duration::from_secs(10));
+        assert_eq!(crate::sync::word(&why), crate::sync::OFFLINE, "{why}");
+    }
+
+    /// Only the quiet is limited: a long log on a slow line goes on arriving, and
+    /// half of one would be kept as all of it.
+    #[test]
+    fn a_read_that_is_slow_arrives_whole() {
+        let quiet = Duration::from_secs(1);
+        let begun = Instant::now();
+        let mut slow = Command::new("sh");
+        slow.args([
+            "-c",
+            "for i in $(seq 15); do echo $i; sleep 0.1; done; echo no >&2; exit 3",
+        ]);
+        let o = output(&mut slow, quiet).expect("it was answering");
+        assert!(begun.elapsed() > quiet, "too fast to say anything");
+        assert_eq!(String::from_utf8_lossy(&o.stdout).lines().count(), 15);
+        assert_eq!(
+            (o.stderr.as_slice(), o.status.code()),
+            (&b"no\n"[..], Some(3))
+        );
     }
 
     /// A connection `ssh` keeps open for the next command holds the pipes of the
