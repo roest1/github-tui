@@ -223,6 +223,13 @@ fn gh() -> Command {
 /// and one that waits holds one of the four workers.
 const QUIET_LIMIT: Duration = Duration::from_secs(30);
 
+/// The same for `gh pr diff`, which is quiet for the whole download: it holds the
+/// text back to take the escape sequences out (measured with gh 2.106.1,
+/// 2026-12-31). Two minutes is a diff of a megabyte at 10 KB a second. Not
+/// `--allow-escape-sequences`, which prints as it arrives: a diff is a stranger's,
+/// and `gh` is what makes it safe to draw.
+const HELD_BACK_LIMIT: Duration = Duration::from_secs(120);
+
 /// Everything `cmd` prints, or why there is none: it could not be started, or it
 /// was stopped after `quiet` without a byte.
 ///
@@ -870,15 +877,24 @@ fn exec_within(
     }))
 }
 
+/// How long the `gh <subcommand>` of `req` may go without a byte.
+fn quiet_for(req: &Req) -> Duration {
+    match req {
+        // It says nothing until it is done, and one cut off can be half done.
+        Req::Do { .. } => EXEC_LIMIT,
+        Req::Text { .. } => HELD_BACK_LIMIT,
+        _ => QUIET_LIMIT,
+    }
+}
+
 /// One `gh <subcommand>` call, for the requests `gh api` never sees.
 fn cmd(req: &Req, args: &[String]) -> Got {
-    // What to say when gh failed and said nothing, and how long it may take.
-    let (silent, limit) = match req {
-        // It says nothing until it is done, and one cut off can be half done.
-        Req::Do { .. } => ("gh refused", EXEC_LIMIT),
-        _ => ("gh failed", QUIET_LIMIT),
+    // What to say when gh failed and said nothing.
+    let silent = match req {
+        Req::Do { .. } => "gh refused",
+        _ => "gh failed",
     };
-    match output(gh().args(args), limit) {
+    match output(gh().args(args), quiet_for(req)) {
         Ok(o) if o.status.success() => parse(req, o.stdout),
         // A command refused is read by somebody deciding what to do instead,
         // and gh puts that after its first line: `gh pr merge` says there which
@@ -1551,6 +1567,16 @@ mod tests {
         let why = output(&mut hung, Duration::from_millis(300)).expect_err("it never answered");
         assert!(begun.elapsed() < Duration::from_secs(10));
         assert_eq!(crate::sync::word(&why), crate::sync::OFFLINE, "{why}");
+    }
+
+    /// `gh pr diff` prints nothing until it has all of it, so a big one on a slow
+    /// line was stopped while it was still arriving, and again on every `r`.
+    #[test]
+    fn a_diff_may_be_quiet_for_longer_than_a_list() {
+        let args = Vec::new();
+        assert_eq!(quiet_for(&Req::Cmd { args: args.clone() }), QUIET_LIMIT);
+        assert_eq!(quiet_for(&Req::Text { args }), HELD_BACK_LIMIT);
+        assert!(HELD_BACK_LIMIT > QUIET_LIMIT);
     }
 
     /// Only the quiet is limited: a long log on a slow line goes on arriving, and
