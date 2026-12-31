@@ -39,7 +39,7 @@ Then `make install` there, now and for every update. It builds the default branc
 
 ## Develop
 
-`cargo test` runs the tests, and `CLAUDE.md` has what not to undo. To work on tui-core at the same time, build against your checkout of it:
+`cargo test` runs the tests, and `AGENTS.md` has what not to undo. To work on tui-core at the same time, build against your checkout of it:
 
 ```bash
 cargo build --config "patch.'https://github.com/roest1/tui-core'.tui-core.path='$HOME/github/tui-core'"

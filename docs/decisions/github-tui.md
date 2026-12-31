@@ -589,7 +589,7 @@ not catch any of them.
    while every item was `gh pr merge 86 --repo x`; an environment PUT comes to
    three hundred characters. Showing the command IS the confirmation here, so a
    confirm you cannot read all of is not one. It was wrapped in the pane, and is
-   whole in the corner now: see "A command is in the corner" in `CLAUDE.md`.
+   whole in the corner now: see "A command is in the corner" in `AGENTS.md`.
 
 A fourth, smaller: the pane sat on `asking github…` forever for a repo you can
 only read, because "not yet" and "cannot" were the same `None`. Listing an
@@ -915,7 +915,7 @@ config, and the option's documentation page is gone. So tui-core learned row
 pictures (`Row::pictured`). What wezterm actually does was measured by
 screenshotting an XWayland wezterm window driven by a test script, and the
 findings shape tui-core's `image::sync`; they are written down in tui-core's
-`CLAUDE.md`. The pane kept the iTerm2 path at first, which already worked and
+`AGENTS.md`. The pane kept the iTerm2 path at first, which already worked and
 keeps a PNG's transparency. Later the same day the pane moved to kitty too
 (tui-core's `image::pane`), and the iTerm2 path was deleted from tui-core:
 wezterm speaks both, and one protocol is one set of terminal behavior to

@@ -24,7 +24,7 @@ These are checks, not advice. A pull request that fails one is not ready.
 - **Nothing is asked before it is shown.** A tab or pane asks when it is first on screen, not
   when the app starts. The stored requests for a screen the item did not touch do not change.
 - **Nothing blocks the first frame.** No request and no process on the UI thread.
-- "Things not to undo" in `CLAUDE.md` still holds, and what the item decided is added there.
+- "Things not to undo" in `AGENTS.md` still holds, and what the item decided is added there.
 - The pull request shows before and after pictures from the scenes, which are of the
   invented account and nothing else.
 
@@ -58,12 +58,12 @@ About show no row with the keys.
 - A refusal is shown whole and wrapped. `gh::first_line` keeps one line, and gh's second
   line is the one that says what to do instead.
 - On conflicts, `Checkout to resolve` is a row, running the `gh pr checkout` the pull
-  request's menu has. It names no conflicted files, because no GitHub API does (`CLAUDE.md`,
+  request's menu has. It names no conflicted files, because no GitHub API does (`AGENTS.md`,
   "The merge screen sends no merge GitHub has said it will refuse").
 - The bypass is offered where `viewerCanMergeAsAdmin` says the viewer may, as well as to an
   admin: a ruleset's bypass list can name a role, a team or an app. It was to replace
   `viewerCanAdminister`, and does not, because GitHub answers false to an admin who may
-  (`CLAUDE.md`, "The bypass is offered to an admin").
+  (`AGENTS.md`, "The bypass is offered to an admin").
 
 **Requests.** None added: one field more in `pull.rs`'s query.
 **Writes.** None new. Checkout is confirmed from the menu already.
@@ -74,7 +74,7 @@ conflicted pull request in the stand-in with `Checkout to resolve`. It is in
 ## 3. The merge screen and the pane read again while checks run (done)
 
 **What.** `pull::Reader` keeps an open pull request as it is on GitHub, checks running or
-not. How often, and why, is in `CLAUDE.md` ("An open pull request is kept as it is on
+not. How often, and why, is in `AGENTS.md` ("An open pull request is kept as it is on
 GitHub") and beside the constants in `src/pull.rs`.
 
 This was to be one clock of 15 seconds that stopped with the last check. It is two, and
@@ -172,7 +172,7 @@ auto-merge allowed. It is public where the account's plan keeps rulesets and aut
 public repositories, as GitHub Free does. In it, a pull request in each state the merge
 screen draws, and each write sent from the app: the four above, a plain merge that GitHub
 refuses, and the checkout from item 2. What GitHub answered goes into the stand-in where it
-differs, and into `CLAUDE.md` with the date.
+differs, and into `AGENTS.md` with the date.
 
 Run by a person, or by an agent with the owner's yes for that run. Never by CI, and never
 against a repository that holds anything.
@@ -586,7 +586,7 @@ not acted on.
 table and 13d's list, once, with what gh printed and how it exited with no terminal. And
 the refusals the app should word well: closing a closed issue, pinning a fourth, a label
 that is not there, a duplicate of a number that is not an issue. What GitHub answered goes
-into the stand-in where it differs, into this section, and into `CLAUDE.md` with the date.
+into the stand-in where it differs, into this section, and into `AGENTS.md` with the date.
 
 Run by a person, or by an agent with the owner's yes for that run. Never by CI.
 
