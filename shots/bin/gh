@@ -201,7 +201,10 @@ def began(r):
 def run(r):
     i, name, title, branch, status, end, _, secs = r
     since = began(r)
-    return {"id": i, "name": name, "display_title": title, "head_branch": branch, "head_sha": sha(branch),
+    # The nightly one is from the day before what main has now.
+    commit = sha("main, the day before" if name == "nightly" else branch)
+    return {"id": i, "name": name, "workflow_id": {"ci": 701, "nightly": 702}.get(name, 704),
+            "display_title": title, "head_branch": branch, "head_sha": commit,
             "event": {"release": "push", "nightly": "schedule"}.get(name, "pull_request"),
             "status": status, "conclusion": end, "html_url": f"https://github.com/{REPO}/actions/runs/{i}",
             "created_at": ago(seconds=since), "run_started_at": ago(seconds=since),

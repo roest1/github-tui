@@ -799,11 +799,13 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   ahead, age, checks. It names badges by position, so a badge added to
   `decorate_branch_row` moves it.
 
-  **Checks are one call of their own.** A run carries its `head_branch`, so the
-  newest run per branch is that branch's status — but only a run from THIS
-  repository, which is why Branches asks for the list itself (100, with
-  `head_repository`) rather than reading the 40 Actions asked for: a fork's
-  `main` would otherwise decorate this repo's.
+  **Checks are one call of their own.** A run carries its `head_branch` and its commit, so
+  a branch's status is every workflow's newest run on the commit its newest run is about
+  (`checks_of`), and `ok` only when none of them failed, is still going or waits for an
+  approval. The newest run alone hid a failed build behind whatever ended after it. Only a
+  run from THIS repository counts, which is why Branches asks for the list itself (100,
+  with `head_repository`) rather than reading the 40 Actions asked for: a fork's `main`
+  would otherwise decorate this repo's.
 
   **The marker cell has THREE states, in one cell.** `●` you are on it, `○`
   you have it, blank it is only on the remote — which is the question in front
