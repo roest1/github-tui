@@ -1671,7 +1671,8 @@ mod tests {
             args: vec!["--definitely-not-a-gh-flag".into()],
         });
         match s.tick() {
-            Tick::Wake(d) => assert_eq!(d, IN_FLIGHT),
+            // Sooner where the age in the corner is about to change.
+            Tick::Wake(d) => assert!(d <= IN_FLIGHT, "{d:?}"),
             // It has already come back, which is the other honest answer.
             Tick::Changed => {}
             _ => panic!("went idle with a request in flight"),
@@ -1783,7 +1784,7 @@ mod tests {
             "{}",
             s.status
         );
-        assert!(matches!(s.tick(), Tick::Wake(d) if d == IN_FLIGHT));
+        assert!(matches!(s.tick(), Tick::Wake(d) if d <= IN_FLIGHT));
         // Something else lands first. That is not the answer.
         s.sync();
         assert!(s.status.contains("asking github"), "{}", s.status);
