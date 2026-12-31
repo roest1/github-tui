@@ -505,8 +505,9 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   nothing.** So it is asked here, in a field or the text box, and `gh::exec` gives
   it a session with no terminal: with only stdin closed, `git` asked for a password
   on `/dev/tty`, over the screen. A command that fails says so in the pane, every
-  line of it, and the footer has the line that names the error. The one item that
-  still takes the real terminal is `gh auth refresh`. Where a tool only REPORTS
+  line of it, and the footer has the line that names the error. The one command that
+  asks for itself is `gh auth refresh`, in a box over the screen (`user::BOXED`): nothing
+  leaves for the shell. Where a tool only REPORTS
   afterwards, the menu asks first, and a destructive item always does.
 
   *What was typed is kept until GitHub has it*, by the screen underneath, in `drafts`. A
@@ -861,10 +862,10 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   know what the caller intends; this screen only reads. Writing keys asks for
   `write:` when it exists.
 
-  Enter on the denied row RUNS the fix via `Flow::Detach` — `gh auth refresh`
-  is interactive and needs the real tty, and it is self-confirming because gh
-  says what it is about to do and waits. The screen then re-asks on the next
-  tick, via a flag rather than before the detach: the detach is what changes
+  Enter on the denied row RUNS the fix in a box (`Flow::EditPty`) — `gh auth refresh`
+  is interactive and needs a terminal, and it is self-confirming because gh
+  says what it is about to do and waits. The screen re-asks once the box has
+  closed (`answered`), not as it opens: the command is what changes
   the token, so a request fired beforehand races it and comes back denied,
   which looks exactly like the authorisation having failed.
 
