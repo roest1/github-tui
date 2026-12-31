@@ -944,7 +944,8 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   *The cursor goes with its run and its branch* (`Actions::sync`, `Branches::catch_up`). A run
   that begins comes in at the top, and `x` was then about another one. On one run's own
   screen it goes with its job and step (`Steps::sync`): a job that starts gets its steps, and
-  moves every row under it.
+  moves every row under it. Those rows have a `moves_as`, or the log being read went back to
+  its first line.
 
   *A running time is drawn by the second* (`sync::ticked`). A 304 draws nothing, and the time
   stood still.

@@ -195,6 +195,14 @@ impl Steps {
         Some(self.row_of(j) + s.map_or(0, |s| s + 1))
     }
 
+    /// What tui-core knows a job's row by, or a step's, wherever it is listed.
+    /// Without it a row that moved is a row just opened, and the log somebody was
+    /// reading went back to its first line. A job is step 0: GitHub counts from 1,
+    /// and nowhere near the 65,536 there is room for.
+    fn row_id(job: u64, step: u32) -> u64 {
+        (job << 16) | u64::from(step)
+    }
+
     /// Replace the jobs with what arrived, keeping what was open.
     fn take(&mut self, jobs: &[Job]) {
         let first = self.jobs.is_empty();
@@ -447,7 +455,8 @@ impl Screen for Steps {
             r.expanded = self.open.get(j).copied().unwrap_or(false);
             rows.push(
                 r.detail(job.elapsed().map(time::dur).unwrap_or_default())
-                    .badged(badge, color),
+                    .badged(badge, color)
+                    .moves_as(Self::row_id(job.id, 0)),
             );
             if !self.open.get(j).copied().unwrap_or(false) {
                 continue;
@@ -458,7 +467,8 @@ impl Screen for Steps {
                 r.depth = 1;
                 rows.push(
                     r.detail(step.elapsed().map(time::dur).unwrap_or_default())
-                        .badged(badge, color),
+                        .badged(badge, color)
+                        .moves_as(Self::row_id(job.id, step.number)),
                 );
             }
         }
@@ -945,6 +955,7 @@ mod tests {
             assert!(matches!(s.tick(), Tick::Changed));
             s.focus(row);
             assert_eq!(s.rows()[row].label, on);
+            let id = s.rows()[row].id;
 
             s.fetch.arrive(&s.jobs_req(), parsed(STARTED));
             let tick = s.tick();
@@ -955,8 +966,22 @@ mod tests {
             };
             s.focus(at);
             assert_eq!(s.rows()[at].label, on, "the cursor left {on}");
+            // Or tui-core takes the pane back to its top.
+            assert!(id.is_some(), "{on} has nothing to be known by");
+            assert_eq!(s.rows()[at].id, id, "{on} is another row now");
             assert_eq!(matches!(tick, Tick::Retarget), on != "build", "{on}");
         }
+    }
+
+    /// Two rows with one id, and the pane would keep its scroll for the wrong one.
+    #[test]
+    fn no_two_rows_of_a_run_are_known_by_the_same_id() {
+        let mut s = screen("failure", JOBS);
+        s.open.iter_mut().for_each(|open| *open = true);
+        let ids: Vec<_> = s.rows().iter().map(|r| r.id).collect();
+        assert!(ids.iter().all(Option::is_some));
+        let different: std::collections::HashSet<_> = ids.iter().collect();
+        assert_eq!(different.len(), ids.len(), "{ids:?}");
     }
 
     /// Open or closed belongs to the job, wherever the list has it.
