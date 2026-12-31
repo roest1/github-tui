@@ -545,6 +545,9 @@ impl Crawl {
             }
             Flow::Detach(argv) => self.ran(&argv, action, may, at, false),
             Flow::DetachIn { argv, .. } => self.ran(&argv, action, may, at, true),
+            Flow::EditPty { argv, .. } => {
+                self.ran(crate::user::boxed_command(&argv), action, may, at, false)
+            }
             Flow::Ask { .. } | Flow::Edit { .. } => {
                 // Typed, and taken, and so is whatever is asked next: a secret's
                 // name, then its value. What comes back is judged as the key

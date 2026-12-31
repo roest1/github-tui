@@ -984,14 +984,6 @@ pub struct Keys {
     open: Vec<bool>,
     epoch_seen: u64,
     sel: usize,
-    /// Set when we hand the terminal to `gh auth refresh`, so the next tick
-    /// re-asks with the token we now have.
-    ///
-    /// A flag rather than refreshing before the detach, because the detach is
-    /// what CHANGES the token -- a request fired beforehand would race the
-    /// thing it is waiting for and come back denied again, which looks exactly
-    /// like the authorisation not having worked.
-    reauthorised: bool,
 }
 
 enum At {
@@ -1037,7 +1029,6 @@ impl Keys {
             open,
             epoch_seen: 0,
             sel: 0,
-            reauthorised: false,
         }
     }
 
@@ -1169,6 +1160,47 @@ fn render_lane(path: &str, v: &serde_json::Value) -> Result<Vec<(String, String)
     })
 }
 
+/// Runs `gh`, which is `"$@"`, in a box that closes when it ends.
+///
+/// - gh starts the browser, and one that was not running yet would belong to
+///   the box and be closed with it. `setsid` gives it a session of its own. A
+///   browser somebody chose is left as it is: it may be one that draws in the
+///   terminal, which it would lose.
+/// - tui-core closes a box whose program fails after a key was pressed, and
+///   `enter` is what gh waits for. So a failure is held here to be read, and
+///   what was typed before it is dropped, or it would answer in its place.
+const BOXED: &str = r#"
+if [ -z "$GH_BROWSER$BROWSER$(gh config get browser 2>/dev/null)" ] &&
+    command -v setsid >/dev/null && command -v xdg-open >/dev/null; then
+    export GH_BROWSER='setsid -f xdg-open'
+fi
+"$@" && exit
+status=$?
+tty=$(stty -g)
+stty -icanon min 0 time 0
+cat >/dev/null
+stty "$tty"
+printf '\n  exited %s, enter to go back' "$status"
+read -r _
+exit "$status"
+"#;
+
+/// The words of `gh` are arguments of the shell and no part of its script, so
+/// nothing in them is read as shell.
+fn in_a_box(gh: &[&str]) -> Vec<String> {
+    let shell = ["sh", "-c", BOXED, "sh"];
+    shell.iter().chain(gh).map(|w| w.to_string()).collect()
+}
+
+/// The command a box runs, without the shell around it.
+#[cfg(test)]
+pub(crate) fn boxed_command(argv: &[String]) -> &[String] {
+    match argv {
+        [sh, _, script, _, command @ ..] if sh == "sh" && script == BOXED => command,
+        _ => argv,
+    }
+}
+
 impl Screen for Keys {
     fn status(&self, cols: u16) -> String {
         sync::age(&self.fetch, &self.shown(), cols)
@@ -1183,17 +1215,20 @@ impl Screen for Keys {
     }
 
     fn tick(&mut self) -> Tick {
-        // First tick after the terminal comes back from `gh auth refresh`.
-        if self.reauthorised {
-            self.reauthorised = false;
-            self.refresh_all();
-            return Tick::Changed;
-        }
         if self.fetch.landed(&mut self.epoch_seen) {
             self.sync();
             return Tick::Changed;
         }
         sync::aging(&self.fetch, &self.shown(), self.fetch.waiting())
+    }
+
+    /// The box of `gh auth refresh` has closed, the one thing asked for here.
+    /// Not as it opens: a request sent then races the new token, and comes back
+    /// denied as if authorising had not worked. Asked again after a failure
+    /// too, which costs three requests and cannot be wrong.
+    fn answered(&mut self, _: Option<String>) -> Flow {
+        self.refresh_all();
+        Flow::Dirty
     }
 
     fn folds(&mut self) -> Vec<&mut bool> {
@@ -1339,8 +1374,8 @@ impl Screen for Keys {
     fn on_action(&mut self, action: Action, sel: usize) -> Flow {
         // Enter on the row that says what is missing RUNS the thing that fixes
         // it. `gh auth refresh` is interactive -- it prints a one-time code and
-        // waits while you paste it into a browser -- so it needs the real tty,
-        // which is exactly what `Flow::Detach` hands it. It is also
+        // waits while you paste it into a browser -- so it needs a terminal,
+        // and the box over the screen is one. It is also
         // self-confirming: gh says what it is about to do and waits for a
         // keypress, so there is nothing for this screen to ask first.
         //
@@ -1352,17 +1387,20 @@ impl Screen for Keys {
                 let LaneState::Denied(d) = &self.lanes[l].state else {
                     return Flow::Continue;
                 };
-                let scope = d.suggest.clone();
-                self.reauthorised = true;
-                Flow::Detach(vec![
-                    "gh".into(),
-                    "auth".into(),
-                    "refresh".into(),
-                    "-h".into(),
-                    "github.com".into(),
-                    "-s".into(),
-                    scope,
-                ])
+                let gh = [
+                    "gh",
+                    "auth",
+                    "refresh",
+                    "-h",
+                    "github.com",
+                    "-s",
+                    &d.suggest,
+                ];
+                Flow::EditPty {
+                    title: gh.join(" "),
+                    argv: in_a_box(&gh),
+                    result_path: None,
+                }
             }
             (Action::Activate, At::Lane(l)) => {
                 self.open[l] = !self.open[l];
@@ -1532,7 +1570,6 @@ mod tests {
         assert_eq!(rows[head - 2].label, "none on this account");
         assert!(matches!(k.on_action(Action::Activate, head), Flow::Dirty));
         assert!(!k.open[2], "enter on the heading did not close it");
-        assert!(!k.reauthorised);
     }
 
     /// `l` is a direction. It opens a closed lane; on anything else it moves
@@ -1547,7 +1584,6 @@ mod tests {
             .position(|r| r.label.starts_with("needs "))
             .expect("the refusal row");
         assert!(matches!(k.on_action(Action::Open, fix), Flow::Continue));
-        assert!(!k.reauthorised, "l ran the authorisation");
 
         assert!(matches!(k.on_action(Action::Open, 0), Flow::Continue));
         assert!(k.open[0], "l closed an open lane");
@@ -1562,13 +1598,12 @@ mod tests {
             .position(|r| r.label.starts_with("needs "))
             .expect("the refusal row");
         match k.on_action(Action::Activate, fix) {
-            Flow::Detach(argv) => assert_eq!(
-                argv.join(" "),
+            Flow::EditPty { argv, .. } => assert_eq!(
+                boxed_command(&argv).join(" "),
                 "gh auth refresh -h github.com -s read:ssh_signing_key"
             ),
             _ => panic!("enter on the refusal row did not run the fix"),
         }
-        assert!(k.reauthorised);
     }
 
     /// A reply that is not a key list is a failure. As an empty list it reads

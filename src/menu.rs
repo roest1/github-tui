@@ -298,8 +298,8 @@ pub struct Item {
     /// Run the command from inside this directory, where it would otherwise
     /// run wherever `github` happened to be started. See `Item::in_dir`.
     pub dir: Option<std::path::PathBuf>,
-    /// True only for a command that still requires an interactive terminal:
-    /// `gh auth refresh`.
+    /// True only for a command that has to have the real terminal, which
+    /// leaves the screen for the shell. None does.
     pub detach: bool,
     pub act: Act,
 }
