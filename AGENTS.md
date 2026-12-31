@@ -799,11 +799,15 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   ahead, age, checks. It names badges by position, so a badge added to
   `decorate_branch_row` moves it.
 
-  **Checks are one call of their own.** A run carries its `head_branch`, so the
-  newest run per branch is that branch's status — but only a run from THIS
-  repository, which is why Branches asks for the list itself (100, with
-  `head_repository`) rather than reading the 40 Actions asked for: a fork's
-  `main` would otherwise decorate this repo's.
+  **Checks are one call of their own.** A run carries its `head_branch` and its commit, so
+  a branch's status is every workflow's newest run for each event, on the commit its newest
+  run is about (`checks_of`), and `ok` only when none of them failed, is still going or waits
+  for an approval. The newest run alone hid a failed build behind whatever ended after it.
+  For each event, because `push` and `pull_request` can test different code. The cost: a
+  failed `push` run is cleared by running it again, not by starting the workflow by hand. Only a
+  run from THIS repository counts, which is why Branches asks for the list itself (100,
+  with `head_repository`) rather than reading the 40 Actions asked for: a fork's `main`
+  would otherwise decorate this repo's.
 
   **The marker cell has THREE states, in one cell.** `●` you are on it, `○`
   you have it, blank it is only on the remote — which is the question in front
@@ -940,7 +944,10 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   does not end it: a `needs:` chain makes the later ones only then, so the list is asked.
 
   *The cursor goes with its run and its branch* (`Actions::sync`, `Branches::catch_up`). A run
-  that begins comes in at the top, and `x` was then about another one.
+  that begins comes in at the top, and `x` was then about another one. On one run's own
+  screen it goes with its job and step (`Steps::sync`): a job that starts gets its steps, and
+  moves every row under it. Those rows have a `moves_as`, or the log being read went back to
+  its first line.
 
   *A running time is drawn by the second* (`sync::ticked`). A 304 draws nothing, and the time
   stood still.

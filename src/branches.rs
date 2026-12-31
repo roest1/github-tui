@@ -22,8 +22,9 @@
 //! ## Checks come from one list of runs
 //!
 //! A per-branch check status would be one API call per branch. But a workflow
-//! run already carries its `head_branch`, so the newest run per branch IS the
-//! check status. One call for the whole column.
+//! run already carries its `head_branch` and its commit, so the runs on the
+//! newest commit of a branch ARE its check status (`checks_of`). One call for
+//! the whole column.
 //!
 //! It is this screen's own call, not the one the Actions tab makes. That one
 //! asks for a shorter page, and this one is read as plain JSON rather than
@@ -40,7 +41,7 @@
 //! is the complete list you search. Both are collapsible, so the duplication
 //! costs a keystroke to be rid of.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
@@ -115,6 +116,12 @@ struct PrSide {
 #[derive(Debug, Clone, Deserialize)]
 struct ApiRun {
     head_branch: Option<String>,
+    #[serde(default)]
+    head_sha: String,
+    #[serde(default)]
+    workflow_id: u64,
+    #[serde(default)]
+    event: String,
     status: Option<String>,
     conclusion: Option<String>,
     head_repository: Option<RepoRef>,
@@ -125,6 +132,34 @@ struct ApiRun {
 struct ApiRuns {
     #[serde(default)]
     workflow_runs: Vec<ApiRun>,
+}
+
+/// Each branch's checks, from GitHub's `runs`, which are newest first.
+///
+/// All of them on the commit its newest run is about: a repository has several
+/// workflows, and the last to end says nothing about the others. Of one workflow
+/// started twice by the same event the newer counts, or a run that was started
+/// over would never be green again. Not by another event: `push` and
+/// `pull_request` can test different code, so one that passed would hide the
+/// other's failure.
+fn checks_of(runs: &[ApiRun]) -> HashMap<String, Vec<Verdict>> {
+    let mut tips: HashMap<&str, &str> = HashMap::new();
+    let mut counted = HashSet::new();
+    let mut out: HashMap<String, Vec<Verdict>> = HashMap::new();
+    for r in runs {
+        let Some(branch) = r.head_branch.as_deref() else {
+            continue;
+        };
+        if !same_repo(&r.head_repository, &r.repository)
+            || *tips.entry(branch).or_insert(&r.head_sha) != r.head_sha
+            || !counted.insert((branch, r.workflow_id, &r.event))
+        {
+            continue;
+        }
+        let verdict = Verdict::of(r.status.as_deref(), r.conclusion.as_deref());
+        out.entry(branch.to_string()).or_default().push(verdict);
+    }
+    out
 }
 
 /// What local git knows about one remote branch.
@@ -348,6 +383,9 @@ pub struct Branches {
     /// The pull request list came back a full page long, so there may be more.
     prs_cut: bool,
     checks: HashMap<String, Verdict>,
+    /// A workflow is still going on one of the branches, whatever its row says:
+    /// one that failed already stands over it.
+    running: bool,
     /// GitHub said that whoever is signed in may not push here.
     read_only: bool,
     epoch_seen: u64,
@@ -411,6 +449,7 @@ impl Branches {
             prs: HashMap::new(),
             prs_cut: false,
             checks: HashMap::new(),
+            running: false,
             read_only: false,
             epoch_seen: 0,
             unknown: Unknown::default(),
@@ -458,8 +497,7 @@ impl Branches {
     }
 
     fn every(&self, tail: &str) -> Duration {
-        let running = self.checks.values().any(|v| !v.done());
-        match tail == RUNS && running {
+        match tail == RUNS && self.running {
             true => RUNNING_EVERY,
             false => EVERY,
         }
@@ -575,25 +613,18 @@ impl Branches {
         }
         match self.read::<ApiRuns>(RUNS, "run list") {
             Ok(Some(list)) => {
-                // Newest first from the API, so the first run seen for a
-                // branch is its latest -- `entry().or_insert` keeps that one.
-                let mut seen: HashMap<String, Verdict> = HashMap::new();
-                for r in &list.workflow_runs {
-                    if !same_repo(&r.head_repository, &r.repository) {
-                        continue;
-                    }
-                    if let Some(b) = &r.head_branch {
-                        seen.entry(b.clone()).or_insert_with(|| {
-                            Verdict::of(r.status.as_deref(), r.conclusion.as_deref())
-                        });
-                    }
-                }
-                self.checks = seen;
+                let all = checks_of(&list.workflow_runs);
+                self.running = all.values().flatten().any(|v| !v.done());
+                self.checks = all
+                    .into_iter()
+                    .filter_map(|(branch, all)| Some((branch, Verdict::together(&all)?)))
+                    .collect();
                 self.unknown.checks = None;
             }
             Ok(None) => {}
             Err(e) => {
                 self.checks.clear();
+                self.running = false;
                 self.unknown.checks = Some(e);
             }
         }
@@ -1503,6 +1534,7 @@ mod tests {
             prs: HashMap::new(),
             prs_cut: false,
             checks: HashMap::new(),
+            running: false,
             read_only: false,
             epoch_seen: 0,
             unknown: Unknown::default(),
@@ -2249,13 +2281,112 @@ mod tests {
         assert!(!matches!(b.at(b.initial_sel()), At::Nothing));
     }
 
+    /// GitHub's answer to `RUNS`, newest first: branch, commit, workflow, and how
+    /// it ended, or nothing while it runs.
+    fn ran(runs: &[(&str, &str, u64, Option<&str>)]) -> serde_json::Value {
+        let here = serde_json::json!({"id": 1});
+        let one = |&(branch, sha, workflow, end): &(&str, &str, u64, Option<&str>)| {
+            serde_json::json!({
+                "head_branch": branch, "head_sha": sha, "workflow_id": workflow,
+                "event": "push", "conclusion": end,
+                "status": if end.is_some() { "completed" } else { "in_progress" },
+                "head_repository": here, "repository": here,
+            })
+        };
+        serde_json::json!({"workflow_runs": runs.iter().map(one).collect::<Vec<_>>()})
+    }
+
     #[test]
     fn checks_that_run_are_asked_for_more_often_than_the_rest() {
-        let mut b = screen();
-        b.checks.clear();
-        assert_eq!(b.every(RUNS), EVERY);
-        b.checks.insert("main".into(), Verdict::Running);
-        assert_eq!((b.every(RUNS), b.every(PULLS)), (RUNNING_EVERY, EVERY));
+        let every = |runs: &[_]| {
+            let mut b = screen();
+            answer(&b, RUNS, ran(runs));
+            b.sync();
+            (b.every(RUNS), b.every(PULLS))
+        };
+        let (lint, test) = (("main", "a", 1, None), ("main", "a", 2, Some("failure")));
+        assert_eq!(every(&[test]), (EVERY, EVERY));
+        assert_eq!(every(&[lint]), (RUNNING_EVERY, EVERY));
+        // The row says that it failed, and there is still something to wait for.
+        assert_eq!(every(&[lint, test]), (RUNNING_EVERY, EVERY));
+    }
+
+    /// A repository has several workflows, and the one that ended last is no
+    /// word on the others: `main` read `ok` over a failed build once anything
+    /// else had passed on the same commit.
+    #[test]
+    fn a_branch_is_ok_only_when_every_workflow_on_its_commit_is() {
+        let (ok, bad) = (Some("success"), Some("failure"));
+        for (why, runs, want) in [
+            (
+                "another workflow passed after it",
+                vec![("main", "b", 1, ok), ("main", "b", 2, bad)],
+                Verdict::Failed,
+            ),
+            (
+                "another is still going",
+                vec![("main", "b", 1, ok), ("main", "b", 2, None)],
+                Verdict::Running,
+            ),
+            (
+                "it was run again and passed",
+                vec![
+                    ("main", "b", 2, ok),
+                    ("main", "b", 1, ok),
+                    ("main", "b", 2, bad),
+                ],
+                Verdict::Passed,
+            ),
+            (
+                "the failure is of a commit before",
+                vec![("main", "b", 1, ok), ("main", "a", 2, bad)],
+                Verdict::Passed,
+            ),
+            (
+                "one waits to be approved, and has not run",
+                vec![
+                    ("main", "b", 1, ok),
+                    ("main", "b", 2, Some("action_required")),
+                ],
+                Verdict::Other,
+            ),
+            (
+                "one had nothing to do",
+                vec![("main", "b", 1, Some("skipped")), ("main", "b", 2, ok)],
+                Verdict::Passed,
+            ),
+            (
+                "the failure is another branch's, on the same commit",
+                vec![("main", "b", 1, ok), ("feat/x", "b", 1, bad)],
+                Verdict::Passed,
+            ),
+        ] {
+            let mut b = screen();
+            answer(&b, RUNS, ran(&runs));
+            b.sync();
+            assert_eq!(b.checks.get("main"), Some(&want), "{why}");
+        }
+    }
+
+    /// `pull_request` tests the branch merged into its base and `push` the branch
+    /// alone, so whichever ended last is no word on the other.
+    #[test]
+    fn a_pass_for_one_event_does_not_hide_a_failure_for_another() {
+        let of = |newer: &str, older: &str| {
+            let mut runs = ran(&[
+                ("main", "b", 1, Some("success")),
+                ("main", "b", 1, Some("failure")),
+            ]);
+            runs["workflow_runs"][0]["event"] = newer.into();
+            runs["workflow_runs"][1]["event"] = older.into();
+            let mut b = screen();
+            answer(&b, RUNS, runs);
+            b.sync();
+            b.checks.get("main").copied()
+        };
+        assert_eq!(of("push", "pull_request"), Some(Verdict::Failed));
+        assert_eq!(of("pull_request", "push"), Some(Verdict::Failed));
+        assert_eq!(of("push", "push"), Some(Verdict::Passed));
     }
 
     /// The row a branch is drawn on, with every group open.

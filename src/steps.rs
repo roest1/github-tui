@@ -18,6 +18,7 @@
 //! If nothing failed, everything opens: a run you drilled into for curiosity
 //! rather than for a failure should not present as a list of closed boxes.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -123,8 +124,11 @@ impl Steps {
         }
     }
 
-    /// Pull whatever has landed into our own state.
-    fn sync(&mut self) {
+    /// Pull whatever has landed into our own state. True when the cursor has to
+    /// go to `self.sel`, along with the job or step it was on: a job that starts
+    /// gets its steps, and moves every row under it.
+    fn sync(&mut self) -> bool {
+        let on = self.on();
         // An answer can be that nothing has changed.
         if !self.fetch.flying(&self.jobs_req()) {
             refreshed(&mut self.status);
@@ -165,13 +169,44 @@ impl Steps {
             Some(Got::Denied(d)) => self.trouble = Some(denied(&d)),
             _ => {}
         }
+        let now = on.and_then(|(job, step)| self.row_for(job, step));
+        let moved = now.is_some_and(|now| std::mem::replace(&mut self.sel, now) != now);
+        if moved {
+            self.land = now;
+        }
         self.want_logs();
+        moved
+    }
+
+    /// The job the cursor is on, and the step of it, by GitHub's own numbers.
+    fn on(&self) -> Option<(u64, Option<u32>)> {
+        match self.at(self.sel) {
+            At::Job(j) => Some((self.jobs[j].id, None)),
+            At::Step(j, s) => Some((self.jobs[j].id, Some(self.jobs[j].steps[s].number))),
+            At::Nothing => None,
+        }
+    }
+
+    /// The row a job or a step of it is drawn on now. The job's, when it does not
+    /// have that step.
+    fn row_for(&self, job: u64, step: Option<u32>) -> Option<usize> {
+        let j = self.jobs.iter().position(|x| x.id == job)?;
+        let s = step.and_then(|n| self.jobs[j].steps.iter().position(|x| x.number == n));
+        Some(self.row_of(j) + s.map_or(0, |s| s + 1))
+    }
+
+    /// What tui-core knows a job's row by, or a step's, wherever it is listed.
+    /// Without it a row that moved is a row just opened, and the log somebody was
+    /// reading went back to its first line. A job is step 0: GitHub counts from 1,
+    /// and nowhere near the 65,536 there is room for.
+    fn row_id(job: u64, step: u32) -> u64 {
+        (job << 16) | u64::from(step)
     }
 
     /// Replace the jobs with what arrived, keeping what was open.
     fn take(&mut self, jobs: &[Job]) {
         let first = self.jobs.is_empty();
-        self.jobs = jobs.to_vec();
+        let before = std::mem::replace(&mut self.jobs, jobs.to_vec());
         // Opened on the FIRST arrival only. Recomputing it on every five-second
         // refresh would reopen a job you had just closed, which is the kind of
         // bug that reads as the keyboard not working.
@@ -189,11 +224,20 @@ impl Steps {
                 .iter()
                 .map(|j| !any_failed || j.verdict() == Verdict::Failed)
                 .collect();
-        } else if self.open.len() != self.jobs.len() {
+        } else {
             // A run can grow jobs while it runs -- a `needs:` chain creates
-            // them as its dependencies finish -- so the flags have to follow
-            // the list rather than assume its length.
-            self.open.resize(self.jobs.len(), false);
+            // them as its dependencies finish -- so each flag follows its job
+            // rather than a place in the list. A new one comes in closed.
+            let was: HashMap<u64, bool> = before
+                .iter()
+                .map(|j| j.id)
+                .zip(self.open.drain(..))
+                .collect();
+            self.open = self
+                .jobs
+                .iter()
+                .map(|j| was.get(&j.id).copied().unwrap_or(false))
+                .collect();
         }
     }
 
@@ -349,8 +393,11 @@ impl Screen for Steps {
 
     fn tick(&mut self) -> Tick {
         if self.fetch.landed(&mut self.epoch_seen) {
-            self.sync();
-            return Tick::Changed;
+            // `Changed` leaves the cursor on its row, which is another job now.
+            return match self.sync() {
+                true => Tick::Retarget,
+                false => Tick::Changed,
+            };
         }
         let jobs = self.jobs_req();
         // A finished run has nothing more to say, and a missing scope is not
@@ -408,7 +455,8 @@ impl Screen for Steps {
             r.expanded = self.open.get(j).copied().unwrap_or(false);
             rows.push(
                 r.detail(job.elapsed().map(time::dur).unwrap_or_default())
-                    .badged(badge, color),
+                    .badged(badge, color)
+                    .moves_as(Self::row_id(job.id, 0)),
             );
             if !self.open.get(j).copied().unwrap_or(false) {
                 continue;
@@ -419,7 +467,8 @@ impl Screen for Steps {
                 r.depth = 1;
                 rows.push(
                     r.detail(step.elapsed().map(time::dur).unwrap_or_default())
-                        .badged(badge, color),
+                        .badged(badge, color)
+                        .moves_as(Self::row_id(job.id, step.number)),
                 );
             }
         }
@@ -879,6 +928,73 @@ mod tests {
         let pane = text(s.pane(0, 60, 40));
         assert!(pane.contains("the last refresh failed"), "{pane}");
         assert!(pane.contains("connection reset"), "{pane}");
+    }
+
+    /// A job waiting for a runner has no steps, and gets them when it starts:
+    /// every row under it moves down. The cursor stayed on its row number, so the
+    /// pane, `o` and `L` went from the job being watched to a step of another.
+    #[test]
+    fn the_cursor_stays_on_its_job_when_one_above_it_starts() {
+        const WAITING: &str = r#"{"jobs":[
+          {"id":10,"name":"build","status":"queued","steps":[]},
+          {"id":11,"name":"test","status":"in_progress","steps":[
+            {"number":1,"name":"checkout","status":"completed","conclusion":"success"},
+            {"number":2,"name":"cargo test","status":"in_progress"}]}
+        ]}"#;
+        const STARTED: &str = r#"{"jobs":[
+          {"id":10,"name":"build","status":"in_progress","steps":[
+            {"number":1,"name":"checkout","status":"completed","conclusion":"success"},
+            {"number":2,"name":"compile","status":"in_progress"}]},
+          {"id":11,"name":"test","status":"in_progress","steps":[
+            {"number":1,"name":"checkout","status":"completed","conclusion":"success"},
+            {"number":2,"name":"cargo test","status":"in_progress"}]}
+        ]}"#;
+        for (row, on) in [(0, "build"), (1, "test"), (3, "cargo test")] {
+            let mut s = live();
+            s.fetch.arrive(&s.jobs_req(), parsed(WAITING));
+            assert!(matches!(s.tick(), Tick::Changed));
+            s.focus(row);
+            assert_eq!(s.rows()[row].label, on);
+            let id = s.rows()[row].id;
+
+            s.fetch.arrive(&s.jobs_req(), parsed(STARTED));
+            let tick = s.tick();
+            // What `app` does with each answer.
+            let at = match tick {
+                Tick::Retarget => Screen::initial_sel(&s),
+                _ => row,
+            };
+            s.focus(at);
+            assert_eq!(s.rows()[at].label, on, "the cursor left {on}");
+            // Or tui-core takes the pane back to its top.
+            assert!(id.is_some(), "{on} has nothing to be known by");
+            assert_eq!(s.rows()[at].id, id, "{on} is another row now");
+            assert_eq!(matches!(tick, Tick::Retarget), on != "build", "{on}");
+        }
+    }
+
+    /// Two rows with one id, and the pane would keep its scroll for the wrong one.
+    #[test]
+    fn no_two_rows_of_a_run_are_known_by_the_same_id() {
+        let mut s = screen("failure", JOBS);
+        s.open.iter_mut().for_each(|open| *open = true);
+        let ids: Vec<_> = s.rows().iter().map(|r| r.id).collect();
+        assert!(ids.iter().all(Option::is_some));
+        let different: std::collections::HashSet<_> = ids.iter().collect();
+        assert_eq!(different.len(), ids.len(), "{ids:?}");
+    }
+
+    /// Open or closed belongs to the job, wherever the list has it.
+    #[test]
+    fn a_job_listed_above_another_does_not_take_its_open_flag() {
+        let mut s = screen("failure", JOBS);
+        assert_eq!(s.open, vec![false, true]);
+        let mut jobs = s.jobs.clone();
+        let mut new = jobs[0].clone();
+        new.id = 9;
+        jobs.insert(0, new);
+        s.take(&jobs);
+        assert_eq!(s.open, vec![false, false, true]);
     }
 
     /// Jobs that land after the screen opened do not move `sel`. The cursor

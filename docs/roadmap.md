@@ -646,12 +646,9 @@ build that reaches one of these stops and says so. Items 13, 20, 22 and 23 are s
 10. **Merge settings.** In a repository's Settings tab: the allowed methods, auto-merge,
     delete branch on merge, and "always suggest updating pull request branches", which
     decides whether `Update branch` is offered. `gh repo edit` has a flag for each.
-11. **Ask when shown, and a limit on every `gh` call.** Opening a repository asks for
-    `actions/runs?per_page=100` and `actions/runs?per_page=40`, and for every tab's data
-    before any tab but the first is shown. And a call waits for as long as gh does: on a
-    hung network the merge screen's spinner turns for good. What has a limit is a command
-    sent as `Req::Exec`, as a menu's are (`EXEC_LIMIT` in `src/gh.rs`). What has none is
-    every read, and `Req::Do`: the merge screen's commands, and a rerun or a cancel.
+11. **Ask when shown.** Opening a repository asks for `actions/runs?per_page=100` and
+    `actions/runs?per_page=40`, and for every tab's data before any tab but the first is
+    shown.
 12. **The message of a squash or a merge commit.** Show the message GitHub will write, and
     let the subject and the body be edited: `--subject` and `--body`.
 14. **Notifications.** At the user level: unread, by reason, with done, mute and open. See

@@ -184,10 +184,10 @@ fn older(age: i64) -> Duration {
 }
 
 /// The word for no connection, which `Clock` waits differently for.
-const OFFLINE: &str = "offline";
+pub(crate) const OFFLINE: &str = "offline";
 
 /// The word for a read that keeps failing, from what `gh` said about it.
-fn word(why: &str) -> &'static str {
+pub(crate) fn word(why: &str) -> &'static str {
     let why = why.to_ascii_lowercase();
     let says = |any: &[&str]| any.iter().any(|w| why.contains(w));
     if says(&["rate limit"]) {

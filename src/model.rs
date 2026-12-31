@@ -129,6 +129,24 @@ impl Verdict {
         }
     }
 
+    /// One word for several: what is wrong, then what is not over, then what is
+    /// fine. So `Passed` only when nothing failed and nothing is still going, as
+    /// on the pull request list. `Other` is before it, because a workflow that
+    /// waits for somebody's approval (`action_required`) has not run at all.
+    /// `None` for none.
+    pub fn together(all: &[Self]) -> Option<Self> {
+        const LOUDEST_FIRST: [Verdict; 7] = [
+            Verdict::Failed,
+            Verdict::Cancelled,
+            Verdict::Running,
+            Verdict::Queued,
+            Verdict::Other,
+            Verdict::Passed,
+            Verdict::Skipped,
+        ];
+        LOUDEST_FIRST.into_iter().find(|v| all.contains(v))
+    }
+
     pub fn done(self) -> bool {
         !matches!(self, Self::Running | Self::Queued)
     }
