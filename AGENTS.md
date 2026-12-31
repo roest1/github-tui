@@ -800,9 +800,11 @@ of dotfiles on 2026-11-23 with its history. The entries below moved from dotfile
   `decorate_branch_row` moves it.
 
   **Checks are one call of their own.** A run carries its `head_branch` and its commit, so
-  a branch's status is every workflow's newest run on the commit its newest run is about
-  (`checks_of`), and `ok` only when none of them failed, is still going or waits for an
-  approval. The newest run alone hid a failed build behind whatever ended after it. Only a
+  a branch's status is every workflow's newest run for each event, on the commit its newest
+  run is about (`checks_of`), and `ok` only when none of them failed, is still going or waits
+  for an approval. The newest run alone hid a failed build behind whatever ended after it.
+  For each event, because `push` and `pull_request` can test different code. The cost: a
+  failed `push` run is cleared by running it again, not by starting the workflow by hand. Only a
   run from THIS repository counts, which is why Branches asks for the list itself (100,
   with `head_repository`) rather than reading the 40 Actions asked for: a fork's `main`
   would otherwise decorate this repo's.

@@ -139,7 +139,9 @@ struct ApiRuns {
 /// All of them on the commit its newest run is about: a repository has several
 /// workflows, and the last to end says nothing about the others. Of one workflow
 /// started twice by the same event the newer counts, or a run that was started
-/// over would never be green again.
+/// over would never be green again. Not by another event: `push` and
+/// `pull_request` can test different code, so one that passed would hide the
+/// other's failure.
 fn checks_of(runs: &[ApiRun]) -> HashMap<String, Vec<Verdict>> {
     let mut tips: HashMap<&str, &str> = HashMap::new();
     let mut counted = HashSet::new();
@@ -2364,6 +2366,27 @@ mod tests {
             b.sync();
             assert_eq!(b.checks.get("main"), Some(&want), "{why}");
         }
+    }
+
+    /// `pull_request` tests the branch merged into its base and `push` the branch
+    /// alone, so whichever ended last is no word on the other.
+    #[test]
+    fn a_pass_for_one_event_does_not_hide_a_failure_for_another() {
+        let of = |newer: &str, older: &str| {
+            let mut runs = ran(&[
+                ("main", "b", 1, Some("success")),
+                ("main", "b", 1, Some("failure")),
+            ]);
+            runs["workflow_runs"][0]["event"] = newer.into();
+            runs["workflow_runs"][1]["event"] = older.into();
+            let mut b = screen();
+            answer(&b, RUNS, runs);
+            b.sync();
+            b.checks.get("main").copied()
+        };
+        assert_eq!(of("push", "pull_request"), Some(Verdict::Failed));
+        assert_eq!(of("pull_request", "push"), Some(Verdict::Failed));
+        assert_eq!(of("push", "push"), Some(Verdict::Passed));
     }
 
     /// The row a branch is drawn on, with every group open.
